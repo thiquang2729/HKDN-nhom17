@@ -24,7 +24,7 @@ Các lỗi cấu trúc và truy vết chính đã được sửa:
 | Customer Problems | 9 |
 | Customer Needs | 20 |
 | Functional Requirements | 24 |
-| Non-Functional Requirements | 4 |
+| Non-Functional Requirements | 5 |
 | FR có ID/filename/metadata khớp | 24/24 |
 | FR có CN đúng theo ID | 24/24 |
 | FR có Customer Problem trace | 24/24 |
@@ -35,13 +35,12 @@ Các lỗi cấu trúc và truy vết chính đã được sửa:
 
 ### 1. Quy ước `CP.00`
 
-`CP.00` phù hợp dạng dotted notation nhưng khác ví dụ đánh số bắt đầu từ `CP.01`. Hiện tại giữ nguyên để tránh cascade rename; cần ghi rõ đây là nhóm nghiệp vụ nền tảng hoặc đổi toàn bộ hệ thống sang bắt đầu từ `CP.01` trước khi freeze ID.
+`CP.00` được giữ làm nhóm nghiệp vụ nền tảng và đã được ghi rõ trong `01-customer-problems.md`; các artifact con dùng tiền tố `00` tương ứng.
 
 ### 2. Scope gap
 
 Các nội dung sau vẫn cần quyết định thêm requirement hoặc chuyển sang Future/Out of Scope:
 
-- RBAC, authentication và Audit Log tổng quát.
 - Backup/restore, availability, data retention và data deletion.
 - Sổ quỹ thu-chi và cấu hình bảng giá/dịch vụ.
 - Tra cứu hợp đồng, tài sản và hóa đơn PDF của cư dân.
@@ -57,4 +56,4 @@ Các lựa chọn công nghệ như Redis, MQTT, RLS, event và lock đã đư�
 
 ## Kết luận
 
-**Đạt về cấu trúc và traceability cốt lõi.** Chưa nên đóng baseline sản phẩm cho đến khi chủ dự án chốt các scope gap, chính sách offline và quy ước `CP.00`.
+**Đạt về cấu trúc và traceability cốt lõi.** Chưa nên đóng baseline sản phẩm cho đến khi chủ dự án chốt các scope gap và SLA cho chính sách offline.

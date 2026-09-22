@@ -61,7 +61,7 @@
 - **Traces to:** [CP.02](file:///d:/Dev/Code/HKDN/.spec/01-customer-problems.md#cp02-gian-lận-và-chậm-trễ-trong-đối-soát-thanh-toán)
 
 #### CN.02.2
-**Phát biểu:** Ban quản lý cần hệ thống quản lý căn hộ để **tự động kiểm soát và chuyển trạng thái hóa đơn sang đã thanh toán** trong vòng 30 giây kể từ khi nhận được tín hiệu Webhook chuyển khoản thành công từ ngân hàng (xử lý đủ các trường hợp chuyển thiếu hoặc chuyển thừa).
+**Phát biểu:** Ban quản lý cần hệ thống quản lý căn hộ để **tự động xác minh giao dịch và cập nhật đúng trạng thái hóa đơn** trong vòng 30 giây kể từ khi nhận được tín hiệu thanh toán hợp lệ từ ngân hàng, bao gồm thanh toán đủ, thiếu hoặc thừa.
 - **Outcome Class:** Control
 - **Traces to:** [CP.02](file:///d:/Dev/Code/HKDN/.spec/01-customer-problems.md#cp02-gian-lận-và-chậm-trễ-trong-đối-soát-thanh-toán)
 

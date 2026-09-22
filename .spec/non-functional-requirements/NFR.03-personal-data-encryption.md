@@ -4,7 +4,7 @@
 
 **ID:** NFR.03  
 **Title:** Bảo vệ và mã hóa dữ liệu cá nhân theo Nghị định 13/2023/NĐ-CP  
-**Category:** Security / Regulatory Compliance  
+**Category:** Security  
 **Priority:** Must Have  
 **Status:** Approved  
 

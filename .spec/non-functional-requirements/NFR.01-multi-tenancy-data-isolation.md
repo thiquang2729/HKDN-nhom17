@@ -4,7 +4,7 @@
 
 **ID:** NFR.01  
 **Title:** Cô lập dữ liệu đa người thuê tuyệt đối  
-**Category:** Security / Data Integrity  
+**Category:** Security  
 **Priority:** Must Have  
 **Status:** Approved  
 
@@ -17,7 +17,7 @@ The HKDN Apartment Management System shall prevent every authenticated user from
 | Traces To | ID | Description |
 |-----------|----|-------------|
 | Business Principle | BP-003 | Nền tảng SaaS phải đảm bảo cô lập dữ liệu tuyệt đối giữa các chủ nhà |
-| Applies To FRs | Toàn bộ FRs | Mọi thao tác dữ liệu cơ sở, phòng, hợp đồng, cư dân, hóa đơn |
+| Applies To FRs | FR.00.1.1, FR.00.2.1, FR.00.2.2, FR.01.1.1, FR.01.1.2, FR.01.2.1, FR.01.3.1, FR.02.1.1, FR.02.1.2, FR.02.2.1, FR.02.3.1, FR.02.4.1, FR.03.1.1, FR.03.1.2, FR.03.2.1, FR.04.1.1, FR.04.2.1, FR.05.1.1, FR.05.2.1, FR.05.3.1, FR.06.1.1, FR.06.2.1, FR.07.1.1, FR.08.1.1 | Mọi thao tác dữ liệu thuộc phạm vi của hệ thống |
 
 ## Measurement Criteria
 

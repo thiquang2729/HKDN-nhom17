@@ -15,7 +15,7 @@ The HKDN Apartment Management System shall validate payment notifications, match
 
 | Traces To | ID | Description |
 |-----------|----|-------------|
-| Customer Need | CN.02.2 | Ban quản lý cần tự động chuyển trạng thái hóa đơn sang đã thanh toán trong vòng 30 giây khi có Webhook |
+| Customer Need | CN.02.2 | Ban quản lý cần tự động xác minh giao dịch và cập nhật đúng trạng thái hóa đơn trong vòng 30 giây khi có thông báo thanh toán |
 | Customer Problem | CP.02 | Rủi ro bị làm giả biên lai chuyển khoản (fake bill) và mất công sức đối soát thủ công |
 
 ## Acceptance Criteria

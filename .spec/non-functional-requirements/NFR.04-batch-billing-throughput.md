@@ -4,7 +4,7 @@
 
 **ID:** NFR.04  
 **Title:** Năng lực xử lý sinh hóa đơn và chốt số hàng loạt  
-**Category:** Performance / Scalability  
+**Category:** Performance  
 **Priority:** Must Have  
 **Status:** Approved  
 

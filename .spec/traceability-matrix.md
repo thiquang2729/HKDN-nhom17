@@ -16,7 +16,7 @@
 | | **CN.01.2** (Information): Cảnh báo quá tải điện và mất kết nối công tơ | [FR.01.2.1](file:///d:/Dev/Code/HKDN/.spec/functional-requirements/FR.01.2.1-power-overload-alert.md) Cảnh báo quá tải công suất điện tiêu thụ tức thời và mất tín hiệu công tơ | - | ✅ Hoàn chỉnh |
 | | **CN.01.3** (Construction): Ghi nhận chỉ số dự phòng có ảnh chụp công tơ | [FR.01.3.1](file:///d:/Dev/Code/HKDN/.spec/functional-requirements/FR.01.3.1-manual-meter-entry-with-photo.md) Nhập chỉ số điện nước thủ công kèm ảnh chụp đối soát | - | ✅ Hoàn chỉnh |
 | **CP.02: Gian lận & chậm trễ gạch nợ** (Obligation) | **CN.02.1** (Construction): Tạo mã VietQR thanh toán động theo hóa đơn | [FR.02.1.1](file:///d:/Dev/Code/HKDN/.spec/functional-requirements/FR.02.1.1-batch-invoice-generation.md) Sinh hóa đơn tiền thuê và dịch vụ hàng loạt qua hàng đợi (có kiểm tra dữ liệu)<br>[FR.02.1.2](file:///d:/Dev/Code/HKDN/.spec/functional-requirements/FR.02.1.2-dynamic-vietqr-generation.md) Tạo mã thanh toán VietQR động nhúng số tiền và mã hóa đơn | [NFR.04](file:///d:/Dev/Code/HKDN/.spec/non-functional-requirements/NFR.04-batch-billing-throughput.md) | ✅ Hoàn chỉnh |
-| | **CN.02.2** (Control): Tự động gạch nợ hóa đơn khi có Webhook ngân hàng | [FR.02.2.1](file:///d:/Dev/Code/HKDN/.spec/functional-requirements/FR.02.2.1-automated-webhook-reconciliation.md) Tự động xác thực và gạch nợ hóa đơn tức thì qua Webhook (xử lý đủ các kịch bản số tiền) | [NFR.02](file:///d:/Dev/Code/HKDN/.spec/non-functional-requirements/NFR.02-payment-reconciliation-latency.md) | ✅ Hoàn chỉnh |
+| | **CN.02.2** (Control): Tự động xác minh giao dịch và cập nhật đúng trạng thái hóa đơn khi có thông báo thanh toán | [FR.02.2.1](file:///d:/Dev/Code/HKDN/.spec/functional-requirements/FR.02.2.1-automated-webhook-reconciliation.md) Tự động xác thực và cập nhật trạng thái hóa đơn trong các kịch bản thanh toán đủ, thiếu hoặc thừa | [NFR.02](file:///d:/Dev/Code/HKDN/.spec/non-functional-requirements/NFR.02-payment-reconciliation-latency.md) | ✅ Hoàn chỉnh |
 | | **CN.02.3** (Information): Danh sách công nợ và phòng quá hạn thanh toán | [FR.02.3.1](file:///d:/Dev/Code/HKDN/.spec/functional-requirements/FR.02.3.1-debt-and-overdue-tracking.md) Giám sát danh sách công nợ và cảnh báo nợ đọng quá hạn | - | ✅ Hoàn chỉnh |
 | | **CN.02.4** (Construction): Gạch nợ thủ công và thanh toán tiền mặt có đối soát | [FR.02.4.1](file:///d:/Dev/Code/HKDN/.spec/functional-requirements/FR.02.4.1-manual-payment-reconciliation.md) Gạch nợ hóa đơn thủ công và ghi nhận thanh toán tiền mặt có đối soát | - | ✅ Hoàn chỉnh |
 | **CP.03: Lỗ hổng an ninh cổng vân tay** (Obligation) | **CN.03.1** (Control): Đồng bộ tự động quyền mở cổng vân tay theo hợp đồng và hỗ trợ ngoại tuyến | [FR.03.1.1](file:///d:/Dev/Code/HKDN/.spec/functional-requirements/FR.03.1.1-biometric-access-activation.md) Tự động kích hoạt quyền mở cổng vân tay theo hiệu lực hợp đồng và ngày nhận phòng<br>[FR.03.1.2](file:///d:/Dev/Code/HKDN/.spec/functional-requirements/FR.03.1.2-biometric-access-revocation.md) Tự động thu hồi và khóa mã vân tay khi hợp đồng kết thúc (hỗ trợ ngoại tuyến) | [NFR.03](file:///d:/Dev/Code/HKDN/.spec/non-functional-requirements/NFR.03-personal-data-encryption.md) | ✅ Hoàn chỉnh |
@@ -89,6 +89,16 @@
 | Orphan CN | Không phát hiện | Mọi CN đều có CP và FR hợp lệ. |
 | Orphan FR | Không phát hiện | Mọi FR đều có CN hợp lệ. |
 | Coupled FR | Một số FR liên quan đến billing, settlement và notification | Tách construction details sang design; rà soát lại khi phân rã FR. |
-| Scope gap | RBAC/Audit Log, backup/restore, availability và một số chức năng resident chưa có FR/NFR độc lập | Thêm requirement hoặc chuyển mục tương ứng sang Future/Out of Scope. |
+| Scope gap | Backup/restore, availability, data retention/deletion và phân tích lưu lượng ra/vào chưa có requirement độc lập | Thêm requirement hoặc chuyển mục tương ứng sang Future/Out of Scope. |
+
+## Cross-cutting NFR Coverage
+
+| NFR | Phạm vi |
+|---|---|
+| NFR.01 | Cô lập tenant trên toàn bộ 24 FR |
+| NFR.02 | FR.02.2.1 |
+| NFR.03 | FR xử lý dữ liệu cá nhân, sinh trắc học, chứng từ và xuất dữ liệu |
+| NFR.04 | FR.01.1.1 và FR.02.1.1 |
+| NFR.05 | Các FR có thao tác quản trị, thanh toán, ra vào hoặc xuất dữ liệu nhạy cảm |
 
 **Trạng thái validation:** Pass về cấu trúc ID và CP → CN → FR sau các chỉnh sửa trên; các scope gap và NFR quality cần được chốt trước khi phát hành bản baseline.

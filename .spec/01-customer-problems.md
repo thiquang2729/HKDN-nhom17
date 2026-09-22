@@ -20,6 +20,8 @@
 | **CP.07** | Chủ nhà/Nhà đầu tư **hy vọng (hopes)** có số liệu hợp nhất về tỷ lệ lấp đầy, doanh thu và công nợ theo thời gian phù hợp **nếu không** quyết định điều hành và mở rộng chuỗi sẽ chậm trễ do dữ liệu phân mảnh. | **Hope** | Chủ nhà / Nhà đầu tư |
 | **CP.08** | Ban quản lý cơ sở **phải (must)** cung cấp dữ liệu cư trú chính xác và đúng hạn cho cơ quan có thẩm quyền **nếu không** sẽ vi phạm quy định, bị xử phạt và gia tăng rủi ro an ninh trật tự. | **Obligation** | Ban quản lý cơ sở & Chủ nhà |
 
+> **Quy ước đánh số:** `CP.00` được giữ làm nhóm nghiệp vụ nền tảng của hệ thống; các artifact con sử dụng cùng tiền tố `00` (`CN.00.x`, `FR.00.x.x`). Các nhóm customer problem mới tiếp tục từ `CP.01`.
+
 ---
 
 ## Chi tiết từng Customer Problem
