@@ -23,6 +23,8 @@ Thành công của giao diện là: Admin xử lý nghiệp vụ có tính tiề
 
 Giao diện ưu tiên sự rõ ràng và cảm giác kiểm soát hơn là trang trí. Thông tin tài chính, trạng thái phòng, cảnh báo năng lượng và hành động không thể hoàn tác phải dễ nhận biết. Motion chỉ hỗ trợ định hướng, phản hồi thao tác và chuyển đổi trạng thái, không làm chậm hoặc gây phân tán.
 
+Typography dùng **Be Vietnam Pro** xuyên suốt Admin Portal và Resident Portal để bảo đảm tiếng Việt rõ ràng, nhất quán và dễ đọc.
+
 ## Anti-references
 
 - Không dùng dark mode làm giao diện chính.

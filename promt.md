@@ -1,1 +1,0 @@
-Đọc tệp skills/problem-based-srs/SKILL.md và bắt đầu hướng dẫn tôi xây dựng đặc tả yêu cầu cho dự án [tên dự án] theo phương pháp Problem-Based SRS.
