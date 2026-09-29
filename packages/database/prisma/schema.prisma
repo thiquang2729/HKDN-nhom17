@@ -1,0 +1,259 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum UserStatus {
+  invited
+  active
+  suspended
+  disabled
+
+  @@map("user_status")
+}
+
+enum TenantStatus {
+  trial
+  active
+  suspended
+  closed
+
+  @@map("tenant_status")
+}
+
+enum MembershipStatus {
+  invited
+  active
+  revoked
+
+  @@map("membership_status")
+}
+
+enum RoomOperationalStatus {
+  available
+  maintenance
+  inactive
+
+  @@map("room_operational_status")
+}
+
+enum ContractStatus {
+  draft
+  pending_deposit
+  active
+  expiring
+  expired
+  settling
+  terminated
+  cancelled
+
+  @@map("contract_status")
+}
+
+enum InvoiceStatus {
+  draft
+  issued
+  partially_paid
+  paid
+  overdue
+  void
+  settled
+
+  @@map("invoice_status")
+}
+
+enum ContactVerificationChannel {
+  email
+  sms
+
+  @@map("contact_verification_channel")
+}
+
+enum ContactVerificationAuditAction {
+  requested
+  attempted
+  verified
+  expired
+  rate_limited
+
+  @@map("contact_verification_audit_action")
+}
+
+model User {
+  id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email           String?          @unique
+  phone           String?          @unique
+  passwordHash    String           @map("password_hash")
+  displayName     String           @map("display_name")
+  status          UserStatus       @default(invited)
+  emailVerifiedAt DateTime?        @map("email_verified_at") @db.Timestamptz
+  phoneVerifiedAt DateTime?        @map("phone_verified_at") @db.Timestamptz
+  lastLoginAt     DateTime?        @map("last_login_at") @db.Timestamptz
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  refreshSessions RefreshSession[]
+  memberships     TenantMembership[]
+
+  @@map("users")
+}
+
+model RefreshSession {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_sessions")
+}
+
+model ContactVerificationChallenge {
+  id                 String                       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  contact            String
+  channel            ContactVerificationChannel
+  codeHash           String                       @map("code_hash")
+  expiresAt          DateTime                     @map("expires_at") @db.Timestamptz
+  usedAt             DateTime?                    @map("used_at") @db.Timestamptz
+  failedAttemptCount Int                          @default(0) @map("failed_attempt_count") @db.SmallInt
+  maxAttempts        Int                          @default(5) @map("max_attempts") @db.SmallInt
+  requestedAt        DateTime                     @default(now()) @map("requested_at") @db.Timestamptz
+  createdAt          DateTime                     @default(now()) @map("created_at") @db.Timestamptz
+  auditEvents        ContactVerificationChallengeAuditEvent[]
+
+  @@index([contact, channel, createdAt(sort: Desc)])
+  @@map("contact_verification_challenges")
+}
+
+model ContactVerificationChallengeAuditEvent {
+  id                     String                         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  challengeId            String?                        @map("challenge_id") @db.Uuid
+  contact                String
+  channel                ContactVerificationChannel
+  action                 ContactVerificationAuditAction
+  occurredAt             DateTime                       @default(now()) @map("occurred_at") @db.Timestamptz
+  requestFingerprintHash String?                        @map("request_fingerprint_hash")
+  metadata               Json                           @default("{}")
+  challenge              ContactVerificationChallenge? @relation(fields: [challengeId], references: [id], onDelete: SetNull)
+
+  @@index([contact, channel, occurredAt(sort: Desc)])
+  @@map("contact_verification_challenge_audit_events")
+}
+
+model Tenant {
+  id          String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code        String             @unique
+  legalName   String             @map("legal_name")
+  displayName String             @map("display_name")
+  status      TenantStatus       @default(trial)
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  memberships TenantMembership[]
+  facilities  Facility[]
+
+  @@map("tenants")
+}
+
+model Role {
+  id          String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code        String             @unique
+  name        String
+  isSystem    Boolean            @default(true) @map("is_system")
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  permissions RolePermission[]
+  memberships TenantMembership[]
+
+  @@map("roles")
+}
+
+model RolePermission {
+  roleId         String @map("role_id") @db.Uuid
+  permissionCode String @map("permission_code")
+  role           Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionCode])
+  @@map("role_permissions")
+}
+
+model TenantMembership {
+  id        String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String           @map("tenant_id") @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  roleId    String           @map("role_id") @db.Uuid
+  status    MembershipStatus @default(invited)
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user      User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  role      Role             @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, userId])
+  @@index([userId])
+  @@map("tenant_memberships")
+}
+
+model Facility {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  code            String
+  name            String
+  address         String
+  timezone        String   @default("Asia/Ho_Chi_Minh")
+  billingCloseDay Int      @default(1) @map("billing_close_day") @db.SmallInt
+  billingCloseTime DateTime @default(dbgenerated("'23:59'::time")) @map("billing_close_time") @db.Time(0)
+  dueDays         Int      @default(5) @map("due_days") @db.SmallInt
+  status          String   @default("active")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  floors          Floor[]
+  rooms           Room[]
+
+  @@unique([tenantId, code])
+  @@map("facilities")
+}
+
+model Floor {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  facilityId String   @map("facility_id") @db.Uuid
+  name       String
+  sortOrder  Int      @map("sort_order")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  facility   Facility @relation(fields: [facilityId], references: [id], onDelete: Restrict)
+  rooms      Room[]
+
+  @@unique([facilityId, sortOrder])
+  @@index([tenantId, facilityId])
+  @@map("floors")
+}
+
+model Room {
+  id                String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId          String                @map("tenant_id") @db.Uuid
+  facilityId        String                @map("facility_id") @db.Uuid
+  floorId           String                @map("floor_id") @db.Uuid
+  code              String
+  displayName       String                @map("display_name")
+  roomType          String?               @map("room_type")
+  areaSqm           Decimal?              @map("area_sqm") @db.Decimal(8, 2)
+  capacity          Int                   @default(1) @db.SmallInt
+  powerThresholdW   Int?                  @map("power_threshold_w")
+  operationalStatus RoomOperationalStatus @default(available) @map("operational_status")
+  createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  facility          Facility              @relation(fields: [facilityId], references: [id], onDelete: Restrict)
+  floor             Floor                 @relation(fields: [floorId], references: [id], onDelete: Restrict)
+
+  @@unique([facilityId, code])
+  @@index([tenantId, facilityId, operationalStatus])
+  @@index([floorId])
+  @@map("rooms")
+}

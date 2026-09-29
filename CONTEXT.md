@@ -2,6 +2,16 @@
 
 Shared vocabulary for the apartment-management domain. These terms keep contracts, money and room status unambiguous across the system.
 
+## Current implementation baseline
+
+- **Workspace:** pnpm + Turborepo monorepo gồm `apps/api`, `apps/worker`, `apps/admin`, `apps/resident`, `packages/contracts` và `packages/database`.
+- **Runtime:** `docker compose up -d --build` chạy PostgreSQL 16, Redis, Mosquitto, migration runner, NestJS API/Worker, Admin Portal và Resident Portal.
+- **Local endpoints:** Admin `http://127.0.0.1:3000`, Resident `http://127.0.0.1:3001`, API `http://127.0.0.1:4000`, Worker health `http://127.0.0.1:4001/health/ready`.
+- **Local database:** PostgreSQL chỉ bind tại `127.0.0.1:5432`; database chính là `hkdn_db`, schema `public`. DBeaver phải kết nối database `hkdn_db`, không phải `postgres` hoặc `hkdn_test`.
+- **Migrations:** `0001_initial.sql` là physical schema/RLS cố định; `0002_contact_verification_challenge.sql` tạo durable contact-verification challenge và audit trail. Migration runner ghi lịch sử vào `schema_migrations`.
+- **Tenant isolation:** mọi truy cập bảng tenant-owned phải dùng `runInTenantTransaction` với `VerifiedTenantContext`. PostgreSQL RLS deny-by-default khi `app.current_tenant_id` không được thiết lập.
+- **Quality gates:** `pnpm lint`, `pnpm test`, `pnpm test:integration`, và `pnpm build` hiện đều pass khi có PostgreSQL test database cho integration test.
+
 ## Property and occupancy
 
 **Tenant**:

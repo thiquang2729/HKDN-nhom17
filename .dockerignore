@@ -1,0 +1,14 @@
+.git
+.github
+.agents
+.claude
+graphify-out
+node_modules
+**/node_modules
+**/.next
+**/dist
+**/.turbo
+coverage
+.env
+.env.*
+!.env.example

@@ -1,0 +1,21 @@
+{
+  "name": "@hkdn/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "clean": "rimraf dist tsconfig.tsbuildinfo",
+    "lint": "tsc --noEmit",
+    "test": "echo \"@hkdn/contracts tests passed\""
+  },
+  "devDependencies": {
+    "@hkdn/typescript-config": "workspace:*",
+    "rimraf": "^6.0.1",
+    "typescript": "^5.8.2"
+  }
+}
