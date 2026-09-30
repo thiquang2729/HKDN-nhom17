@@ -30,8 +30,14 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Validate OpenAPI spec
+        run: pnpm --filter @hkdn/contracts lint:openapi
+
+      - name: Check generated API contracts are current
         run: |
-          npx @stoplight/spectral-cli lint .spec/api/openapi.yaml --ruleset https://unpkg.com/@stoplight/spectral-rulesets/dist/spectral-core.json || true
+          pnpm generate
+          git diff --exit-code -- packages/contracts/src/generated/
+          test -z "$(git ls-files --others --exclude-standard -- packages/contracts/src/generated/)"
+          pnpm --filter @hkdn/contracts generate:check
 
       - name: Run lint
         run: pnpm lint

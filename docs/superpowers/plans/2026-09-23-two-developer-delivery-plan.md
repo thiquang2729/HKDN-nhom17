@@ -113,10 +113,10 @@ The initial event names are `ContractActivated`, `ContractTerminated`, `MeterSna
 
 **Files:** Tạo `packages/contracts/src/{events,tenant-context,api}.ts`, `packages/contracts/src/index.ts`; cấu hình script OpenAPI lint/generate.
 
-- [ ] Khai báo `DomainEvent`, `VerifiedTenantContext` và một payload type cho từng initial event.
-- [ ] Sinh typed OpenAPI client từ `.spec/api/openapi.yaml`; dùng cho cả hai Next.js app mà không import NestJS internals.
-- [ ] Thêm CI test fail khi OpenAPI không hợp lệ hoặc generated types bị cũ.
-- [ ] Xác nhận hai frontend app compile được bằng mocked OpenAPI transport.
+- [x] Khai báo `DomainEvent`, `VerifiedTenantContext` và một payload type cho từng initial event.
+- [x] Sinh typed OpenAPI client từ `.spec/api/openapi.yaml`; dùng cho cả hai Next.js app mà không import NestJS internals.
+- [x] Thêm CI test fail khi OpenAPI không hợp lệ hoặc generated types bị cũ.
+- [x] Xác nhận hai frontend app compile được bằng mocked OpenAPI transport.
 - [ ] Commit: `feat(contracts): publish API and domain event contracts`.
 
 ### Milestone 1 — Vòng đời cư dân an toàn (Người A) và nền tảng vận hành (Người B, ngày 6–15)

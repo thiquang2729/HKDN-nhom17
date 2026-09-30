@@ -2,8 +2,13 @@
   "$schema": "https://turbo.build/schema.json",
   "globalPassThroughEnv": ["TEST_DATABASE_URL", "TEST_DATABASE_ADMIN_URL"],
   "tasks": {
+    "generate": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.spec/api/openapi.yaml"],
+      "outputs": ["src/generated/**"],
+      "cache": false
+    },
     "build": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["generate", "^build"],
       "outputs": [".next/**", "!.next/cache/**", "dist/**"]
     },
     "lint": {
