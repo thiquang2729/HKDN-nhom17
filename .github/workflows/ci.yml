@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev-*]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    name: Lint, Test, OpenAPI & Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate OpenAPI spec
+        run: pnpm --filter @hkdn/contracts lint:openapi
+
+      - name: Check generated API contracts are current
+        run: |
+          pnpm generate
+          git diff --exit-code -- packages/contracts/src/generated/
+          test -z "$(git ls-files --others --exclude-standard -- packages/contracts/src/generated/)"
+          pnpm --filter @hkdn/contracts generate:check
+
+      - name: Run lint
+        run: pnpm lint
+
+      - name: Run unit tests
+        run: pnpm test
+
+      - name: Run builds
+        run: pnpm build

@@ -1,0 +1,29 @@
+{
+  "name": "@hkdn/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "generate": "pnpm lint:openapi && node openapi-codegen.config.mjs",
+    "generate:check": "node openapi-codegen.config.mjs --check",
+    "lint:openapi": "spectral lint ../../.spec/api/openapi.yaml --ruleset .spectral.yaml --fail-severity error",
+    "build": "tsc -b",
+    "clean": "rimraf dist tsconfig.tsbuildinfo",
+    "lint": "pnpm lint:openapi && tsc --noEmit",
+    "test": "pnpm generate:check"
+  },
+  "devDependencies": {
+    "@hkdn/typescript-config": "workspace:*",
+    "@stoplight/spectral-cli": "6.16.3",
+    "openapi-typescript": "7.13.0",
+    "rimraf": "^6.0.1",
+    "typescript": "^5.8.2"
+  },
+  "dependencies": {
+    "openapi-fetch": "0.17.0"
+  }
+}

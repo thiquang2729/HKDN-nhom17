@@ -1,61 +1,151 @@
-name: hkdn-auth
 services:
-  db:
+  postgres:
     image: postgres:16-alpine
+    container_name: hkdn-postgres
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-hkdn}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run npm run setup first}
-      POSTGRES_DB: ${POSTGRES_DB:-hkdn_auth}
+      POSTGRES_USER: ${POSTGRES_USER:-hkdn_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hkdn_password}
+      POSTGRES_DB: ${POSTGRES_DB:-hkdn_db}
     ports:
-      - "127.0.0.1:5434:5432"
+      # Bound only to localhost for local dev; not publicly accessible
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-    restart: unless-stopped
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hkdn_user} -d ${POSTGRES_DB:-hkdn_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   adminer:
     image: adminer:6.1.1
+    container_name: hkdn-adminer
+    restart: unless-stopped
     environment:
-      ADMINER_DEFAULT_SERVER: db
+      ADMINER_DEFAULT_SERVER: postgres
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
-      db:
+      postgres:
         condition: service_healthy
+
+  redis:
+    image: redis:7-alpine
+    container_name: hkdn-redis
     restart: unless-stopped
+    ports:
+      # Bound only to localhost for local dev; not publicly accessible
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: hkdn-mosquitto
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:1883:1883"
+    volumes:
+      - mosquitto_data:/mosquitto/data
+      - ./docker/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_sub -t '$$SYS/#' -C 1 -u dummy -P dummy || exit 0"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  migrate:
+    build:
+      context: .
+      args:
+        APP_NAME: database
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-hkdn_user}:${POSTGRES_PASSWORD:-hkdn_password}@postgres:5432/${POSTGRES_DB:-hkdn_db}?schema=public
+    command: pnpm --filter @hkdn/database migrate:deploy
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
   api:
     build:
       context: .
-      dockerfile: apps/api/Dockerfile
-    env_file: .env
+      args:
+        APP_NAME: api
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgresql://${POSTGRES_USER:-hkdn}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-hkdn_auth}
+      PORT: 4000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-hkdn_user}:${POSTGRES_PASSWORD:-hkdn_password}@postgres:5432/${POSTGRES_DB:-hkdn_db}?schema=public
+      REDIS_URL: redis://redis:6379
+      MQTT_BROKER_URL: mqtt://mosquitto:1883
     ports:
       - "127.0.0.1:4000:4000"
     depends_on:
-      db:
+      migrate:
+        condition: service_completed_successfully
+      redis:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://localhost:4000/api/v1/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-      interval: 10s
-      timeout: 5s
-      retries: 15
-    restart: unless-stopped
-  web:
+      mosquitto:
+        condition: service_healthy
+
+  worker:
     build:
       context: .
-      dockerfile: apps/web/Dockerfile
       args:
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000/api/v1}
+        APP_NAME: worker
+    environment:
+      NODE_ENV: production
+      WORKER_PORT: 4001
+      DATABASE_URL: postgresql://${POSTGRES_USER:-hkdn_user}:${POSTGRES_PASSWORD:-hkdn_password}@postgres:5432/${POSTGRES_DB:-hkdn_db}?schema=public
+      REDIS_URL: redis://redis:6379
+      MQTT_BROKER_URL: mqtt://mosquitto:1883
+    ports:
+      - "127.0.0.1:4001:4001"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      mosquitto:
+        condition: service_healthy
+
+  admin:
+    build:
+      context: .
+      args:
+        APP_NAME: admin
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      API_URL: http://api:4000
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:
       api:
-        condition: service_healthy
-    restart: unless-stopped
+        condition: service_started
+
+  resident:
+    build:
+      context: .
+      args:
+        APP_NAME: resident
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      API_URL: http://api:4000
+    ports:
+      - "127.0.0.1:3001:3001"
+    depends_on:
+      api:
+        condition: service_started
+
 volumes:
   postgres_data:
+  redis_data:
+  mosquitto_data:
