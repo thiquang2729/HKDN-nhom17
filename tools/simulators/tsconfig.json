@@ -1,0 +1,6 @@
+{
+  "extends": "../../apps/api/tsconfig.json",
+  "compilerOptions": { "rootDir": ".", "outDir": "dist", "moduleDetection": "force", "typeRoots": ["../../apps/api/node_modules/@types"], "types": ["node"] },
+  "include": ["mqtt-meter-simulator.ts"],
+  "exclude": ["dist"]
+}

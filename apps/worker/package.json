@@ -12,7 +12,8 @@
     "test": "jest",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
-    "test:integration": "jest --config ./test/jest-e2e.json",
+    "test:integration": "jest --config ./test/jest-e2e.json && pnpm run test:foundation",
+    "test:foundation": "pnpm --filter @hkdn/api build && pnpm run build && node --test --test-concurrency=1 test/foundation.integration.mjs",
     "e2e": "jest --config ./test/jest-e2e.json"
   },
   "dependencies": {
@@ -20,6 +21,9 @@
     "@hkdn/database": "workspace:*",
     "@nestjs/common": "^11.0.11",
     "@nestjs/core": "^11.0.11",
+    "@nestjs/bullmq": "11.0.5",
+    "bullmq": "5.81.5",
+    "ioredis": "5.11.1",
     "@nestjs/platform-express": "^11.0.11",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2"
@@ -44,13 +48,13 @@
   },
   "jest": {
     "moduleFileExtensions": ["js", "json", "ts"],
-    "rootDir": "src",
+    "rootDir": ".",
     "testRegex": ".*\\.spec\\.ts$",
     "transform": {
       "^.+\\.(t|j)s$": "ts-jest"
     },
-    "collectCoverageFrom": ["**/*.(t|j)s"],
-    "coverageDirectory": "../coverage",
+    "collectCoverageFrom": ["src/**/*.(t|j)s"],
+    "coverageDirectory": "coverage",
     "testEnvironment": "node"
   }
 }

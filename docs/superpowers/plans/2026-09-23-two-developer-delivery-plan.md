@@ -158,10 +158,10 @@ The initial event names are `ContractActivated`, `ContractTerminated`, `MeterSna
 
 **Files:** Tạo `apps/worker/src/**`, `apps/api/src/modules/integrations/**`, `apps/api/src/modules/realtime/**`, simulator test tại `tools/simulators/**`.
 
-- [ ] Cấu hình BullMQ queues, repeatable jobs, retry/backoff, dead-letter, transactional-outbox polling.
-- [ ] Làm mock adapter `MeterProvider`, `PaymentProvider`, `BiometricProvider`, `NotificationProvider`, `ObjectStorage`; vendor SDK không xuất hiện trong domain module.
+- [x] Cấu hình BullMQ queues, repeatable jobs, retry/backoff, dead-letter, transactional-outbox polling.
+- [x] Làm mock adapter `MeterProvider`, `PaymentProvider`, `BiometricProvider`, `NotificationProvider`, `ObjectStorage`; vendor SDK không xuất hiện trong domain module.
 - [ ] Làm WebSocket gateway xác thực access token và derive subscription phía server.
-- [ ] Test outbox publish trùng, retry sau adapter failure, WebSocket subscription không có quyền, correlation-ID propagation.
+- [x] Test outbox publish trùng, retry sau adapter failure, WebSocket subscription không có quyền, correlation-ID propagation.
 - [ ] Commit: `feat(worker): add outbox, adapters and realtime foundation`.
 
 ### Milestone 2 — Vertical slice công tơ và hóa đơn (Người B, ngày 16–27)

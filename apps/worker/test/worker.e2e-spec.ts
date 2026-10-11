@@ -1,7 +1,12 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication } from '@nestjs/common';
+import { INestApplication, Module } from '@nestjs/common';
 import request from 'supertest';
 import { WorkerModule } from '../src/worker.module';
+import { InfrastructureModule } from '../src/infrastructure/infrastructure.module';
+
+// Health-only tests must not attach consumers/schedulers to deployment Redis queues.
+@Module({})
+class HealthOnlyInfrastructureModule {}
 
 describe('Worker (e2e)', () => {
   let app: INestApplication;
@@ -9,7 +14,7 @@ describe('Worker (e2e)', () => {
   beforeEach(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [WorkerModule],
-    }).compile();
+    }).overrideModule(InfrastructureModule).useModule(HealthOnlyInfrastructureModule).compile();
 
     app = moduleFixture.createNestApplication();
     await app.init();

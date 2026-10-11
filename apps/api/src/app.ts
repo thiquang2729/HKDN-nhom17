@@ -10,6 +10,7 @@ import { Database } from './database';
 import { Settings } from './config';
 import { ProblemFilter } from './errors';
 import { AppModule as BaseAppModule } from './app.module';
+import { IdentityModule } from './modules/identity';
 const email=z.string().trim().toLowerCase().email('Email không hợp lệ.').max(254);
 const registration=z.object({displayName:z.string().trim().min(2,'Nhập họ tên từ 2 ký tự.').max(120),email,password:z.string().min(12,'Mật khẩu cần ít nhất 12 ký tự.').max(128)}).strict();
 const contact=z.object({contact:email,channel:z.literal('email').optional()}).strict();
@@ -39,7 +40,7 @@ class AuthController{
 }
 export async function createApp(db:Database,settings:Settings){
   const auth=new AuthService(db,settings);
-  @Module({imports:[BaseAppModule],controllers:[AuthController],providers:[{provide:'AUTH',useValue:auth}]})class AppModule{}
+  @Module({imports:[BaseAppModule,IdentityModule.register(auth)],controllers:[AuthController]})class AppModule{}
   const app=await NestFactory.create(AppModule,{logger:settings.NODE_ENV==='test'?false:['error','warn','log'],bodyParser:true});
   app.use(helmet());app.use(cookieParser());
   app.enableCors({origin:settings.WEB_ORIGIN,credentials:true,methods:['GET','POST','DELETE','OPTIONS'],allowedHeaders:['Content-Type','Authorization'],exposedHeaders:['Retry-After','X-Request-Id']});
