@@ -1,0 +1,26 @@
+{
+  "name": "hkdn-auth",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "dev": "concurrently -k -n API,WEB -c cyan,blue \"npm run dev -w @hkdn/api\" \"npm run dev -w @hkdn/web\"",
+    "build": "npm run build -w @hkdn/api && npm run build -w @hkdn/web",
+    "typecheck": "npm run typecheck -w @hkdn/api && npm run typecheck -w @hkdn/web",
+    "test": "npm run build -w @hkdn/api && node --test --test-concurrency=1 tests/auth.integration.mjs",
+    "smtp:check": "node scripts/check-smtp.mjs",
+    "db:migrate": "npm run migrate -w @hkdn/api"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "@electric-sql/pglite": "^0.3.14",
+    "smtp-server": "^3.17.0"
+  }
+}
