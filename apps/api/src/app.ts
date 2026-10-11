@@ -35,7 +35,7 @@ class AuthController{
   @Delete('auth/sessions')@HttpCode(204)
   async logout(@Req()req:Request,@Res({passthrough:true})res:Response){await this.auth.logout(req.cookies.hkdn_refresh||'');this.cookie(res,'hkdn_access','',0);this.cookie(res,'hkdn_refresh','',0,'/api/v1/auth');}
   @Get('me')async me(@Req()req:Request){const token=req.cookies.hkdn_access||req.headers.authorization?.replace(/^Bearer /,'')||'';return {data:await this.auth.me(token)};}
-  @Get('me/tenant-memberships')async memberships(@Req()req:Request){await this.me(req);return {data:[],page:{hasMore:false,nextCursor:null}};}
+  @Get('me/tenant-memberships')async memberships(@Req()req:Request){const {data}=await this.me(req);return {data:data.memberships,page:{hasMore:false,nextCursor:null}};}
 }
 export async function createApp(db:Database,settings:Settings){
   const auth=new AuthService(db,settings);

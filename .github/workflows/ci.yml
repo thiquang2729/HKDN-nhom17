@@ -45,5 +45,8 @@ jobs:
       - name: Run unit tests
         run: pnpm test
 
+      - name: Run auth and identity integration tests
+        run: pnpm test:auth
+
       - name: Run builds
         run: pnpm build

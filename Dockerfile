@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 FROM node:24-bookworm-slim AS base
 WORKDIR /workspace
+RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
 RUN corepack enable
 
 FROM base AS dependencies
@@ -20,7 +21,7 @@ ARG APP_NAME
 ARG NEXT_PUBLIC_API_URL=http://localhost:4000/api/v1
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
 COPY . .
-RUN pnpm --filter "@hkdn/${APP_NAME}" build
+RUN pnpm --filter "@hkdn/${APP_NAME}..." build
 
 FROM base AS runtime
 ENV NODE_ENV=production

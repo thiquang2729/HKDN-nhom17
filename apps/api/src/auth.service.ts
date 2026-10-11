@@ -4,6 +4,7 @@ import { Database, Queryable } from './database';
 import { Settings } from './config';
 import { hashPassword,verifyPassword,tokenHash,codeHash,equalHash,encrypt } from './crypto';
 import { Problem } from './errors';
+import { ensureAuthStorage, readBusinessUser } from './identity';
 export class AuthService {
   private dummyHash:Promise<string>;
   constructor(public db:Database,public settings:Settings){this.dummyHash=hashPassword(randomBytes(32).toString('hex'));}
@@ -46,9 +47,12 @@ export class AuthService {
       const {rows}=await tx.query('SELECT * FROM hkdn_auth.challenges WHERE context_hash=$1 AND email=$2 FOR UPDATE',[tokenHash(context),email]);
       const c=rows[0];if(!c||c.consumed_at||c.attempts>=5||new Date(c.expires_at).getTime()<=Date.now())return false;
       if(!equalHash(c.code_hash,codeHash(c.id,code,this.settings.OTP_SECRET))){await tx.query('UPDATE hkdn_auth.challenges SET attempts=attempts+1 WHERE id=$1',[c.id]);return false;}
-      const created=await tx.query(`INSERT INTO hkdn_auth.users(id,email,display_name,password_hash) VALUES($1,$2,$3,$4) ON CONFLICT(email) DO NOTHING RETURNING id`,[randomUUID(),email,c.display_name,c.password_hash]);
+      await tx.query(`INSERT INTO public.users(id,email,display_name,password_hash,status,email_verified_at)
+        VALUES($1,$2,$3,$4,'active',now()) ON CONFLICT(email) DO NOTHING`,[randomUUID(),email,c.display_name,c.password_hash]);
+      const business=(await tx.query('SELECT id FROM public.users WHERE email=$1 FOR SHARE',[email])).rows[0];
+      const storageId=await ensureAuthStorage(tx,business.id);
       await tx.query("UPDATE hkdn_auth.challenges SET consumed_at=now(),password_hash='',code_hash='' WHERE id=$1",[c.id]);
-      await this.audit(tx,'contact.verified',created.rows[0]?.id);return true;
+      await this.audit(tx,'contact.verified',storageId);return true;
     });
     if(!ok)throw new Problem(422,'verification-failed','Mã không hợp lệ, đã hết hạn hoặc đã dùng. Hãy yêu cầu mã mới trong trình duyệt đã đăng ký.');
   }
@@ -59,14 +63,22 @@ export class AuthService {
   }
   async login(email:string,password:string,ip:string){
     await this.limit('login-ip',ip,30,900);await this.limit('login-email',email,8,900);
-    const {rows}=await this.db.query('SELECT * FROM hkdn_auth.users WHERE email=$1',[email]);const user=rows[0];
-    const valid=await verifyPassword(password,user?.password_hash||await this.dummyHash);
-    if(!user||!valid){await this.audit(this.db,'session.denied');throw new Problem(401,'invalid-credentials','Email hoặc mật khẩu chưa chính xác. Nếu vừa đăng ký, hãy xác minh email trước.');}
     const family=randomUUID(),refresh=randomBytes(32).toString('base64url');
-    await this.db.transaction(async tx=>{await tx.query(`INSERT INTO hkdn_auth.sessions(id,family_id,user_id,token_hash,expires_at) VALUES($1,$2,$3,$4,now()+interval '30 days')`,[randomUUID(),family,user.id,tokenHash(refresh)]);await this.audit(tx,'session.created',user.id);});
-    return {refresh,access:await this.sign(user.id,family),user:this.publicUser(user)};
+    const user=await this.db.transaction(async tx=>{
+      const canonical=(await tx.query('SELECT * FROM public.users WHERE email=$1 FOR SHARE',[email])).rows[0];
+      const valid=await verifyPassword(password,canonical?.password_hash||await this.dummyHash);
+      if(!canonical||!valid||canonical.status!=='active'){await this.audit(tx,'session.denied');return null;}
+      const storageId=await ensureAuthStorage(tx,canonical.id);
+      await tx.query(`INSERT INTO hkdn_auth.sessions(id,family_id,user_id,token_hash,expires_at) VALUES($1,$2,$3,$4,now()+interval '30 days')`,[randomUUID(),family,storageId,tokenHash(refresh)]);
+      await this.audit(tx,'session.created',storageId);return readBusinessUser(tx,canonical.id);
+    });
+    if(!user)throw new Problem(401,'invalid-credentials','Email hoặc mật khẩu chưa chính xác. Nếu vừa đăng ký, hãy xác minh email trước.');
+    return {refresh,access:await this.sign(user.id,family),user};
   }
-  private publicUser(u:any){return {id:u.id,displayName:u.display_name,email:u.email,status:'verified',memberships:[]};}
+  private async sessionIdentity(tx:Queryable,storageId:string){
+    return (await tx.query(`SELECT b.id,b.status FROM hkdn_auth.users a
+      JOIN public.users b ON b.id=a.business_user_id WHERE a.id=$1 FOR SHARE OF a,b`,[storageId])).rows[0];
+  }
   private sign(userId:string,family:string){return new SignJWT({sid:family}).setProtectedHeader({alg:'HS256'}).setSubject(userId).setIssuer('hkdn-auth').setAudience('hkdn-web').setIssuedAt().setExpirationTime('15m').sign(new TextEncoder().encode(this.settings.JWT_SECRET));}
   async rotate(token:string){
     const result=await this.db.transaction(async tx=>{
@@ -75,19 +87,39 @@ export class AuthService {
       const {rows}=await tx.query('SELECT * FROM hkdn_auth.sessions WHERE token_hash=$1 FOR UPDATE',[tokenHash(token)]);const s=rows[0];
       if(s.used_at){await tx.query('UPDATE hkdn_auth.sessions SET revoked_at=now() WHERE family_id=$1',[s.family_id]);await this.audit(tx,'session.replay',s.user_id);return null;}
       if(s.revoked_at||new Date(s.expires_at).getTime()<=Date.now())return null;
+      const canonical=await this.sessionIdentity(tx,s.user_id);
+      if(!canonical||canonical.status!=='active'){
+        await tx.query('UPDATE hkdn_auth.sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE family_id=$1',[s.family_id]);return null;
+      }
       const refresh=randomBytes(32).toString('base64url');
       await tx.query('UPDATE hkdn_auth.sessions SET used_at=now() WHERE id=$1',[s.id]);
       await tx.query('INSERT INTO hkdn_auth.sessions(id,family_id,user_id,token_hash,expires_at) VALUES($1,$2,$3,$4,$5)',[randomUUID(),s.family_id,s.user_id,tokenHash(refresh),s.expires_at]);
-      const user=(await tx.query('SELECT * FROM hkdn_auth.users WHERE id=$1',[s.user_id])).rows[0];return {refresh,user,family:s.family_id};
+      const user=await readBusinessUser(tx,canonical.id);return user?{refresh,user,family:s.family_id}:null;
     });
     if(!result)throw new Problem(401,'session-expired','Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại.');
-    return {refresh:result.refresh,access:await this.sign(result.user.id,result.family),user:this.publicUser(result.user)};
+    return {refresh:result.refresh,access:await this.sign(result.user.id,result.family),user:result.user};
   }
   async me(token:string){
-    try{const {payload}=await jwtVerify(token,new TextEncoder().encode(this.settings.JWT_SECRET),{issuer:'hkdn-auth',audience:'hkdn-web',algorithms:['HS256']});
-      const {rows}=await this.db.query(`SELECT u.* FROM hkdn_auth.users u WHERE u.id=$1 AND EXISTS(SELECT 1 FROM hkdn_auth.sessions s WHERE s.family_id=$2 AND s.user_id=u.id AND s.revoked_at IS NULL AND s.used_at IS NULL AND s.expires_at>now())`,[payload.sub,payload.sid]);
-      if(!rows.length)throw new Error('revoked');return this.publicUser(rows[0]);
-    }catch{throw new Problem(401,'session-expired','Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại.');}
+    const expired=()=>new Problem(401,'session-expired','Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại.');
+    let payload;
+    try{({payload}=await jwtVerify(token,new TextEncoder().encode(this.settings.JWT_SECRET),{issuer:'hkdn-auth',audience:'hkdn-web',algorithms:['HS256']}));}
+    catch{throw expired();}
+    const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if(typeof payload.sub!=='string'||!uuid.test(payload.sub)||typeof payload.sid!=='string'||!uuid.test(payload.sid))throw expired();
+    // Serialize with rotation/logout. Returning null (not throwing inside the
+    // transaction) commits revocation; database failures remain diagnosable.
+    const user=await this.db.transaction(async tx=>{
+      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[payload.sid]);
+      const session=(await tx.query(`SELECT user_id FROM hkdn_auth.sessions WHERE family_id=$1
+        AND revoked_at IS NULL AND used_at IS NULL AND expires_at>now() LIMIT 1`,[payload.sid])).rows[0];
+      if(!session)return null;
+      const canonical=await this.sessionIdentity(tx,session.user_id);
+      if(!canonical||canonical.id!==payload.sub||canonical.status!=='active'){
+        await tx.query('UPDATE hkdn_auth.sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE family_id=$1',[payload.sid]);return null;
+      }
+      return readBusinessUser(tx,canonical.id);
+    });
+    if(!user)throw expired();return user;
   }
   async logout(refresh:string){await this.db.transaction(async tx=>{
     const {rows}=await tx.query('SELECT family_id,user_id FROM hkdn_auth.sessions WHERE token_hash=$1',[tokenHash(refresh)]);if(!rows.length)return;

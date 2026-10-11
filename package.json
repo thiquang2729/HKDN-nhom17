@@ -14,7 +14,7 @@
     "clean": "turbo run clean",
     "format": "prettier --write \"**/*.{ts,tsx,md,json}\"",
     "setup": "node scripts/setup.mjs",
-    "test:auth": "pnpm --filter @hkdn/api build && node --test --test-concurrency=1 tests/auth.integration.mjs tests/setup.test.mjs",
+    "test:auth": "pnpm --filter @hkdn/api build && node --test --test-concurrency=1 tests/auth.integration.mjs tests/identity.integration.mjs tests/setup.test.mjs",
     "smtp:check": "node scripts/check-smtp.mjs"
   },
   "devDependencies": {

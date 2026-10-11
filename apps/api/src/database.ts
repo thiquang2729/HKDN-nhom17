@@ -12,7 +12,7 @@ export class PostgresDatabase implements Database {
   }
   close(){return this.pool.end();}
 }
-// A separate schema: never alters the business schema supplied in HKDN's original ZIP.
+// OTP/session compatibility storage; public.users remains authoritative for identity.
 export const migration = `
 CREATE SCHEMA IF NOT EXISTS hkdn_auth;
 CREATE TABLE IF NOT EXISTS hkdn_auth.users (
@@ -39,6 +39,29 @@ CREATE TABLE IF NOT EXISTS hkdn_auth.rate_limits (key text PRIMARY KEY, hits int
 CREATE TABLE IF NOT EXISTS hkdn_auth.audit_events (
  id uuid PRIMARY KEY, action text NOT NULL, user_id uuid, created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE hkdn_auth.users ADD COLUMN IF NOT EXISTS business_user_id uuid;
+INSERT INTO public.users(id,email,display_name,password_hash,status,email_verified_at,created_at)
+ SELECT id,email,display_name,password_hash,'active',verified_at,created_at
+ FROM hkdn_auth.users WHERE business_user_id IS NULL
+ ON CONFLICT(email) DO NOTHING;
+-- An email match is not proof that an old session owns the existing business account.
+UPDATE hkdn_auth.sessions s SET revoked_at=COALESCE(s.revoked_at,now())
+ WHERE s.family_id IN (
+  SELECT old.family_id FROM hkdn_auth.sessions old
+  JOIN hkdn_auth.users a ON a.id=old.user_id
+  JOIN public.users b ON b.email=a.email::public.citext
+  WHERE a.business_user_id IS NULL AND a.id<>b.id
+ );
+UPDATE hkdn_auth.users a SET business_user_id=b.id
+ FROM public.users b WHERE a.business_user_id IS NULL AND b.email=a.email::public.citext;
+CREATE UNIQUE INDEX IF NOT EXISTS auth_users_business_user_id ON hkdn_auth.users(business_user_id);
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='hkdn_auth.users'::regclass AND conname='auth_users_business_user_fk') THEN
+  ALTER TABLE hkdn_auth.users ADD CONSTRAINT auth_users_business_user_fk
+   FOREIGN KEY(business_user_id) REFERENCES public.users(id) ON DELETE RESTRICT;
+ END IF;
+END $$;
+ALTER TABLE hkdn_auth.users ALTER COLUMN business_user_id SET NOT NULL;
 `;
 export async function migrate(db:Database){await db.transaction(async tx=>{
   await tx.query('SELECT pg_advisory_xact_lock(726451239)');
