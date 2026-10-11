@@ -2,9 +2,9 @@ import {PGlite} from '@electric-sql/pglite';
 import {SMTPServer} from 'smtp-server';
 import nodemailer from 'nodemailer';
 import {randomBytes} from 'node:crypto';
-import {migration} from '../apps/api/dist/database.js';
-import {createApp} from '../apps/api/dist/app.js';
-import {MailWorker} from '../apps/api/dist/mail.js';
+import {migration} from '../apps/api/dist/src/database.js';
+import {createApp} from '../apps/api/dist/src/app.js';
+import {MailWorker} from '../apps/api/dist/src/mail.js';
 export async function fixture(port=0){
   const pg=new PGlite();await pg.exec(migration);
   const db={query:(sql,params)=>pg.query(sql,params),transaction:fn=>pg.transaction(tx=>fn({query:(sql,params)=>tx.query(sql,params)})),close:()=>pg.close()};

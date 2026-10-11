@@ -78,6 +78,7 @@ services:
       context: .
       args:
         APP_NAME: api
+    env_file: .env
     environment:
       NODE_ENV: production
       PORT: 4000
@@ -93,6 +94,18 @@ services:
         condition: service_healthy
       mosquitto:
         condition: service_healthy
+
+  web:
+    build:
+      context: .
+      args:
+        APP_NAME: web
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000/api/v1}
+    ports:
+      - "127.0.0.1:3002:3002"
+    depends_on:
+      api:
+        condition: service_started
 
   worker:
     build:

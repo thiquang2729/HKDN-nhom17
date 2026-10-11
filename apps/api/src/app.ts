@@ -9,6 +9,7 @@ import { AuthService } from './auth.service';
 import { Database } from './database';
 import { Settings } from './config';
 import { ProblemFilter } from './errors';
+import { AppModule as BaseAppModule } from './app.module';
 const email=z.string().trim().toLowerCase().email('Email không hợp lệ.').max(254);
 const registration=z.object({displayName:z.string().trim().min(2,'Nhập họ tên từ 2 ký tự.').max(120),email,password:z.string().min(12,'Mật khẩu cần ít nhất 12 ký tự.').max(128)}).strict();
 const contact=z.object({contact:email,channel:z.literal('email').optional()}).strict();
@@ -20,7 +21,6 @@ class AuthController{
     res.cookie(name,value,{httpOnly:true,secure:this.auth.settings.COOKIE_SECURE==='true',sameSite:'lax',path,maxAge:seconds*1000});
   }
   private sessions(res:Response,result:{access:string;refresh:string;user:unknown}){this.cookie(res,'hkdn_access',result.access,900);this.cookie(res,'hkdn_refresh',result.refresh,30*86400,'/api/v1/auth');return {data:result.user};}
-  @Get('health/ready')async health(){await this.auth.db.query('SELECT 1');return {status:'ok'};}
   @Post('auth/registrations')@HttpCode(202)
   async register(@Body()body:unknown,@Req()req:Request,@Res({passthrough:true})res:Response){const input=registration.parse(body);const context=await this.auth.register(input,req.ip||'unknown');this.cookie(res,'hkdn_registration',context,86400,'/api/v1/auth');return {message:'Nếu thông tin đủ điều kiện, mã xác minh sẽ được gửi đến email của bạn.',retryAfter:60};}
   @Post('auth/contact-verification-challenges')@HttpCode(202)
@@ -39,7 +39,7 @@ class AuthController{
 }
 export async function createApp(db:Database,settings:Settings){
   const auth=new AuthService(db,settings);
-  @Module({controllers:[AuthController],providers:[{provide:'AUTH',useValue:auth}]})class AppModule{}
+  @Module({imports:[BaseAppModule],controllers:[AuthController],providers:[{provide:'AUTH',useValue:auth}]})class AppModule{}
   const app=await NestFactory.create(AppModule,{logger:settings.NODE_ENV==='test'?false:['error','warn','log'],bodyParser:true});
   app.use(helmet());app.use(cookieParser());
   app.enableCors({origin:settings.WEB_ORIGIN,credentials:true,methods:['GET','POST','DELETE','OPTIONS'],allowedHeaders:['Content-Type','Authorization'],exposedHeaders:['Retry-After','X-Request-Id']});
@@ -47,6 +47,6 @@ export async function createApp(db:Database,settings:Settings){
     res.setHeader('Cache-Control','no-store');
     if(['POST','DELETE','PATCH','PUT'].includes(req.method)&&req.headers.origin!==settings.WEB_ORIGIN){res.status(403).type('application/problem+json').json({type:'urn:hkdn:problem:origin-denied',status:403,title:'origin-denied',detail:'Nguồn yêu cầu không được phép.'});return;}next();
   });
-  app.setGlobalPrefix('api/v1');app.useGlobalFilters(new ProblemFilter());
+  app.setGlobalPrefix('api/v1', {exclude:['health/live','health/ready']});app.useGlobalFilters(new ProblemFilter());
   return {app,auth};
 }

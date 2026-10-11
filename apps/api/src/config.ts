@@ -1,11 +1,12 @@
 import { config as dotenv } from 'dotenv';
-import { resolve } from 'node:path';
+import { resolve, basename, dirname } from 'node:path';
 import { z } from 'zod';
-dotenv({ path: resolve(__dirname, '../../../.env'), quiet: true });
+const root = resolve(__dirname, basename(dirname(__dirname)) === 'dist' ? '../../../..' : '../../..');
+dotenv({ path: resolve(root, '.env'), quiet: true });
 const envSchema = z.object({
   NODE_ENV: z.enum(['development','test','production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
-  DATABASE_URL: z.string().min(1), WEB_ORIGIN: z.string().url().default('http://localhost:3000'),
+  DATABASE_URL: z.string().min(1), WEB_ORIGIN: z.string().url().default('http://localhost:3002'),
   JWT_SECRET: z.string().min(48), OTP_SECRET: z.string().min(48), MAIL_ENCRYPTION_KEY: z.string().regex(/^[a-f0-9]{64}$/),
   COOKIE_SECURE: z.enum(['true','false']).default('false'),
   SMTP_HOST: z.string().default('smtp.gmail.com'), SMTP_PORT: z.coerce.number().default(465),

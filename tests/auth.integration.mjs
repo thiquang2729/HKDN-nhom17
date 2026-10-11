@@ -1,7 +1,7 @@
 import {test,before,after,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture} from './helpers.mjs';
-import {decrypt,tokenHash} from '../apps/api/dist/crypto.js';
+import {decrypt,tokenHash} from '../apps/api/dist/src/crypto.js';
 let f;let counter=0;const password='MatKhauAnToan2026!';
 before(async()=>{f=await fixture();});after(async()=>{if(f)await f.close();});beforeEach(async()=>{await f.db.query('DELETE FROM hkdn_auth.rate_limits');});
 async function request(path,method='GET',body,cookies={},origin='http://localhost:3000'){
@@ -20,4 +20,14 @@ test('duplicate signup is non-disclosing and never overwrites a verified passwor
 test('concurrent OTP verification creates exactly one account',async()=>{const s=await signup();const results=await Promise.all([request('/auth/contact-verifications','POST',{contact:s.email,code:s.code},{...s.cookies}),request('/auth/contact-verifications','POST',{contact:s.email,code:s.code},{...s.cookies})]);assert.deepEqual(results.map(r=>r.status).sort(),[204,422]);assert.equal((await f.db.query('SELECT id FROM hkdn_auth.users WHERE email=$1',[s.email])).rows.length,1);});
 test('refresh rotates token; replay revokes the entire family including current access',async()=>{const s=await verified();await request('/auth/sessions','POST',{login:s.email,password},s.cookies);const stolen={...s.cookies};const oldRefresh=s.cookies.hkdn_refresh;assert.equal((await request('/auth/tokens','POST',null,s.cookies)).status,200);assert.notEqual(s.cookies.hkdn_refresh,oldRefresh);assert.equal((await request('/auth/tokens','POST',null,stolen)).status,401);assert.equal((await request('/me','GET',null,s.cookies)).status,401);assert.ok((await f.db.query('SELECT token_hash FROM hkdn_auth.sessions WHERE token_hash=$1',[tokenHash(oldRefresh)])).rows.length);});
 test('origin guard blocks cross-site writes and DTO validation rejects weak passwords',async()=>{assert.equal((await request('/auth/registrations','POST',{displayName:'Tester',email:'valid@example.test',password}, {},'https://evil.test')).status,403);const r=await request('/auth/registrations','POST',{displayName:'Tester',email:'valid@example.test',password:'short'});assert.equal(r.status,422);assert.ok(r.data.errors.some(e=>e.field==='password'));});
-test('SMTP failure stays queued then marks failure after bounded retries; never marks delivered',async()=>{const s=await signup();await f.db.query("UPDATE hkdn_auth.mail_jobs SET status='cancelled' WHERE id<>$1 AND status='queued'",[s.job.id]);const {MailWorker}=await import('../apps/api/dist/mail.js');const worker=new MailWorker(f.db,f.settings,{sendMail:async()=>{throw Error('test failure');},close(){}});for(let i=0;i<3;i++){await f.db.query('UPDATE hkdn_auth.mail_jobs SET next_attempt_at=now() WHERE id=$1',[s.job.id]);await worker.tick();}const j=(await f.db.query('SELECT * FROM hkdn_auth.mail_jobs WHERE id=$1',[s.job.id])).rows[0];assert.equal(j.status,'failed');assert.equal(j.attempts,3);assert.equal(j.encrypted_payload,null);});
+test('SMTP failure stays queued then marks failure after bounded retries; never marks delivered',async()=>{const s=await signup();await f.db.query("UPDATE hkdn_auth.mail_jobs SET status='cancelled' WHERE id<>$1 AND status='queued'",[s.job.id]);const {MailWorker}=await import('../apps/api/dist/src/mail.js');const worker=new MailWorker(f.db,f.settings,{sendMail:async()=>{throw Error('test failure');},close(){}});for(let i=0;i<3;i++){await f.db.query('UPDATE hkdn_auth.mail_jobs SET next_attempt_at=now() WHERE id=$1',[s.job.id]);await worker.tick();}const j=(await f.db.query('SELECT * FROM hkdn_auth.mail_jobs WHERE id=$1',[s.job.id])).rows[0];assert.equal(j.status,'failed');assert.equal(j.attempts,3);assert.equal(j.encrypted_payload,null);});
+test('merged API retains Thi health endpoints alongside Quang auth',async()=>{
+  for(const path of ['/health/live','/health/ready']){
+    const response=await fetch(f.origin+path);
+    assert.equal(response.status,200);
+    const body=await response.json();
+    assert.equal(body.status,'ok');
+    assert.equal(body.service,'api');
+  }
+  assert.equal((await request('/me')).status,401);
+});
