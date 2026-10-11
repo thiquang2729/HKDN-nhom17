@@ -1,8 +1,0 @@
-'use client';
-import {useState,useEffect} from 'react';import {useRouter} from 'next/navigation';
-import {AuthShell,Feedback,Icon} from '../../components/auth-ui';import {api,ApiError,message,refreshSession} from '../../lib/api';
-export default function Account(){const router=useRouter();const[user,setUser]=useState<{displayName:string;email:string}|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
-  useEffect(()=>{let alive=true;async function load(){try{let result;try{result=await api('/me');}catch(e){if(!(e instanceof ApiError)||e.status!==401)throw e;await refreshSession();result=await api('/me');}if(alive)setUser(result.data);}catch(e){if(alive){if(e instanceof ApiError&&e.status===401)router.replace('/dang-nhap');else setError(message(e));}}}void load();return()=>{alive=false;};},[router]);
-  async function logout(){setBusy(true);try{await api('/auth/sessions','DELETE');router.replace('/dang-nhap');}catch(e){setError(message(e));setBusy(false);}}
-  return <AuthShell title={user?`Xin chào, ${user.displayName}`:'Tài khoản của bạn'} subtitle={user?'Bạn đã đăng nhập thành công.':'Đang kiểm tra phiên làm việc…'} icon="check"><Feedback error={error}/>{user&&<><div className="account-row"><span>Email đã xác minh</span><strong>{user.email}</strong></div><div className="quiet-note">Tài khoản chưa được gán vào tổ chức. Vui lòng liên hệ quản trị viên để được cấp quyền truy cập cơ sở.</div><button className="primary" onClick={logout} disabled={busy}><Icon type="logout"/>{busy?'Đang đăng xuất…':'Đăng xuất'}</button></>}{error&&!user&&<button className="primary" onClick={()=>location.reload()}>Thử lại</button>}</AuthShell>;
-}
