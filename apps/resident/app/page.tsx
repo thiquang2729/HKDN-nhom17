@@ -1,12 +1,21 @@
+'use client';
+
 import Link from 'next/link';
+import { PortalSessionGate, LogoutLink, usePortalSession } from '@/components/auth/PortalSessionGate';
 
 export default function ResidentHomePage() {
+  return <PortalSessionGate><ResidentHome /></PortalSessionGate>;
+}
+
+function ResidentHome() {
+  const user = usePortalSession();
   return (
     <div className="min-h-screen flex flex-col justify-center items-center p-4 bg-paper">
       <div className="w-full max-w-sm bg-white border border-border p-6 rounded-sm">
         <span className="text-xs uppercase tracking-wider text-muted font-medium">Cổng Cư Dân</span>
-        <h1 className="text-lg font-semibold text-charcoal mt-1">Xin chào, Nguyễn Văn A</h1>
-        <p className="text-xs text-muted mt-1">Phòng P201 — HKDN Sunrise Building</p>
+        <h1 className="text-lg font-semibold text-charcoal mt-1">Xin chào, {user.displayName}</h1>
+        <p className="text-xs text-charcoal mt-1">Bản xem thử: phòng và hóa đơn bên dưới là dữ liệu mô phỏng, chưa gắn với tài khoản.</p>
+        <LogoutLink />
 
         <div className="my-6 p-4 bg-paper border border-border rounded-sm">
           <div className="text-xs text-muted">Hóa đơn cần thanh toán</div>

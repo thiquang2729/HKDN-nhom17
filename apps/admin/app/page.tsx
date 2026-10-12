@@ -19,7 +19,7 @@ export default function AdminHomePage() {
             href="/login"
             className="block w-full py-2.5 px-4 text-center text-sm font-medium border border-border text-charcoal hover:bg-paper transition-colors rounded-sm"
           >
-            Đăng nhập
+            Đăng nhập bằng tài khoản HKDN
           </Link>
         </div>
       </div>

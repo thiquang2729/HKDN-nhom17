@@ -1,8 +1,10 @@
+import { recoverSession } from './session-recovery';
+
 const API=process.env.NEXT_PUBLIC_API_URL||'http://localhost:4000/api/v1';
 export class ApiError extends Error{constructor(message:string,public status:number,public retryAfter=0,public fields:{field:string;message:string}[]=[]){super(message);}}
 export async function api<T=any>(path:string,method='GET',body?:unknown):Promise<T>{
   let response:Response;
-  try{response=await fetch(API+path,{method,credentials:'include',cache:'no-store',headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined});}
+  try{response=await fetch(API+path,{method,credentials:'include',cache:'no-store',signal:AbortSignal.timeout(10000),headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined});}
   catch{throw new ApiError('Không kết nối được máy chủ. Kiểm tra kết nối rồi thử lại.',0);}
   if(response.status===204)return undefined as T;
   const data=await response.json().catch(()=>({}));
@@ -14,3 +16,23 @@ export function rememberEmail(email:string){sessionStorage.setItem('hkdn.pending
 
 let refreshing:Promise<unknown>|null=null;
 export function refreshSession(){if(!refreshing)refreshing=api('/auth/tokens','POST').finally(()=>{refreshing=null;});return refreshing;}
+
+export interface SessionUser {
+  id: string;
+  displayName: string;
+  email?: string;
+  status: string;
+  memberships: { tenantId: string; role: string; status?: string }[];
+}
+let sessionLoad: Promise<{ data: SessionUser }> | null = null;
+export function loadSession() {
+  if (!sessionLoad) {
+    const load = () => api<{ data: SessionUser }>('/me');
+    sessionLoad = typeof navigator !== 'undefined' && navigator.locks
+      ? recoverSession(load, refreshSession, async operation => await navigator.locks.request('hkdn.session-recovery', operation))
+      : load(); // Without cross-tab coordination, require login rather than risk replaying a refresh token.
+    sessionLoad = sessionLoad
+      .finally(() => { sessionLoad = null; });
+  }
+  return sessionLoad;
+}
