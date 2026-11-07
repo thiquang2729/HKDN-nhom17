@@ -36,7 +36,7 @@ export async function readBusinessUser(tx:Queryable,businessUserId:string){
     FROM public.users WHERE id=$1`,[businessUserId])).rows[0];
   if(!user)return null;
   await tx.query("SELECT set_config('app.current_user_id',$1,true)",[businessUserId]);
-  const {rows:memberships}=await tx.query(`SELECT m.id,m.created_at AS "createdAt",m.tenant_id AS "tenantId",r.code AS role,m.status
+  const {rows:memberships}=await tx.query(`SELECT m.id,m.created_at AS "createdAt",m.tenant_id AS "tenantId",t.display_name AS "tenantName",r.code AS role,m.status
     FROM public.tenant_memberships m JOIN public.roles r ON r.id=m.role_id
     JOIN public.tenants t ON t.id=m.tenant_id WHERE m.user_id=$1 ORDER BY m.created_at,m.id`,[businessUserId]);
   return {...user,memberships:memberships.map(m=>({...m,createdAt:new Date(m.createdAt).toISOString()}))};

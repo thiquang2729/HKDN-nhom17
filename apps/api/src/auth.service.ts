@@ -16,15 +16,15 @@ export class AuthService {
     if(rows[0].hits>max)throw new Problem(429,'rate-limit-exceeded','Thao tác quá nhanh. Vui lòng chờ rồi thử lại.',Math.max(1,Math.ceil((new Date(rows[0].expires_at).getTime()-Date.now())/1000)));
   }
   async audit(tx:Queryable,action:string,userId?:string){await tx.query('INSERT INTO hkdn_auth.audit_events(id,action,user_id) VALUES($1,$2,$3)',[randomUUID(),action,userId||null]);}
-  async register(input:{email:string;password:string;displayName:string},ip:string){
+  async register(input:{email:string;password:string;displayName:string;organizationName:string;facilityAddress:string},ip:string){
     await this.limit('register-ip',ip,10,600);await this.limit('send-email',input.email,1,60);
     const passwordHash=await hashPassword(input.password),context=randomBytes(32).toString('base64url');
     await this.db.transaction(async tx=>{
       // Always queue an ownership challenge, including for existing emails. Delivery status
       // must not reveal whether an account exists. Verification never overwrites a user.
       const id=randomUUID(),code=String(randomInt(0,1000000)).padStart(6,'0');
-      await tx.query(`INSERT INTO hkdn_auth.challenges(id,context_hash,email,display_name,password_hash,code_hash,expires_at)
-        VALUES($1,$2,$3,$4,$5,$6,now()+$7*interval '1 second')`,[id,tokenHash(context),input.email,input.displayName,passwordHash,codeHash(id,code,this.settings.OTP_SECRET),this.settings.OTP_TTL_SECONDS]);
+      await tx.query(`INSERT INTO hkdn_auth.challenges(id,context_hash,email,display_name,organization_name,facility_address,password_hash,code_hash,expires_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,now()+$9*interval '1 second')`,[id,tokenHash(context),input.email,input.displayName,input.organizationName,input.facilityAddress,passwordHash,codeHash(id,code,this.settings.OTP_SECRET),this.settings.OTP_TTL_SECONDS]);
       await this.queue(tx,id,code);await this.audit(tx,'registration.requested');
     });return context;
   }
@@ -48,9 +48,22 @@ export class AuthService {
       const c=rows[0];if(!c||c.consumed_at||c.attempts>=5||new Date(c.expires_at).getTime()<=Date.now())return false;
       if(!equalHash(c.code_hash,codeHash(c.id,code,this.settings.OTP_SECRET))){await tx.query('UPDATE hkdn_auth.challenges SET attempts=attempts+1 WHERE id=$1',[c.id]);return false;}
       await tx.query(`INSERT INTO public.users(id,email,display_name,password_hash,status,email_verified_at)
-        VALUES($1,$2,$3,$4,'active',now()) ON CONFLICT(email) DO NOTHING`,[randomUUID(),email,c.display_name,c.password_hash]);
-      const business=(await tx.query('SELECT id FROM public.users WHERE email=$1 FOR SHARE',[email])).rows[0];
+        VALUES($1,$2,$3,$4,'active',now()) ON CONFLICT(email) DO UPDATE SET email_verified_at=COALESCE(public.users.email_verified_at,now())`,[randomUUID(),email,c.display_name,c.password_hash]);
+      const business=(await tx.query('SELECT id,status FROM public.users WHERE email=$1 FOR SHARE',[email])).rows[0];
       const storageId=await ensureAuthStorage(tx,business.id);
+      if(business.status==='active'){
+        const tenantId=randomUUID();
+        const landlord=(await tx.query("SELECT id FROM public.roles WHERE code='landlord'")).rows[0];
+        if(!landlord)throw new Error('Vai trò Chủ nhà chưa được tạo trong database.');
+        const organizationName=String(c.organization_name||`${c.display_name} - HKDN`).trim().slice(0,160);
+        await tx.query(`INSERT INTO public.tenants(id,code,legal_name,display_name,status)
+          VALUES($1,$2,$3,$3,'trial')`,[tenantId,`owner-${tenantId}`,organizationName]);
+        await tx.query("SELECT set_config('app.current_tenant_id',$1,true)",[tenantId]);
+        await tx.query(`INSERT INTO public.facilities(tenant_id,code,name,address)
+          VALUES($1,'MAIN',$2,$3)`,[tenantId,organizationName,String(c.facility_address||'Địa chỉ chưa cập nhật').trim().slice(0,500)]);
+        await tx.query(`INSERT INTO public.tenant_memberships(tenant_id,user_id,role_id,status)
+          VALUES($1,$2,$3,'active')`,[tenantId,business.id,landlord.id]);
+      }
       await tx.query("UPDATE hkdn_auth.challenges SET consumed_at=now(),password_hash='',code_hash='' WHERE id=$1",[c.id]);
       await this.audit(tx,'contact.verified',storageId);return true;
     });

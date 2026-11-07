@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Building2, Grid3X3, Zap, Bell, Search, ChevronDown } from 'lucide-react';
+import { Grid3X3, Zap, Bell, Search, ShieldCheck, LayoutDashboard, Users } from 'lucide-react';
 import { PortalSessionGate, LogoutLink, usePortalSession } from '@/components/auth/PortalSessionGate';
 
 export default function AdminPortalLayout({
@@ -18,8 +18,10 @@ function AdminShell({ children }: { children: React.ReactNode }) {
   const user = usePortalSession();
 
   const navItems = [
-    { href: '/facilities', label: 'Cơ sở vận hành', icon: Building2 },
-    { href: '/rooms', label: 'Ma trận phòng', icon: Grid3X3 },
+    { href: '/dashboard', label: 'Tổng quan', icon: LayoutDashboard },
+    { href: '/rooms', label: 'Phòng', icon: Grid3X3 },
+    { href: '/residents', label: 'Cư dân', icon: ShieldCheck },
+    { href: '/staff', label: 'Nhân sự', icon: Users },
     { href: '/energy', label: 'Năng lượng', icon: Zap },
   ];
 
@@ -37,9 +39,8 @@ function AdminShell({ children }: { children: React.ReactNode }) {
               <div className="text-[10px] text-muted">Quản lý bất động sản</div>
             </div>
           </div>
-          <div className="mt-3 pt-2.5 border-t border-border/60 flex items-center justify-between text-xs text-charcoal">
-            <span className="font-medium truncate">Tòa HKDN Landmark 1</span>
-            <ChevronDown className="w-3.5 h-3.5 text-muted shrink-0" />
+          <div className="mt-3 pt-2.5 border-t border-border/60 text-xs text-muted">
+            Một nhà / tòa nhà đang quản lý
           </div>
         </div>
 
@@ -108,7 +109,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
 
         {/* Workspace Content */}
         <main className="flex-1 p-6 overflow-auto">
-          <p className="mb-4 text-xs text-charcoal border-b border-border pb-3">Bản xem thử: dữ liệu cơ sở, phòng và năng lượng là dữ liệu mô phỏng, chưa gắn với tài khoản.</p>
+          <p className="mb-4 text-xs text-charcoal border-b border-border pb-3">Dữ liệu vận hành được tải từ tổ chức và nhà/tòa nhà đang quản lý.</p>
           {children}
         </main>
       </div>

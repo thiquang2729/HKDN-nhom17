@@ -1,10 +1,11 @@
 import { recoverSession } from './session-recovery';
 
-const API=process.env.NEXT_PUBLIC_API_URL||'http://localhost:4000/api/v1';
+const API=process.env.NEXT_PUBLIC_API_URL||'http://localhost:3000/api/v1';
 export class ApiError extends Error{constructor(message:string,public status:number,public retryAfter=0,public fields:{field:string;message:string}[]=[]){super(message);}}
 export async function api<T=any>(path:string,method='GET',body?:unknown):Promise<T>{
   let response:Response;
-  try{response=await fetch(API+path,{method,credentials:'include',cache:'no-store',signal:AbortSignal.timeout(10000),headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined});}
+  const tenantId=typeof window==='undefined'?null:localStorage.getItem('hkdn_tenant_id');
+  try{response=await fetch(API+path,{method,credentials:'include',cache:'no-store',signal:AbortSignal.timeout(10000),headers:{...(body?{'Content-Type':'application/json'}:{}),...(tenantId?{'X-Tenant-Id':tenantId}:{})},body:body?JSON.stringify(body):undefined});}
   catch{throw new ApiError('Không kết nối được máy chủ. Kiểm tra kết nối rồi thử lại.',0);}
   if(response.status===204)return undefined as T;
   const data=await response.json().catch(()=>({}));
@@ -22,7 +23,7 @@ export interface SessionUser {
   displayName: string;
   email?: string;
   status: string;
-  memberships: { tenantId: string; role: string; status?: string }[];
+  memberships: { id:string; tenantId: string; tenantName?:string; role: string; status?: string }[];
 }
 let sessionLoad: Promise<{ data: SessionUser }> | null = null;
 export function loadSession() {

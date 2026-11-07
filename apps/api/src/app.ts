@@ -11,8 +11,11 @@ import { Settings } from './config';
 import { ProblemFilter } from './errors';
 import { AppModule as BaseAppModule } from './app.module';
 import { IdentityModule } from './modules/identity';
+import { TenantContextController, TenantMembersController } from './modules/identity/tenant-members.controller';
+import { RoomsController } from './modules/rooms/rooms.controller';
+import { ResidentsController } from './modules/residents/residents.controller';
 const email=z.string().trim().toLowerCase().email('Email không hợp lệ.').max(254);
-const registration=z.object({displayName:z.string().trim().min(2,'Nhập họ tên từ 2 ký tự.').max(120),email,password:z.string().min(12,'Mật khẩu cần ít nhất 12 ký tự.').max(128)}).strict();
+const registration=z.object({displayName:z.string().trim().min(2,'Nhập họ tên từ 2 ký tự.').max(120),organizationName:z.string().trim().min(2,'Nhập tên tòa nhà hoặc tổ chức.').max(160),facilityAddress:z.string().trim().min(5,'Nhập địa chỉ tòa nhà.').max(500),email,password:z.string().min(12,'Mật khẩu cần ít nhất 12 ký tự.').max(128)}).strict();
 const contact=z.object({contact:email,channel:z.literal('email').optional()}).strict();
 const verification=z.object({contact:email,code:z.string().regex(/^\d{6}$/,'Nhập đúng 6 chữ số.')}).strict();
 @Controller()
@@ -40,10 +43,10 @@ class AuthController{
 }
 export async function createApp(db:Database,settings:Settings){
   const auth=new AuthService(db,settings);
-  @Module({imports:[BaseAppModule,IdentityModule.register(auth)],controllers:[AuthController]})class AppModule{}
+  @Module({imports:[BaseAppModule,IdentityModule.register(auth)],controllers:[AuthController,TenantContextController,TenantMembersController,RoomsController,ResidentsController]})class AppModule{}
   const app=await NestFactory.create(AppModule,{logger:settings.NODE_ENV==='test'?false:['error','warn','log'],bodyParser:true});
   app.use(helmet());app.use(cookieParser());
-  app.enableCors({origin:settings.WEB_ORIGIN,credentials:true,methods:['GET','POST','DELETE','OPTIONS'],allowedHeaders:['Content-Type','Authorization'],exposedHeaders:['Retry-After','X-Request-Id']});
+  app.enableCors({origin:settings.WEB_ORIGIN,credentials:true,methods:['GET','POST','PATCH','DELETE','OPTIONS'],allowedHeaders:['Content-Type','Authorization','X-Tenant-Id','X-Request-Id'],exposedHeaders:['Retry-After','X-Request-Id']});
   app.use((req:Request,res:Response,next:NextFunction)=>{
     res.setHeader('Cache-Control','no-store');
     if(['POST','DELETE','PATCH','PUT'].includes(req.method)&&req.headers.origin!==settings.WEB_ORIGIN){res.status(403).type('application/problem+json').json({type:'urn:hkdn:problem:origin-denied',status:403,title:'origin-denied',detail:'Nguồn yêu cầu không được phép.'});return;}next();

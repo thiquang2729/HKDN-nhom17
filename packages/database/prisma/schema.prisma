@@ -28,6 +28,7 @@ enum TenantStatus {
 enum MembershipStatus {
   invited
   active
+  suspended
   revoked
 
   @@map("membership_status")

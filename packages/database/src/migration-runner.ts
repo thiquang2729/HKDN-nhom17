@@ -1,6 +1,7 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { Client } from 'pg';
+import { seedDevelopmentOwners } from './default-owner-seed';
 
 // pnpm runs this workspace script from packages/database. CI may override this
 // when invoking the compiled runner from another working directory.
@@ -40,6 +41,11 @@ async function run(): Promise<void> {
       await client.query(sql);
       await client.query('INSERT INTO schema_migrations (filename) VALUES ($1)', [filename]);
       console.log(`Applied ${filename}`);
+    }
+
+    // Seed verified default landlord accounts only in local development.
+    if (process.env.NODE_ENV === 'development') {
+      await seedDevelopmentOwners(client);
     }
   } finally {
     await client.query('SELECT pg_advisory_unlock(73428801)').catch(() => undefined);

@@ -48,7 +48,8 @@ async function bootstrap() {
   }
 }
 
-bootstrap().catch(() => {
-  console.error('Không khởi động được API. Kiểm tra .env, DATABASE_URL và PostgreSQL.');
+bootstrap().catch((error: unknown) => {
+  const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  console.error('Không khởi động được API. Chi tiết:', detail);
   process.exitCode = 1;
 });

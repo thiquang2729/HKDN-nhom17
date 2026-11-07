@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useState, useEffect } from 'react';
 import { AuthShell, PasswordField, Feedback, SubmitButton } from '../../components/auth-ui';
 import { api, ApiError, message } from '../../lib/api';
-import { parsePortal, portalDestination, type Portal } from '../../lib/portal-navigation';
+import { organizationSelectionDestination, parsePortal, type Portal } from '../../lib/portal-navigation';
 
 export default function Login() {
   const router = useRouter();
@@ -34,15 +34,15 @@ export default function Login() {
     try {
       await api('/auth/sessions', 'POST', { login: email.trim().toLowerCase(), password });
       setPassword('');
+      localStorage.removeItem('hkdn_tenant_id');
       sessionStorage.removeItem('hkdn.portal');
-      if (portal) window.location.replace(portalDestination(portal));
-      else router.replace('/tai-khoan');
+      router.replace(organizationSelectionDestination(portal));
     } catch (error) {
       setError(message(error) + (error instanceof ApiError && error.retryAfter ? ` Thử lại sau ${error.retryAfter} giây.` : ''));
     } finally { setBusy(false); }
   }
   return (
-    <AuthShell title={portal === 'admin' ? 'Đăng nhập quản trị' : portal === 'resident' ? 'Đăng nhập cư dân' : 'Đăng nhập'} subtitle="Dùng tài khoản HKDN đã xác minh email để tiếp tục." icon="building">
+    <AuthShell title={portal === 'admin' ? 'Đăng nhập quản trị' : portal === 'resident' ? 'Đăng nhập cư dân' : 'Đăng nhập'} subtitle="Dùng tài khoản chủ tòa nhà hoặc tài khoản do tổ chức cấp để đăng nhập." icon="building">
       <form onSubmit={submit}>
         <Feedback error={error} success={success} />
         <div className="field">

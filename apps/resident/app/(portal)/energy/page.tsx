@@ -1,82 +1,37 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { residentEnergyStore, type ResidentEnergyState } from '@/lib/resident-energy-data';
-import { LiveDemandCard } from '@/components/energy/LiveDemandCard';
-import { TariffProjectionCard } from '@/components/energy/TariffProjectionCard';
-import { ConsumptionChart } from '@/components/energy/ConsumptionChart';
-import { DiagnosticsCard } from '@/components/energy/DiagnosticsCard';
+import { useEffect, useState } from 'react';
+import { Building2, RefreshCw, Zap } from 'lucide-react';
+import { usePortalSession } from '@/components/auth/PortalSessionGate';
+import { fetchResidentDashboard, type ResidentDashboard } from '@/lib/resident-dashboard';
 
 export default function ResidentEnergyPage() {
-  const [data, setData] = useState<ResidentEnergyState>(residentEnergyStore.getState());
-
+  const user = usePortalSession();
+  const [data, setData] = useState<ResidentDashboard | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [refresh, setRefresh] = useState(0);
   useEffect(() => {
-    const update = () => setData(residentEnergyStore.getState());
-    update();
-    const unsubscribe = residentEnergyStore.subscribe(update);
-    return () => unsubscribe();
-  }, []);
+    const controller = new AbortController();
+    setLoading(true); setError('');
+    void fetchResidentDashboard(user, controller.signal).then(setData).catch(cause => {
+      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Không tải được thông tin phòng.');
+    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [refresh, user]);
 
-  return (
-    <div className="flex flex-col gap-4 max-w-md mx-auto text-charcoal">
-      {/* Live Status Context Header matching Stitch */}
-      <div className="flex items-center justify-between px-1 text-muted text-xs">
-        <div className="flex items-center gap-1.5">
-          <span
-            className={`w-2 h-2 rounded-full ${
-              data.isOnline ? 'bg-status-success animate-pulse' : 'bg-status-warning'
-            }`}
-          />
-          <span className="text-charcoal font-medium">
-            {data.isOnline ? 'Trực tiếp (WebSocket Live)' : 'Mất kết nối thiết bị'}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => residentEnergyStore.toggleOnline()}
-            className="text-[10px] text-muted hover:text-navy px-1.5 py-0.5 bg-white border border-border rounded-sm transition-colors"
-            title="Bấm để mô phỏng trạng thái Online/Offline"
-          >
-            {data.isOnline ? 'Mô phỏng: Online' : 'Mô phỏng: Offline'}
-          </button>
-          <span className="text-[11px] text-muted">
-            Cập nhật {data.lastUpdatedTime}
-          </span>
-        </div>
-      </div>
-
-      {/* Primary Live Power Card */}
-      <LiveDemandCard
-        powerW={data.currentPowerW}
-        todayKwh={data.todayKwh}
-        todayCostVnd={data.todayCostVnd}
-        isOnline={data.isOnline}
-      />
-
-      {/* Tariff Projection Card */}
-      <TariffProjectionCard
-        monthKwh={data.monthKwh}
-        projectedCostVnd={data.monthProjectedCostVnd}
-        tiers={data.tariffTiers}
-        currentTierNumber={data.currentTierNumber}
-        totalTiers={data.totalTiers}
-        remainingKwh={data.kwhRemainingToNextTier}
-        nextTierRateVnd={data.nextTierRateVnd}
-      />
-
-      {/* Usage History Card (with SVG Bar Chart & Granularity Toggle) */}
-      <ConsumptionChart
-        daily={data.dailyHistory}
-        monthly={data.monthlyHistory}
-        sevenDayTotalKwh={data.sevenDayTotalKwh}
-        sevenDayAverageKwh={data.sevenDayAverageKwh}
-        sevenDayTrendPercent={data.sevenDayTrendPercent}
-      />
-
-      {/* Technical Diagnostics & Smart Tips Card */}
-      <DiagnosticsCard meterCode={data.meterCode} />
-    </div>
-  );
+  if (loading) return <p role="status" className="border border-border bg-white p-5 text-sm text-muted">Đang tải thông tin công tơ…</p>;
+  if (error) return <div role="alert" className="border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{error}<button type="button" onClick={() => setRefresh(value => value + 1)} className="mt-2 flex items-center gap-1 font-medium underline"><RefreshCw className="h-3.5 w-3.5"/>Thử lại</button></div>;
+  return <div className="space-y-4">
+    {data?.hasCurrentContract ? <section className="border border-border bg-white p-4">
+      <p className="text-xs font-medium uppercase tracking-wide text-muted">Phòng của bạn</p>
+      <div className="mt-2 flex items-center gap-2"><Building2 className="h-4 w-4 text-navy"/><span className="text-sm font-semibold text-charcoal">{data.roomCode} · {data.facilityName}</span></div>
+      <p className="mt-1 text-xs text-muted">{data.floorName}</p>
+    </section> : <section className="border border-amber-200 bg-amber-50 p-4 text-sm text-charcoal"><div className="flex items-center gap-2"><Building2 className="h-4 w-4 text-amber-700"/><span className="font-medium">Chưa có phòng đang thuê được liên kết.</span></div></section>}
+    <section className="border border-border bg-white p-5 text-center">
+      <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-50"><Zap className="h-6 w-6 text-amber-600"/></span>
+      <h2 className="mt-3 text-base font-semibold text-charcoal">Chưa có số liệu công tơ</h2>
+      <p className="mx-auto mt-1 max-w-sm text-sm leading-5 text-muted">Khi ban quản lý liên kết công tơ với phòng và thiết bị gửi dữ liệu, chỉ số điện cùng lịch sử tiêu thụ sẽ hiển thị tại đây.</p>
+    </section>
+  </div>;
 }

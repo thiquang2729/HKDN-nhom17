@@ -1,3 +1,4 @@
+//  Kết nối DB và migration hiện tại
 import { Pool } from 'pg';
 export interface Queryable { query(sql:string,params?:any[]):Promise<{rows:any[];rowCount?:number|null}>; }
 export interface Database extends Queryable { transaction<T>(fn:(tx:Queryable)=>Promise<T>):Promise<T>; close():Promise<void>; }
@@ -20,10 +21,12 @@ CREATE TABLE IF NOT EXISTS hkdn_auth.users (
  password_hash text NOT NULL, verified_at timestamptz NOT NULL DEFAULT now(), created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS hkdn_auth.challenges (
- id uuid PRIMARY KEY, context_hash text UNIQUE NOT NULL, email text NOT NULL, display_name text NOT NULL,
+ id uuid PRIMARY KEY, context_hash text UNIQUE NOT NULL, email text NOT NULL, display_name text NOT NULL, organization_name text, facility_address text,
  password_hash text NOT NULL, code_hash text NOT NULL, expires_at timestamptz NOT NULL,
  attempts integer NOT NULL DEFAULT 0, consumed_at timestamptz, created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE hkdn_auth.challenges ADD COLUMN IF NOT EXISTS organization_name text;
+ALTER TABLE hkdn_auth.challenges ADD COLUMN IF NOT EXISTS facility_address text;
 CREATE INDEX IF NOT EXISTS challenges_email ON hkdn_auth.challenges(email);
 CREATE TABLE IF NOT EXISTS hkdn_auth.sessions (
  id uuid PRIMARY KEY, family_id uuid NOT NULL, user_id uuid NOT NULL REFERENCES hkdn_auth.users(id),

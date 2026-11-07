@@ -2,7 +2,7 @@ import type { ApiSchemas } from '@hkdn/contracts';
 
 export type PortalUser = ApiSchemas['UserEnvelope']['data'];
 export type SessionAccess = { kind: 'allowed' | 'pending' | 'denied'; user: PortalUser } | { kind: 'invalid' };
-const roles = new Set(['landlord', 'manager', 'accountant', 'technician', 'security']);
+const roles = new Set(['landlord', 'manager', 'staff', 'accountant', 'technician', 'security']);
 
 export function handoffBlocked(value: string | null, now: number): boolean {
   return value === 'blocked' || (value !== null && now - Number(value) < 30000);
@@ -27,7 +27,7 @@ export function classifySession(payload: unknown): SessionAccess {
 }
 
 export function authWebUrl(action: 'truy-cap' | 'dang-xuat'): string {
-  const origin = new URL(process.env.NEXT_PUBLIC_AUTH_WEB_ORIGIN || 'http://localhost:3002');
+  const origin = new URL(process.env.NEXT_PUBLIC_AUTH_WEB_ORIGIN || 'http://localhost:3000');
   if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password ||
       origin.pathname !== '/' || origin.search || origin.hash) {
     throw new Error('Địa chỉ đăng nhập chưa được cấu hình đúng. Vui lòng liên hệ quản trị viên.');

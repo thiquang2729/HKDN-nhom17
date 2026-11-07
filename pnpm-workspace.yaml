@@ -13,5 +13,6 @@ allowBuilds:
   '@prisma/engines': true
   '@scarf/scarf': true
   esbuild: true
+  msgpackr-extract: true
   prisma: true
   unrs-resolver: true

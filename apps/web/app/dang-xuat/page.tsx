@@ -16,6 +16,7 @@ export default function Logout() {
     setError('');
     try {
       await api('/auth/sessions', 'DELETE');
+      localStorage.removeItem('hkdn_tenant_id');
       window.location.replace(authPath('/dang-nhap', portal));
     } catch (error) { setError(message(error)); setBusy(false); }
   }

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { AuthShell, Feedback } from '../../components/auth-ui';
 import { ApiError, loadSession, message } from '../../lib/api';
-import { authPath, parsePortal, portalDestination } from '../../lib/portal-navigation';
+import { authPath, organizationSelectionDestination, parsePortal } from '../../lib/portal-navigation';
 
 export default function PortalEntry() {
   const [error, setError] = useState('');
@@ -14,7 +14,7 @@ export default function PortalEntry() {
     async function enter() {
       try {
         await loadSession();
-        if (alive) window.location.replace(portalDestination(portal));
+        if (alive) window.location.replace(organizationSelectionDestination(portal));
       } catch (error) {
         if (!alive) return;
         if (error instanceof ApiError && error.status === 401) {

@@ -1,3 +1,4 @@
+// Đọc biến .env
 import { config as dotenv } from 'dotenv';
 import { resolve, basename, dirname } from 'node:path';
 import { z } from 'zod';
