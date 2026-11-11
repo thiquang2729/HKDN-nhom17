@@ -9,3 +9,9 @@ coverage/
 !.env.*.example
 .DS_Store
 *.tsbuildinfo
+
+# Local skills and generated artifacts
+.agents/skills/graphify/
+.agents/skills/impeccable/
+skills-lock.json
+graphify-out/

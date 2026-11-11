@@ -2,17 +2,44 @@
 @import "tw-animate-css";
 
 :root {
-  --background: #fafaf9;
-  --foreground: #202522;
+  /* Bảng màu theo docs/DESIGN.md: Navy điều hành, nền giấy nhạt, bề mặt trắng, chữ than */
+  --background: #f6f7f8;
+  --foreground: #26343d;
   --card: #ffffff;
-  --primary: #216346;
+  --card-foreground: #26343d;
+  --popover: #ffffff;
+  --popover-foreground: #26343d;
+  --primary: #18364c;
   --primary-foreground: #ffffff;
-  --muted: #f0f2ef;
-  --muted-foreground: #56615a;
-  --border: #dce1dc;
-  --input: #cbd3cc;
-  --ring: #216346;
-  --radius: 0.625rem;
+  --secondary: #eef2f4;
+  --secondary-foreground: #26343d;
+  --muted: #eef2f4;
+  /* Chỉnh tối nhẹ từ #6E7B84 để đạt độ tương phản >= 4.5:1 (WCAG 2.2 AA) trên nền #FFFFFF và #F6F7F8 */
+  --muted-foreground: #55626b;
+  --accent: #eef3f6;
+  --accent-foreground: #18364c;
+  --destructive: #b43c3c;
+  --destructive-foreground: #ffffff;
+  --border: #e4e8ea;
+  --input: #cfd6da;
+  --ring: #18364c;
+  --radius: 0.5rem;
+
+  /* Trạng thái có ngữ cảnh theo docs/DESIGN.md & 08-cross-layer-contract.md */
+  --status-occupied: #2e6b4f;
+  --status-attention: #a66321;
+  --status-overdue: #b43c3c;
+  --status-neutral: #6e7b84;
+
+  /* Token riêng cho shadcn Sidebar */
+  --sidebar: #ffffff;
+  --sidebar-foreground: #26343d;
+  --sidebar-primary: #18364c;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #eef3f6;
+  --sidebar-accent-foreground: #18364c;
+  --sidebar-border: #e4e8ea;
+  --sidebar-ring: #18364c;
 }
 
 @theme inline {
@@ -20,20 +47,54 @@
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
   --radius-md: var(--radius);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
 }
 
 @layer base {
-  * { @apply border-border; }
-  body { @apply m-0 bg-background font-sans text-foreground antialiased; }
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply m-0 bg-background font-sans text-foreground antialiased;
+    caret-color: var(--primary);
+  }
+
+  ::selection {
+    background-color: rgba(24, 54, 76, 0.14);
+    color: var(--primary);
+  }
+
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 }

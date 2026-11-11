@@ -4,7 +4,12 @@ import type { Express } from 'express';
 import swaggerUi from 'swagger-ui-express';
 
 // Same relative path from src/ and dist/. Do not duplicate the API contract.
-const document = parse(readFileSync(new URL('../../../.spec/api/openapi.yaml', import.meta.url), 'utf8')) as Record<string, unknown>;
+// The checked-in contract reuses many YAML anchors. This exception is only for
+// this trusted local file; never apply it to user-provided YAML.
+const document = parse(
+  readFileSync(new URL('../../../.spec/api/openapi.yaml', import.meta.url), 'utf8'),
+  { maxAliasCount: -1 },
+) as Record<string, unknown>;
 
 export function mountOpenApi(app: Express) {
   app.get('/api/openapi.json', (_req, res) => {
