@@ -1,13 +1,27 @@
+import * as React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { AdminLayout } from '@/features/admin/components/admin-layout';
 import { ALL_ADMIN_NAV_ITEMS } from '@/features/admin/navigation/admin-navigation';
 import { AdminModulePlaceholderPage } from '@/features/admin/pages/admin-module-placeholder-page';
+import { CashLedgerPage } from '@/features/admin/pages/cash-ledger-page';
+import { DebtsPage } from '@/features/admin/pages/debts-page';
+import { InvoicesPage } from '@/features/admin/pages/invoices-page';
+import { MeterReadingsPage } from '@/features/admin/pages/meter-readings-page';
+import { ReportsPage } from '@/features/admin/pages/reports-page';
 import { FoundationPage } from '@/features/foundation/foundation-page';
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, staleTime: 30_000 } },
 });
+
+const ADMIN_PAGE_ELEMENTS: Record<string, React.ReactNode> = {
+  'meter-readings': <MeterReadingsPage />,
+  invoices: <InvoicesPage />,
+  debts: <DebtsPage />,
+  'cash-ledger': <CashLedgerPage />,
+  reports: <ReportsPage />,
+};
 
 export function App() {
   return (
@@ -22,7 +36,7 @@ export function App() {
               <Route
                 key={item.id}
                 path={item.path.replace('/admin/', '')}
-                element={<AdminModulePlaceholderPage />}
+                element={ADMIN_PAGE_ELEMENTS[item.id] ?? <AdminModulePlaceholderPage />}
               />
             ))}
             <Route

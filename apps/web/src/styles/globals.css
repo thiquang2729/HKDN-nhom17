@@ -31,6 +31,13 @@
   --status-overdue: #b43c3c;
   --status-neutral: #6e7b84;
 
+  /* Token biểu đồ Recharts v3 hài hòa theo bảng màu hệ thống */
+  --chart-1: #18364c;
+  --chart-2: #2e6b4f;
+  --chart-3: #a66321;
+  --chart-4: #3b6e8c;
+  --chart-5: #6e7b84;
+
   /* Token riêng cho shadcn Sidebar */
   --sidebar: #ffffff;
   --sidebar-foreground: #26343d;
@@ -72,6 +79,11 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
 }
 
 @layer base {
