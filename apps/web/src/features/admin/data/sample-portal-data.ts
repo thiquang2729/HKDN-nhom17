@@ -25,6 +25,12 @@ export interface BillingReconciliationPoint {
   collectedVnd: number;
 }
 
+export interface CashFlowMonthlyPoint {
+  month: string;
+  inflowVnd: number;
+  outflowVnd: number;
+}
+
 export interface InvoiceSampleItem {
   id: string;
   invoiceNumber: string;
@@ -388,6 +394,21 @@ export const INVOICE_SAMPLE_ITEMS: readonly InvoiceSampleItem[] = [
   },
 ];
 
+export const CASH_FLOW_MONTHLY_SERIES: readonly CashFlowMonthlyPoint[] = [
+  { month: 'T11/25', inflowVnd: 184_500_000, outflowVnd: 19_200_000 },
+  { month: 'T12/25', inflowVnd: 187_100_000, outflowVnd: 21_500_000 },
+  { month: 'T1/26', inflowVnd: 190_400_000, outflowVnd: 20_800_000 },
+  { month: 'T2/26', inflowVnd: 185_200_000, outflowVnd: 18_400_000 },
+  { month: 'T3/26', inflowVnd: 193_600_000, outflowVnd: 22_100_000 },
+  { month: 'T4/26', inflowVnd: 195_300_000, outflowVnd: 20_950_000 },
+  { month: 'T5/26', inflowVnd: 198_200_000, outflowVnd: 21_300_000 },
+  { month: 'T6/26', inflowVnd: 201_900_000, outflowVnd: 24_600_000 },
+  { month: 'T7/26', inflowVnd: 210_400_000, outflowVnd: 27_900_000 },
+  { month: 'T8/26', inflowVnd: 209_100_000, outflowVnd: 25_400_000 },
+  { month: 'T9/26', inflowVnd: 214_100_000, outflowVnd: 22_850_000 },
+  { month: 'T10/26', inflowVnd: 207_692_500, outflowVnd: 23_880_000 },
+];
+
 export const CASH_LEDGER_SAMPLE_ITEMS: readonly CashLedgerSampleItem[] = [
   {
     id: 'cl-1',
@@ -436,6 +457,78 @@ export const CASH_LEDGER_SAMPLE_ITEMS: readonly CashLedgerSampleItem[] = [
     actorName: 'Quản lý vận hành',
     channelLabel: 'Tiền mặt',
     evidenceCode: 'PT_204_00142',
+  },
+  {
+    id: 'cl-5',
+    occurredAt: '30/10/2026 09:30',
+    direction: 'in',
+    category: 'Thu tiền hóa đơn',
+    description: 'Tiền phòng & dịch vụ P.102',
+    detail: 'Kỳ T10/2026 · INV-202610-102 · Cư dân: Lê Ngọc Mai',
+    amountVnd: 7_420_000,
+    actorName: 'Quản trị viên',
+    channelLabel: 'Chuyển khoản thủ công',
+    evidenceCode: 'CK_102_88105',
+  },
+  {
+    id: 'cl-6',
+    occurredAt: '29/10/2026 16:45',
+    direction: 'out',
+    category: 'Chi vận hành',
+    description: 'Tiền nước sạch toàn tòa nhà T10',
+    detail: 'Đồng hồ tổng HKDN_W01 · Hóa đơn cấp nước tháng 10/2026',
+    amountVnd: 4_280_000,
+    actorName: 'Quản trị viên',
+    channelLabel: 'Chứng từ chi thủ công',
+    evidenceCode: 'NUOC_CT_1044',
+  },
+  {
+    id: 'cl-7',
+    occurredAt: '29/10/2026 15:10',
+    direction: 'in',
+    category: 'Thu tiền hóa đơn',
+    description: 'Tiền phòng & dịch vụ P.103',
+    detail: 'Kỳ T10/2026 · INV-202610-103 · Cư dân: Hoàng Văn Long',
+    amountVnd: 8_250_000,
+    actorName: 'Quản lý vận hành',
+    channelLabel: 'Chuyển khoản thủ công',
+    evidenceCode: 'CK_103_88077',
+  },
+  {
+    id: 'cl-8',
+    occurredAt: '28/10/2026 14:00',
+    direction: 'in',
+    category: 'Thu tiền hóa đơn',
+    description: 'Tiền phòng & dịch vụ P.105',
+    detail: 'Kỳ T10/2026 · INV-202610-105 · Cư dân: Bùi Thị Thanh',
+    amountVnd: 7_890_000,
+    actorName: 'Quản lý vận hành',
+    channelLabel: 'Tiền mặt',
+    evidenceCode: 'PT_105_00138',
+  },
+  {
+    id: 'cl-9',
+    occurredAt: '28/10/2026 11:20',
+    direction: 'in',
+    category: 'Thu tiền hóa đơn',
+    description: 'Tiền phòng & dịch vụ P.106',
+    detail: 'Kỳ T10/2026 · INV-202610-106 · Cư dân: Võ Minh Tuấn',
+    amountVnd: 9_120_000,
+    actorName: 'Quản trị viên',
+    channelLabel: 'Chuyển khoản thủ công',
+    evidenceCode: 'CK_106_87990',
+  },
+  {
+    id: 'cl-10',
+    occurredAt: '27/10/2026 10:15',
+    direction: 'out',
+    category: 'Chi sửa chữa ticket',
+    description: 'Sửa chữa chống thấm P.306',
+    detail: 'Ticket TK-2026-014 · Chi phí tòa nhà chịu',
+    amountVnd: 3_150_000,
+    actorName: 'Quản trị viên',
+    channelLabel: 'Chứng từ chi thủ công',
+    evidenceCode: 'PC_TK_014_2710',
   },
 ];
 
