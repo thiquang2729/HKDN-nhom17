@@ -1,0 +1,39 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+:root {
+  --background: #fafaf9;
+  --foreground: #202522;
+  --card: #ffffff;
+  --primary: #216346;
+  --primary-foreground: #ffffff;
+  --muted: #f0f2ef;
+  --muted-foreground: #56615a;
+  --border: #dce1dc;
+  --input: #cbd3cc;
+  --ring: #216346;
+  --radius: 0.625rem;
+}
+
+@theme inline {
+  --font-sans: 'Be Vietnam Pro', sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-md: var(--radius);
+}
+
+@layer base {
+  * { @apply border-border; }
+  body { @apply m-0 bg-background font-sans text-foreground antialiased; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
+}

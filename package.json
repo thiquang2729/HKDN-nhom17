@@ -1,0 +1,43 @@
+{
+  "name": "hkdn",
+  "version": "1.0.0",
+  "private": true,
+  "description": "HKDN modular monorepo — React, Express and PostgreSQL",
+  "workspaces": ["apps/*", "packages/*"],
+  "engines": {
+    "node": "^22.12.0 || >=24.0.0"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n api,web \"npm run dev -w @hkdn/api\" \"npm run dev -w @hkdn/web\"",
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run check:types && npm run typecheck --workspaces --if-present",
+    "lint": "eslint apps packages",
+    "test": "npm run test --workspaces --if-present",
+    "db:generate": "prisma generate --schema database/internal/schema.prisma",
+    "db:up": "docker compose up -d --wait db",
+    "test:database:postgres": "node --env-file=.env tools/test-postgres.mjs",
+    "docker:up": "docker compose up --build -d",
+    "docker:down": "docker compose down",
+    "check:docs": "node tools/check-docs.mjs",
+    "validate:api": "spectral lint .spec/api/openapi.yaml --ruleset .spectral.yaml --fail-severity error",
+    "validate:prisma": "node tools/validate-prisma.mjs",
+    "generate:types": "node tools/generate-types.mjs",
+    "check:types": "tsc --noEmit -p tsconfig.contracts.json",
+    "test:database": "node database/internal/tests/schema.test.cjs",
+    "check": "npm run check:docs && npm run validate:api && npm run validate:prisma && npm run check:types && npm run test:database"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.0",
+    "concurrently": "^9.2.1",
+    "eslint": "^9.39.0",
+    "globals": "^16.5.0",
+    "typescript-eslint": "^8.46.0",
+    "@electric-sql/pglite": "0.3.16",
+    "@prisma/client": "6.19.3",
+    "@stoplight/spectral-cli": "6.16.3",
+    "openapi-typescript": "7.13.0",
+    "pg": "8.23.0",
+    "prisma": "6.19.3",
+    "typescript": "5.9.3"
+  }
+}

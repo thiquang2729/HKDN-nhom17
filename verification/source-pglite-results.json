@@ -1,0 +1,132 @@
+{
+  "engine": "PGlite PostgreSQL WASM",
+  "realPostgreSQL": false,
+  "tests": [
+    {
+      "name": "exactly three roles; legacy role rejected",
+      "status": "PASS"
+    },
+    {
+      "name": "single-property constraint",
+      "status": "PASS"
+    },
+    {
+      "name": "runtime has no superuser/bypass or ownership",
+      "status": "PASS"
+    },
+    {
+      "name": "missing actor denies room rows",
+      "status": "PASS"
+    },
+    {
+      "name": "missing actor cannot create even a resident account",
+      "status": "PASS"
+    },
+    {
+      "name": "manager creates resident but cannot create/assign manager or admin",
+      "status": "PASS"
+    },
+    {
+      "name": "manager creates contract bundle atomically",
+      "status": "PASS"
+    },
+    {
+      "name": "manager cannot edit/delete/activate saved contract",
+      "status": "PASS"
+    },
+    {
+      "name": "active contract must retain primary payer; overlapping occupancy rejected",
+      "status": "PASS"
+    },
+    {
+      "name": "manager denied report, ledger rows and report file",
+      "status": "PASS"
+    },
+    {
+      "name": "resident sees only own invoices and contracts",
+      "status": "PASS"
+    },
+    {
+      "name": "resident can choose active ticket category; manager can read property settings",
+      "status": "PASS"
+    },
+    {
+      "name": "resident updates own profile without relinking or changing identity fields",
+      "status": "PASS"
+    },
+    {
+      "name": "manual readings require correct evidence and non-negative consumption",
+      "status": "PASS"
+    },
+    {
+      "name": "partial manual payment and exact idempotent retry",
+      "status": "PASS"
+    },
+    {
+      "name": "reused key with changed body and stale version rejected",
+      "status": "PASS"
+    },
+    {
+      "name": "overpayment creates pending excess, one allocation and one cash receipt",
+      "status": "PASS"
+    },
+    {
+      "name": "resident cannot record a payment; manager cannot forge allocation",
+      "status": "PASS"
+    },
+    {
+      "name": "issued lines, payment-bearing void and finance/audit mutation rejected",
+      "status": "PASS"
+    },
+    {
+      "name": "resident ticket scope and manager assignment/acceptance workflow",
+      "status": "PASS"
+    },
+    {
+      "name": "manager publishes notices; resident cannot see drafts; edits retain revision",
+      "status": "PASS"
+    },
+    {
+      "name": "review: initial/contact-change purpose separate; profile photo must have correct purpose",
+      "status": "PASS"
+    },
+    {
+      "name": "review: self-account works without permission to edit another account",
+      "status": "PASS"
+    },
+    {
+      "name": "review: private Identity pool reads credentials but cannot grant role or operate rooms",
+      "status": "PASS"
+    },
+    {
+      "name": "review: physical columns and FK count match the ORM model metadata",
+      "status": "PASS"
+    },
+    {
+      "name": "review: inactive room excluded from matrix",
+      "status": "PASS"
+    },
+    {
+      "name": "review: expired unreleased room stays held; future active contract is reserved",
+      "status": "PASS"
+    },
+    {
+      "name": "review: resident cannot see draft invoice/lines but may read evidence of issued own invoice",
+      "status": "PASS"
+    },
+    {
+      "name": "review: operator cannot forge resident acceptance/rating",
+      "status": "PASS"
+    },
+    {
+      "name": "review: exception amount immutable; admin resolution records actor/time and audit",
+      "status": "PASS"
+    },
+    {
+      "name": "review: confirmed settlement requires typed calculation and cannot be edited/deleted",
+      "status": "PASS"
+    }
+  ],
+  "total": 31,
+  "passed": 31
+}

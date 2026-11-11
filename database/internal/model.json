@@ -1,0 +1,2894 @@
+{
+  "enums": {
+    "app_role": [
+      "admin",
+      "manager",
+      "resident"
+    ],
+    "account_status": [
+      "invited",
+      "active",
+      "suspended",
+      "disabled"
+    ],
+    "room_status": [
+      "available",
+      "maintenance",
+      "inactive"
+    ],
+    "reservation_status": [
+      "draft",
+      "confirmed",
+      "expired",
+      "cancelled",
+      "converted"
+    ],
+    "contract_status": [
+      "draft",
+      "pending_deposit",
+      "active",
+      "expiring",
+      "expired",
+      "settling",
+      "terminated",
+      "cancelled"
+    ],
+    "utility_type": [
+      "electricity",
+      "water"
+    ],
+    "reading_purpose": [
+      "period_close",
+      "move_out"
+    ],
+    "invoice_status": [
+      "draft",
+      "issued",
+      "partially_paid",
+      "paid",
+      "overdue",
+      "void"
+    ],
+    "payment_channel": [
+      "cash",
+      "bank_manual"
+    ],
+    "ticket_status": [
+      "new",
+      "assigned",
+      "in_progress",
+      "awaiting_acceptance",
+      "reopened",
+      "completed",
+      "cancelled"
+    ],
+    "notice_status": [
+      "draft",
+      "published",
+      "withdrawn"
+    ],
+    "file_purpose": [
+      "identity_document",
+      "profile_photo",
+      "meter_photo",
+      "contract_pdf",
+      "invoice_pdf",
+      "payment_evidence",
+      "ticket_image",
+      "ticket_video",
+      "notice_attachment",
+      "residency_export",
+      "financial_report"
+    ]
+  },
+  "tables": [
+    {
+      "name": "users",
+      "model": "User",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "role",
+          "type": "app_role",
+          "opts": [
+            "default:'resident'"
+          ]
+        },
+        {
+          "name": "status",
+          "type": "account_status",
+          "opts": [
+            "default:'invited'"
+          ]
+        },
+        {
+          "name": "email",
+          "type": "text",
+          "opts": [
+            "nullable",
+            "unique"
+          ]
+        },
+        {
+          "name": "phone",
+          "type": "text",
+          "opts": [
+            "nullable",
+            "unique"
+          ]
+        },
+        {
+          "name": "display_name",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "password_hash",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "email_verified_at",
+          "type": "timestamptz",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "phone_verified_at",
+          "type": "timestamptz",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": [
+        "CHECK (email IS NOT NULL OR phone IS NOT NULL)",
+        "CHECK (email IS NULL OR email=lower(btrim(email)))"
+      ]
+    },
+    {
+      "name": "refresh_sessions",
+      "model": "RefreshSession",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "user_id",
+          "type": "uuid",
+          "opts": [
+            "fk:users"
+          ]
+        },
+        {
+          "name": "token_hash",
+          "type": "text",
+          "opts": [
+            "unique"
+          ]
+        },
+        {
+          "name": "expires_at",
+          "type": "timestamptz",
+          "opts": []
+        },
+        {
+          "name": "revoked_at",
+          "type": "timestamptz",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": [
+        "CHECK (expires_at>created_at)"
+      ]
+    },
+    {
+      "name": "contact_verification_challenges",
+      "model": "ContactVerificationChallenge",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "user_id",
+          "type": "uuid",
+          "opts": [
+            "fk:users"
+          ]
+        },
+        {
+          "name": "contact",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "channel",
+          "type": "text",
+          "opts": [
+            "check:channel IN ('email','sms')"
+          ]
+        },
+        {
+          "name": "purpose",
+          "type": "text",
+          "opts": [
+            "default:'initial_verification'",
+            "check:purpose IN ('initial_verification','contact_change')"
+          ]
+        },
+        {
+          "name": "code_hash",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "expires_at",
+          "type": "timestamptz",
+          "opts": []
+        },
+        {
+          "name": "used_at",
+          "type": "timestamptz",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "failed_attempts",
+          "type": "integer",
+          "opts": [
+            "default:0",
+            "check:failed_attempts>=0"
+          ]
+        },
+        {
+          "name": "max_attempts",
+          "type": "integer",
+          "opts": [
+            "default:5",
+            "check:max_attempts>0"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "property_settings",
+      "model": "PropertySettings",
+      "fields": [
+        {
+          "name": "id",
+          "type": "smallint",
+          "opts": [
+            "pk",
+            "default:1",
+            "check:id=1"
+          ]
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "address",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "timezone",
+          "type": "text",
+          "opts": [
+            "default:'Asia/Ho_Chi_Minh'"
+          ]
+        },
+        {
+          "name": "billing_close_day",
+          "type": "smallint",
+          "opts": [
+            "default:1",
+            "check:billing_close_day BETWEEN 1 AND 28"
+          ]
+        },
+        {
+          "name": "due_days",
+          "type": "smallint",
+          "opts": [
+            "default:5",
+            "check:due_days>=0"
+          ]
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "floors",
+      "model": "Floor",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "sort_order",
+          "type": "integer",
+          "opts": [
+            "unique"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "rooms",
+      "model": "Room",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "floor_id",
+          "type": "uuid",
+          "opts": [
+            "fk:floors"
+          ]
+        },
+        {
+          "name": "code",
+          "type": "text",
+          "opts": [
+            "unique"
+          ]
+        },
+        {
+          "name": "display_name",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "room_type",
+          "type": "text",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "area_sqm",
+          "type": "numeric(8,2)",
+          "opts": [
+            "nullable",
+            "check:area_sqm>0"
+          ]
+        },
+        {
+          "name": "capacity",
+          "type": "smallint",
+          "opts": [
+            "default:1",
+            "check:capacity>0"
+          ]
+        },
+        {
+          "name": "listed_rent_vnd",
+          "type": "bigint",
+          "opts": [
+            "default:0",
+            "check:listed_rent_vnd>=0"
+          ]
+        },
+        {
+          "name": "operational_status",
+          "type": "room_status",
+          "opts": [
+            "default:'available'"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "files",
+      "model": "File",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "purpose",
+          "type": "file_purpose",
+          "opts": []
+        },
+        {
+          "name": "bucket",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "object_key",
+          "type": "text",
+          "opts": [
+            "unique"
+          ]
+        },
+        {
+          "name": "content_type",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "byte_size",
+          "type": "bigint",
+          "opts": [
+            "check:byte_size>0"
+          ]
+        },
+        {
+          "name": "sha256",
+          "type": "bytea",
+          "opts": [
+            "check:octet_length(sha256)=32"
+          ]
+        },
+        {
+          "name": "state",
+          "type": "text",
+          "opts": [
+            "default:'pending'",
+            "check:state IN ('pending','available','quarantined','deleted')"
+          ]
+        },
+        {
+          "name": "uploaded_by_user_id",
+          "type": "uuid",
+          "opts": [
+            "fk:users"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "residents",
+      "model": "Resident",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "user_id",
+          "type": "uuid",
+          "opts": [
+            "fk:users",
+            "unique"
+          ]
+        },
+        {
+          "name": "full_name",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "birth_date",
+          "type": "date",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "gender",
+          "type": "text",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "contact_address",
+          "type": "text",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "national_id_ciphertext",
+          "type": "bytea",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "national_id_lookup_hash",
+          "type": "bytea",
+          "opts": [
+            "nullable",
+            "unique"
+          ]
+        },
+        {
+          "name": "encryption_key_version",
+          "type": "integer",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "profile_photo_file_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "fk:files"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": [
+        "CHECK (num_nonnulls(national_id_ciphertext,national_id_lookup_hash,encryption_key_version) IN (0,3))",
+        "CHECK (national_id_lookup_hash IS NULL OR octet_length(national_id_lookup_hash)=32)"
+      ]
+    },
+    {
+      "name": "resident_document_files",
+      "model": "ResidentDocumentFile",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "resident_id",
+          "type": "uuid",
+          "opts": [
+            "fk:residents"
+          ]
+        },
+        {
+          "name": "file_id",
+          "type": "uuid",
+          "opts": [
+            "fk:files"
+          ]
+        },
+        {
+          "name": "side",
+          "type": "text",
+          "opts": [
+            "check:side IN ('front','back','other')"
+          ]
+        }
+      ],
+      "extra": [
+        "UNIQUE (resident_id,file_id)"
+      ]
+    },
+    {
+      "name": "vehicles",
+      "model": "Vehicle",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "resident_id",
+          "type": "uuid",
+          "opts": [
+            "fk:residents"
+          ]
+        },
+        {
+          "name": "plate_number",
+          "type": "text",
+          "opts": [
+            "unique"
+          ]
+        },
+        {
+          "name": "vehicle_type",
+          "type": "text",
+          "opts": [
+            "check:vehicle_type IN ('motorcycle','car','bicycle','other')"
+          ]
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "opts": [
+            "default:true"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "reservations",
+      "model": "Reservation",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "room_id",
+          "type": "uuid",
+          "opts": [
+            "fk:rooms"
+          ]
+        },
+        {
+          "name": "resident_id",
+          "type": "uuid",
+          "opts": [
+            "fk:residents"
+          ]
+        },
+        {
+          "name": "status",
+          "type": "reservation_status",
+          "opts": [
+            "default:'draft'"
+          ]
+        },
+        {
+          "name": "booking_deposit_vnd",
+          "type": "bigint",
+          "opts": [
+            "check:booking_deposit_vnd>=0"
+          ]
+        },
+        {
+          "name": "deposit_received_vnd",
+          "type": "bigint",
+          "opts": [
+            "default:0",
+            "check:deposit_received_vnd>=0"
+          ]
+        },
+        {
+          "name": "expected_move_in_on",
+          "type": "date",
+          "opts": []
+        },
+        {
+          "name": "hold_until",
+          "type": "timestamptz",
+          "opts": []
+        },
+        {
+          "name": "evidence_file_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "fk:files"
+          ]
+        },
+        {
+          "name": "created_by_user_id",
+          "type": "uuid",
+          "opts": [
+            "fk:users"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "contracts",
+      "model": "Contract",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "room_id",
+          "type": "uuid",
+          "opts": [
+            "fk:rooms"
+          ]
+        },
+        {
+          "name": "reservation_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "unique",
+            "fk:reservations"
+          ]
+        },
+        {
+          "name": "contract_number",
+          "type": "text",
+          "opts": [
+            "unique"
+          ]
+        },
+        {
+          "name": "status",
+          "type": "contract_status",
+          "opts": [
+            "default:'draft'"
+          ]
+        },
+        {
+          "name": "starts_on",
+          "type": "date",
+          "opts": []
+        },
+        {
+          "name": "ends_on",
+          "type": "date",
+          "opts": []
+        },
+        {
+          "name": "billing_cycle_months",
+          "type": "smallint",
+          "opts": [
+            "default:1",
+            "check:billing_cycle_months IN (1,3,6,12)"
+          ]
+        },
+        {
+          "name": "billing_close_day",
+          "type": "smallint",
+          "opts": [
+            "default:1",
+            "check:billing_close_day BETWEEN 1 AND 28"
+          ]
+        },
+        {
+          "name": "rent_vnd",
+          "type": "bigint",
+          "opts": [
+            "check:rent_vnd>=0"
+          ]
+        },
+        {
+          "name": "security_deposit_required_vnd",
+          "type": "bigint",
+          "opts": [
+            "default:0",
+            "check:security_deposit_required_vnd>=0"
+          ]
+        },
+        {
+          "name": "terms_snapshot",
+          "type": "jsonb",
+          "opts": [
+            "default:'{}'::jsonb"
+          ]
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "opts": [
+            "default:1",
+            "check:version>0"
+          ]
+        },
+        {
+          "name": "created_by_user_id",
+          "type": "uuid",
+          "opts": [
+            "fk:users"
+          ]
+        },
+        {
+          "name": "created_transaction_id",
+          "type": "bigint",
+          "opts": [
+            "default:txid_current()"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": [
+        "CHECK (ends_on>=starts_on)"
+      ]
+    },
+    {
+      "name": "contract_participants",
+      "model": "ContractParticipant",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "contract_id",
+          "type": "uuid",
+          "opts": [
+            "fk:contracts"
+          ]
+        },
+        {
+          "name": "resident_id",
+          "type": "uuid",
+          "opts": [
+            "fk:residents"
+          ]
+        },
+        {
+          "name": "participant_role",
+          "type": "text",
+          "opts": [
+            "default:'co_resident'",
+            "check:participant_role IN ('representative','co_resident')"
+          ]
+        },
+        {
+          "name": "is_primary_payer",
+          "type": "boolean",
+          "opts": [
+            "default:false"
+          ]
+        },
+        {
+          "name": "identity_snapshot",
+          "type": "jsonb",
+          "opts": [
+            "default:'{}'::jsonb"
+          ]
+        }
+      ],
+      "extra": [
+        "UNIQUE (contract_id,resident_id)"
+      ]
+    },
+    {
+      "name": "contract_document_files",
+      "model": "ContractDocumentFile",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "contract_id",
+          "type": "uuid",
+          "opts": [
+            "fk:contracts"
+          ]
+        },
+        {
+          "name": "file_id",
+          "type": "uuid",
+          "opts": [
+            "fk:files"
+          ]
+        },
+        {
+          "name": "document_type",
+          "type": "text",
+          "opts": [
+            "default:'contract'"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "deposit_movements",
+      "model": "DepositMovement",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "contract_id",
+          "type": "uuid",
+          "opts": [
+            "fk:contracts"
+          ]
+        },
+        {
+          "name": "kind",
+          "type": "text",
+          "opts": [
+            "check:kind IN ('received','applied','refunded','forfeited')"
+          ]
+        },
+        {
+          "name": "amount_vnd",
+          "type": "bigint",
+          "opts": [
+            "check:amount_vnd>0"
+          ]
+        },
+        {
+          "name": "evidence_file_id",
+          "type": "uuid",
+          "opts": [
+            "fk:files"
+          ]
+        },
+        {
+          "name": "recorded_by_user_id",
+          "type": "uuid",
+          "opts": [
+            "fk:users"
+          ]
+        },
+        {
+          "name": "request_key",
+          "type": "uuid",
+          "opts": [
+            "unique"
+          ]
+        },
+        {
+          "name": "occurred_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "settlements",
+      "model": "Settlement",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "contract_id",
+          "type": "uuid",
+          "opts": [
+            "fk:contracts",
+            "unique"
+          ]
+        },
+        {
+          "name": "status",
+          "type": "text",
+          "opts": [
+            "default:'draft'",
+            "check:status IN ('draft','confirmed')"
+          ]
+        },
+        {
+          "name": "move_out_on",
+          "type": "date",
+          "opts": []
+        },
+        {
+          "name": "calculation_snapshot",
+          "type": "jsonb",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "confirmed_by_user_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "fk:users"
+          ]
+        },
+        {
+          "name": "confirmed_at",
+          "type": "timestamptz",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "opts": [
+            "default:1"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "billing_periods",
+      "model": "BillingPeriod",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "starts_on",
+          "type": "date",
+          "opts": []
+        },
+        {
+          "name": "ends_on",
+          "type": "date",
+          "opts": []
+        },
+        {
+          "name": "due_on",
+          "type": "date",
+          "opts": []
+        },
+        {
+          "name": "state",
+          "type": "text",
+          "opts": [
+            "default:'open'",
+            "check:state IN ('open','ready','invoiced','closed')"
+          ]
+        }
+      ],
+      "extra": [
+        "UNIQUE (starts_on,ends_on)",
+        "CHECK (ends_on>=starts_on)"
+      ]
+    },
+    {
+      "name": "manual_meter_readings",
+      "model": "ManualMeterReading",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "room_id",
+          "type": "uuid",
+          "opts": [
+            "fk:rooms"
+          ]
+        },
+        {
+          "name": "utility",
+          "type": "utility_type",
+          "opts": []
+        },
+        {
+          "name": "purpose",
+          "type": "reading_purpose",
+          "opts": [
+            "default:'period_close'"
+          ]
+        },
+        {
+          "name": "billing_period_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "fk:billing_periods"
+          ]
+        },
+        {
+          "name": "contract_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "fk:contracts"
+          ]
+        },
+        {
+          "name": "previous_reading_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "fk:manual_meter_readings"
+          ]
+        },
+        {
+          "name": "previous_value",
+          "type": "numeric(14,3)",
+          "opts": [
+            "check:previous_value>=0"
+          ]
+        },
+        {
+          "name": "current_value",
+          "type": "numeric(14,3)",
+          "opts": [
+            "check:current_value>=previous_value"
+          ]
+        },
+        {
+          "name": "read_at",
+          "type": "timestamptz",
+          "opts": []
+        },
+        {
+          "name": "evidence_file_id",
+          "type": "uuid",
+          "opts": [
+            "fk:files"
+          ]
+        },
+        {
+          "name": "captured_by_user_id",
+          "type": "uuid",
+          "opts": [
+            "fk:users"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": [
+        "CHECK ((purpose='period_close' AND billing_period_id IS NOT NULL) OR (purpose='move_out' AND contract_id IS NOT NULL))"
+      ]
+    },
+    {
+      "name": "tariff_plans",
+      "model": "TariffPlan",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "utility",
+          "type": "utility_type",
+          "opts": []
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "pricing_method",
+          "type": "text",
+          "opts": [
+            "check:pricing_method IN ('fixed','tiered')"
+          ]
+        },
+        {
+          "name": "valid_from",
+          "type": "date",
+          "opts": []
+        },
+        {
+          "name": "valid_to",
+          "type": "date",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "opts": [
+            "default:1"
+          ]
+        }
+      ],
+      "extra": [
+        "CHECK (valid_to IS NULL OR valid_to>=valid_from)"
+      ]
+    },
+    {
+      "name": "tariff_tiers",
+      "model": "TariffTier",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "tariff_plan_id",
+          "type": "uuid",
+          "opts": [
+            "fk:tariff_plans"
+          ]
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "opts": [
+            "check:position>0"
+          ]
+        },
+        {
+          "name": "from_quantity",
+          "type": "numeric(14,3)",
+          "opts": [
+            "check:from_quantity>=0"
+          ]
+        },
+        {
+          "name": "to_quantity",
+          "type": "numeric(14,3)",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "unit_price_vnd",
+          "type": "bigint",
+          "opts": [
+            "check:unit_price_vnd>=0"
+          ]
+        }
+      ],
+      "extra": [
+        "UNIQUE (tariff_plan_id,position)",
+        "CHECK (to_quantity IS NULL OR to_quantity>from_quantity)"
+      ]
+    },
+    {
+      "name": "services",
+      "model": "Service",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "code",
+          "type": "text",
+          "opts": [
+            "unique"
+          ]
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "billing_basis",
+          "type": "text",
+          "opts": [
+            "check:billing_basis IN ('per_room','per_resident','per_vehicle')"
+          ]
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "opts": [
+            "default:true"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "service_rates",
+      "model": "ServiceRate",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "service_id",
+          "type": "uuid",
+          "opts": [
+            "fk:services"
+          ]
+        },
+        {
+          "name": "valid_from",
+          "type": "date",
+          "opts": []
+        },
+        {
+          "name": "valid_to",
+          "type": "date",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "amount_vnd",
+          "type": "bigint",
+          "opts": [
+            "check:amount_vnd>=0"
+          ]
+        }
+      ],
+      "extra": [
+        "CHECK (valid_to IS NULL OR valid_to>=valid_from)"
+      ]
+    },
+    {
+      "name": "contract_services",
+      "model": "ContractService",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "contract_id",
+          "type": "uuid",
+          "opts": [
+            "fk:contracts"
+          ]
+        },
+        {
+          "name": "service_id",
+          "type": "uuid",
+          "opts": [
+            "fk:services"
+          ]
+        },
+        {
+          "name": "starts_on",
+          "type": "date",
+          "opts": []
+        },
+        {
+          "name": "ends_on",
+          "type": "date",
+          "opts": [
+            "nullable"
+          ]
+        }
+      ],
+      "extra": [
+        "UNIQUE (contract_id,service_id,starts_on)",
+        "CHECK (ends_on IS NULL OR ends_on>=starts_on)"
+      ]
+    },
+    {
+      "name": "invoice_batches",
+      "model": "InvoiceBatch",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "billing_period_id",
+          "type": "uuid",
+          "opts": [
+            "fk:billing_periods"
+          ]
+        },
+        {
+          "name": "requested_by_user_id",
+          "type": "uuid",
+          "opts": [
+            "fk:users"
+          ]
+        },
+        {
+          "name": "request_key",
+          "type": "uuid",
+          "opts": [
+            "unique"
+          ]
+        },
+        {
+          "name": "state",
+          "type": "text",
+          "opts": [
+            "default:'queued'",
+            "check:state IN ('queued','running','completed','completed_with_exceptions','failed')"
+          ]
+        },
+        {
+          "name": "pending_room_ids",
+          "type": "jsonb",
+          "opts": [
+            "default:'[]'::jsonb"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "invoices",
+      "model": "Invoice",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "contract_id",
+          "type": "uuid",
+          "opts": [
+            "fk:contracts"
+          ]
+        },
+        {
+          "name": "billing_period_id",
+          "type": "uuid",
+          "opts": [
+            "fk:billing_periods"
+          ]
+        },
+        {
+          "name": "batch_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "fk:invoice_batches"
+          ]
+        },
+        {
+          "name": "invoice_number",
+          "type": "text",
+          "opts": [
+            "unique"
+          ]
+        },
+        {
+          "name": "status",
+          "type": "invoice_status",
+          "opts": [
+            "default:'draft'"
+          ]
+        },
+        {
+          "name": "current_total_vnd",
+          "type": "bigint",
+          "opts": [
+            "default:0",
+            "check:current_total_vnd>=0"
+          ]
+        },
+        {
+          "name": "prior_debt_display_vnd",
+          "type": "bigint",
+          "opts": [
+            "default:0",
+            "check:prior_debt_display_vnd>=0"
+          ]
+        },
+        {
+          "name": "issued_at",
+          "type": "timestamptz",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "due_on",
+          "type": "date",
+          "opts": []
+        },
+        {
+          "name": "pdf_file_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "fk:files"
+          ]
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "opts": [
+            "default:1"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "invoice_lines",
+      "model": "InvoiceLine",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "invoice_id",
+          "type": "uuid",
+          "opts": [
+            "fk:invoices"
+          ]
+        },
+        {
+          "name": "kind",
+          "type": "text",
+          "opts": [
+            "check:kind IN ('rent','electricity','water','service','surcharge','settlement')"
+          ]
+        },
+        {
+          "name": "description",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "quantity",
+          "type": "numeric(14,3)",
+          "opts": [
+            "check:quantity>=0"
+          ]
+        },
+        {
+          "name": "unit_price_vnd",
+          "type": "bigint",
+          "opts": [
+            "check:unit_price_vnd>=0"
+          ]
+        },
+        {
+          "name": "amount_vnd",
+          "type": "bigint",
+          "opts": [
+            "check:amount_vnd>=0"
+          ]
+        },
+        {
+          "name": "manual_reading_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "fk:manual_meter_readings"
+          ]
+        },
+        {
+          "name": "tariff_plan_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "fk:tariff_plans"
+          ]
+        },
+        {
+          "name": "service_rate_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "fk:service_rates"
+          ]
+        },
+        {
+          "name": "pricing_snapshot",
+          "type": "jsonb",
+          "opts": [
+            "default:'{}'::jsonb"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "payments",
+      "model": "Payment",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "invoice_id",
+          "type": "uuid",
+          "opts": [
+            "fk:invoices"
+          ]
+        },
+        {
+          "name": "channel",
+          "type": "payment_channel",
+          "opts": []
+        },
+        {
+          "name": "amount_vnd",
+          "type": "bigint",
+          "opts": [
+            "check:amount_vnd>0"
+          ]
+        },
+        {
+          "name": "received_at",
+          "type": "timestamptz",
+          "opts": []
+        },
+        {
+          "name": "reason",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "evidence_file_id",
+          "type": "uuid",
+          "opts": [
+            "fk:files"
+          ]
+        },
+        {
+          "name": "external_reference",
+          "type": "text",
+          "opts": [
+            "nullable",
+            "unique"
+          ]
+        },
+        {
+          "name": "confirmed_by_user_id",
+          "type": "uuid",
+          "opts": [
+            "fk:users"
+          ]
+        },
+        {
+          "name": "request_key",
+          "type": "uuid",
+          "opts": [
+            "unique"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "payment_allocations",
+      "model": "PaymentAllocation",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "payment_id",
+          "type": "uuid",
+          "opts": [
+            "fk:payments",
+            "unique"
+          ]
+        },
+        {
+          "name": "invoice_id",
+          "type": "uuid",
+          "opts": [
+            "fk:invoices"
+          ]
+        },
+        {
+          "name": "amount_vnd",
+          "type": "bigint",
+          "opts": [
+            "check:amount_vnd>0"
+          ]
+        },
+        {
+          "name": "allocated_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "payment_exceptions",
+      "model": "PaymentException",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "payment_id",
+          "type": "uuid",
+          "opts": [
+            "fk:payments",
+            "unique"
+          ]
+        },
+        {
+          "name": "excess_vnd",
+          "type": "bigint",
+          "opts": [
+            "check:excess_vnd>0"
+          ]
+        },
+        {
+          "name": "state",
+          "type": "text",
+          "opts": [
+            "default:'pending'",
+            "check:state IN ('pending','resolved')"
+          ]
+        },
+        {
+          "name": "resolution_note",
+          "type": "text",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "resolved_by_user_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "fk:users"
+          ]
+        },
+        {
+          "name": "resolved_at",
+          "type": "timestamptz",
+          "opts": [
+            "nullable"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "ticket_categories",
+      "model": "TicketCategory",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "opts": [
+            "unique"
+          ]
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "opts": [
+            "default:true"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "tickets",
+      "model": "Ticket",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "room_id",
+          "type": "uuid",
+          "opts": [
+            "fk:rooms"
+          ]
+        },
+        {
+          "name": "reporter_resident_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "fk:residents"
+          ]
+        },
+        {
+          "name": "category_id",
+          "type": "uuid",
+          "opts": [
+            "fk:ticket_categories"
+          ]
+        },
+        {
+          "name": "assigned_user_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "fk:users"
+          ]
+        },
+        {
+          "name": "external_technician_note",
+          "type": "text",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "description",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "urgency",
+          "type": "text",
+          "opts": [
+            "default:'normal'",
+            "check:urgency IN ('low','normal','high','emergency')"
+          ]
+        },
+        {
+          "name": "status",
+          "type": "ticket_status",
+          "opts": [
+            "default:'new'"
+          ]
+        },
+        {
+          "name": "rating",
+          "type": "smallint",
+          "opts": [
+            "nullable",
+            "check:rating BETWEEN 1 AND 5"
+          ]
+        },
+        {
+          "name": "feedback",
+          "type": "text",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "created_by_user_id",
+          "type": "uuid",
+          "opts": [
+            "fk:users"
+          ]
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "opts": [
+            "default:1"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "ticket_media",
+      "model": "TicketMedia",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "ticket_id",
+          "type": "uuid",
+          "opts": [
+            "fk:tickets"
+          ]
+        },
+        {
+          "name": "file_id",
+          "type": "uuid",
+          "opts": [
+            "fk:files"
+          ]
+        },
+        {
+          "name": "media_kind",
+          "type": "text",
+          "opts": [
+            "check:media_kind IN ('image','video')"
+          ]
+        },
+        {
+          "name": "duration_seconds",
+          "type": "integer",
+          "opts": [
+            "nullable",
+            "check:duration_seconds BETWEEN 1 AND 30"
+          ]
+        }
+      ],
+      "extra": [
+        "UNIQUE (ticket_id,file_id)"
+      ]
+    },
+    {
+      "name": "ticket_work_logs",
+      "model": "TicketWorkLog",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "ticket_id",
+          "type": "uuid",
+          "opts": [
+            "fk:tickets"
+          ]
+        },
+        {
+          "name": "actor_user_id",
+          "type": "uuid",
+          "opts": [
+            "fk:users"
+          ]
+        },
+        {
+          "name": "from_status",
+          "type": "ticket_status",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "to_status",
+          "type": "ticket_status",
+          "opts": []
+        },
+        {
+          "name": "note",
+          "type": "text",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "occurred_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "ticket_costs",
+      "model": "TicketCost",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "ticket_id",
+          "type": "uuid",
+          "opts": [
+            "fk:tickets"
+          ]
+        },
+        {
+          "name": "contract_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "fk:contracts"
+          ]
+        },
+        {
+          "name": "responsibility",
+          "type": "text",
+          "opts": [
+            "check:responsibility IN ('building','resident')"
+          ]
+        },
+        {
+          "name": "amount_vnd",
+          "type": "bigint",
+          "opts": [
+            "check:amount_vnd>0"
+          ]
+        },
+        {
+          "name": "evidence_file_id",
+          "type": "uuid",
+          "opts": [
+            "fk:files"
+          ]
+        },
+        {
+          "name": "recorded_by_user_id",
+          "type": "uuid",
+          "opts": [
+            "fk:users"
+          ]
+        },
+        {
+          "name": "request_key",
+          "type": "uuid",
+          "opts": [
+            "unique"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": [
+        "CHECK (responsibility<>'resident' OR contract_id IS NOT NULL)"
+      ]
+    },
+    {
+      "name": "surcharges",
+      "model": "Surcharge",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "contract_id",
+          "type": "uuid",
+          "opts": [
+            "fk:contracts"
+          ]
+        },
+        {
+          "name": "ticket_cost_id",
+          "type": "uuid",
+          "opts": [
+            "fk:ticket_costs",
+            "unique"
+          ]
+        },
+        {
+          "name": "amount_vnd",
+          "type": "bigint",
+          "opts": [
+            "check:amount_vnd>0"
+          ]
+        },
+        {
+          "name": "state",
+          "type": "text",
+          "opts": [
+            "default:'unbilled'",
+            "check:state IN ('unbilled','billed','cancelled')"
+          ]
+        },
+        {
+          "name": "invoice_line_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "unique",
+            "fk:invoice_lines"
+          ]
+        }
+      ],
+      "extra": [
+        "CHECK ((state='billed')=(invoice_line_id IS NOT NULL))"
+      ]
+    },
+    {
+      "name": "cash_ledger_entries",
+      "model": "CashLedgerEntry",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "direction",
+          "type": "text",
+          "opts": [
+            "check:direction IN ('income','expense')"
+          ]
+        },
+        {
+          "name": "amount_vnd",
+          "type": "bigint",
+          "opts": [
+            "check:amount_vnd>0"
+          ]
+        },
+        {
+          "name": "payment_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "unique",
+            "fk:payments"
+          ]
+        },
+        {
+          "name": "ticket_cost_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "unique",
+            "fk:ticket_costs"
+          ]
+        },
+        {
+          "name": "category",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "note",
+          "type": "text",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "evidence_file_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "fk:files"
+          ]
+        },
+        {
+          "name": "request_key",
+          "type": "uuid",
+          "opts": [
+            "unique",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "recorded_by_user_id",
+          "type": "uuid",
+          "opts": [
+            "fk:users"
+          ]
+        },
+        {
+          "name": "occurred_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": [
+        "CHECK (num_nonnulls(payment_id,ticket_cost_id)<=1)"
+      ]
+    },
+    {
+      "name": "notices",
+      "model": "Notice",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "title",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "body",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "importance",
+          "type": "text",
+          "opts": [
+            "default:'normal'",
+            "check:importance IN ('normal','emergency')"
+          ]
+        },
+        {
+          "name": "audience",
+          "type": "text",
+          "opts": [
+            "default:'all_residents'",
+            "check:audience IN ('all_residents','selected_residents')"
+          ]
+        },
+        {
+          "name": "status",
+          "type": "notice_status",
+          "opts": [
+            "default:'draft'"
+          ]
+        },
+        {
+          "name": "author_user_id",
+          "type": "uuid",
+          "opts": [
+            "fk:users"
+          ]
+        },
+        {
+          "name": "published_at",
+          "type": "timestamptz",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "opts": [
+            "default:1"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "notice_recipients",
+      "model": "NoticeRecipient",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "notice_id",
+          "type": "uuid",
+          "opts": [
+            "fk:notices"
+          ]
+        },
+        {
+          "name": "resident_id",
+          "type": "uuid",
+          "opts": [
+            "fk:residents"
+          ]
+        }
+      ],
+      "extra": [
+        "UNIQUE (notice_id,resident_id)"
+      ]
+    },
+    {
+      "name": "notice_files",
+      "model": "NoticeFile",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "notice_id",
+          "type": "uuid",
+          "opts": [
+            "fk:notices"
+          ]
+        },
+        {
+          "name": "file_id",
+          "type": "uuid",
+          "opts": [
+            "fk:files"
+          ]
+        }
+      ],
+      "extra": [
+        "UNIQUE (notice_id,file_id)"
+      ]
+    },
+    {
+      "name": "notice_revisions",
+      "model": "NoticeRevision",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "notice_id",
+          "type": "uuid",
+          "opts": [
+            "fk:notices"
+          ]
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "opts": []
+        },
+        {
+          "name": "content_snapshot",
+          "type": "jsonb",
+          "opts": []
+        },
+        {
+          "name": "actor_user_id",
+          "type": "uuid",
+          "opts": [
+            "fk:users"
+          ]
+        },
+        {
+          "name": "occurred_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": [
+        "UNIQUE (notice_id,version)"
+      ]
+    },
+    {
+      "name": "notifications",
+      "model": "Notification",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "recipient_user_id",
+          "type": "uuid",
+          "opts": [
+            "fk:users"
+          ]
+        },
+        {
+          "name": "category",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "title",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "body",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "dedup_key",
+          "type": "text",
+          "opts": [
+            "unique"
+          ]
+        },
+        {
+          "name": "read_at",
+          "type": "timestamptz",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "export_jobs",
+      "model": "ExportJob",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "kind",
+          "type": "text",
+          "opts": [
+            "check:kind IN ('financial_report','residency_export')"
+          ]
+        },
+        {
+          "name": "requested_by_user_id",
+          "type": "uuid",
+          "opts": [
+            "fk:users"
+          ]
+        },
+        {
+          "name": "filters",
+          "type": "jsonb",
+          "opts": [
+            "default:'{}'::jsonb"
+          ]
+        },
+        {
+          "name": "state",
+          "type": "text",
+          "opts": [
+            "default:'queued'",
+            "check:state IN ('queued','running','completed','failed')"
+          ]
+        },
+        {
+          "name": "file_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "fk:files"
+          ]
+        },
+        {
+          "name": "request_key",
+          "type": "uuid",
+          "opts": [
+            "unique"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "audit_events",
+      "model": "AuditEvent",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "actor_user_id",
+          "type": "uuid",
+          "opts": [
+            "nullable",
+            "fk:users"
+          ]
+        },
+        {
+          "name": "actor_role",
+          "type": "app_role",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "action",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "target_type",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "target_id",
+          "type": "uuid",
+          "opts": [
+            "nullable"
+          ]
+        },
+        {
+          "name": "result",
+          "type": "text",
+          "opts": [
+            "check:result IN ('success','denied','failure')"
+          ]
+        },
+        {
+          "name": "request_id",
+          "type": "uuid",
+          "opts": []
+        },
+        {
+          "name": "metadata",
+          "type": "jsonb",
+          "opts": [
+            "default:'{}'::jsonb"
+          ]
+        },
+        {
+          "name": "occurred_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "outbox_events",
+      "model": "OutboxEvent",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "event_type",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "aggregate_type",
+          "type": "text",
+          "opts": []
+        },
+        {
+          "name": "aggregate_id",
+          "type": "uuid",
+          "opts": []
+        },
+        {
+          "name": "payload",
+          "type": "jsonb",
+          "opts": []
+        },
+        {
+          "name": "dedup_key",
+          "type": "text",
+          "opts": [
+            "unique"
+          ]
+        },
+        {
+          "name": "occurred_at",
+          "type": "timestamptz",
+          "opts": [
+            "default:now()"
+          ]
+        },
+        {
+          "name": "published_at",
+          "type": "timestamptz",
+          "opts": [
+            "nullable"
+          ]
+        }
+      ],
+      "extra": []
+    },
+    {
+      "name": "settlement_readings",
+      "model": "SettlementReading",
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "opts": [
+            "pk",
+            "default:gen_random_uuid()"
+          ]
+        },
+        {
+          "name": "settlement_id",
+          "type": "uuid",
+          "opts": [
+            "fk:settlements"
+          ]
+        },
+        {
+          "name": "reading_id",
+          "type": "uuid",
+          "opts": [
+            "fk:manual_meter_readings",
+            "unique"
+          ]
+        },
+        {
+          "name": "utility",
+          "type": "utility_type",
+          "opts": []
+        }
+      ],
+      "extra": [
+        "UNIQUE (settlement_id,utility)"
+      ]
+    }
+  ]
+}

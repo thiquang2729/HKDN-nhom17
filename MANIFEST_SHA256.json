@@ -1,0 +1,470 @@
+{
+  "algorithm": "SHA-256",
+  "files": [
+    {
+      "path": ".gitignore",
+      "bytes": 61,
+      "sha256": "5b94137b79146fb93bbf47e47242b1d3e33bafe8f429436f01e38fc5e6033915"
+    },
+    {
+      "path": ".spec/00-business-context.md",
+      "bytes": 2240,
+      "sha256": "6e09c442befa1ecbd51bf438405ee1a0d15f8b4deab824cc5ab210420f0d5ca4"
+    },
+    {
+      "path": ".spec/01-customer-problems.md",
+      "bytes": 1556,
+      "sha256": "c8d6888a6de0a72fd66900b690b2d43a79888b9a409afbbb546df20d715fbcee"
+    },
+    {
+      "path": ".spec/02-software-glance.md",
+      "bytes": 1349,
+      "sha256": "00174dc26dd558ff6a3b3c43de37e6c37aa410e53ab672661c21aa5dbdc18efa"
+    },
+    {
+      "path": ".spec/03-customer-needs.md",
+      "bytes": 2548,
+      "sha256": "04c32edf24cf02f42bab7eaa23b6f3e7a7e16c67af2147208336578c3b510232"
+    },
+    {
+      "path": ".spec/04-software-vision.md",
+      "bytes": 2679,
+      "sha256": "fe1a642c2d402c9ea9e0780087f30bdd45b1c93fd52ddd94b6931abb6b74ae8b"
+    },
+    {
+      "path": ".spec/api/openapi.yaml",
+      "bytes": 271289,
+      "sha256": "3fd8ef027ea0d09c71975c5ba7d18a13f384d9c883412dccb5eb744b4adc9bc6"
+    },
+    {
+      "path": ".spec/design/00-architecture-kickoff.md",
+      "bytes": 1131,
+      "sha256": "902bb47a3e343d2cc43cd17c6732556905bfe56927270f28a39074d64bcf4f27"
+    },
+    {
+      "path": ".spec/design/01-architecture-decisions.md",
+      "bytes": 3074,
+      "sha256": "8ae8fd7df4213a2e566432660a5a5ea64ed56d07c14213a3dc17bdcf35a023ca"
+    },
+    {
+      "path": ".spec/design/02-bounded-contexts.md",
+      "bytes": 2560,
+      "sha256": "a51a76ace7cbe1aae2093225b852d484c358a8b94746930cef103a3323229374"
+    },
+    {
+      "path": ".spec/design/03-technology-stack.md",
+      "bytes": 1183,
+      "sha256": "a24d8809e9054972719691a4620a7b092969062e29754970c48d4d39aa020a91"
+    },
+    {
+      "path": ".spec/design/04-deployment-architecture.md",
+      "bytes": 1437,
+      "sha256": "121ecdc2b26b464f2ad89146f92645fdff6b725702ecff1d7176d134a40dcd2f"
+    },
+    {
+      "path": ".spec/design/05-integration-and-resilience.md",
+      "bytes": 2571,
+      "sha256": "8d0acb9b358104153722ed48df2d9de3e1c0700dc102fa65d022db04ba4271c0"
+    },
+    {
+      "path": ".spec/design/06-database-erd.md",
+      "bytes": 12122,
+      "sha256": "9ec96760dac6a2a0236dff5b73474e0f01fbd89fa8cd4505f31dd24f47f18858"
+    },
+    {
+      "path": ".spec/design/07-api-architecture.md",
+      "bytes": 3065,
+      "sha256": "7f1e30fc9acde8dbb965ff1d66e7e4609a492d8e5a8123f62ccc477ed7a44bda"
+    },
+    {
+      "path": ".spec/design/08-cross-layer-contract.md",
+      "bytes": 6470,
+      "sha256": "780dcde3952cb091759a1e0f07e40e5777e916824419423422f0ebc7d48eb153"
+    },
+    {
+      "path": ".spec/design/09-implementation-structure.md",
+      "bytes": 1973,
+      "sha256": "17a854f737ba35e7de8029d86dcce2b0a648cac9b76d80cab774a8944c9a6e43"
+    },
+    {
+      "path": ".spec/design/README.md",
+      "bytes": 1554,
+      "sha256": "bd6921c6ba3ef1bb83a864b684adb077088f9c676451bff30600232e893f9755"
+    },
+    {
+      "path": ".spec/functional-requirements/_index.md",
+      "bytes": 4896,
+      "sha256": "687061b12d7764b00994de8c78f36ed2427f124aae95c00784ef4ead600abd39"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.00.1.1-visual-room-matrix-board.md",
+      "bytes": 1392,
+      "sha256": "ef974cd2fb55eca94f76e98aff9ce3ac5b98abc9180605c39bbc1edc4588ab4e"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.00.2.1-booking-deposit-management.md",
+      "bytes": 1233,
+      "sha256": "791e43b1427f2e87f09db2e85923627f31329eeb5ed1e7851842f4289c4bc947"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.00.2.2-contract-lifecycle-and-settlement.md",
+      "bytes": 1795,
+      "sha256": "dea0d872016457ccf29244fc1788bd54ccaef1dfd396a18171be65a6a6589e09"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.01.1.1-automatic-meter-freeze.md",
+      "bytes": 377,
+      "sha256": "8e01391bc213a276f69b7f2a93d8ced46b4cc24afb7fe13167e4e613b022cb20"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.01.1.2-on-demand-meter-freeze.md",
+      "bytes": 381,
+      "sha256": "2766d7d90f5f8d252afa477e84775c06bcac200064d33c63fb918f6383917c0a"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.01.2.1-power-overload-alert.md",
+      "bytes": 386,
+      "sha256": "9abba38114c44c7bb5934cbbe8b1fefdfdb82cbcc62324d05cffcf610a2245bf"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.01.3.1-manual-meter-entry-with-photo.md",
+      "bytes": 1428,
+      "sha256": "489e0b6e6efa7edf4aa95be6250817c65d24065dba0e95104431e1478c700833"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.02.1.1-batch-invoice-generation.md",
+      "bytes": 1945,
+      "sha256": "d35c229208ef3f46715dd2dfccbc5c72ded01f953c55fd7ab8d0bf6155334590"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.02.1.2-dynamic-vietqr-generation.md",
+      "bytes": 368,
+      "sha256": "5a19cb019b0fcb638e87385f37197dc61760f9691f352e07b0ee5d178cb2c72a"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.02.2.1-automated-webhook-reconciliation.md",
+      "bytes": 390,
+      "sha256": "209ecef05e1bd367d2bae05873c4006c64ec632a3ee619ea4172d898d0ed29c5"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.02.3.1-debt-and-overdue-tracking.md",
+      "bytes": 1229,
+      "sha256": "4c6fe54a4fa559b597104609f8bf63896f2b655cf20d4ca7081bb6df10b32adb"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.02.4.1-manual-payment-reconciliation.md",
+      "bytes": 1703,
+      "sha256": "0484f38657f83fe3b250ff1c210afbdbac67e812d785de25cdc90bd7efd5a670"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.03.1.1-biometric-access-activation.md",
+      "bytes": 375,
+      "sha256": "52fbf38b07e2037d571ca49cbdf9e3248613fb91efe2d83b33c1d42850a7a707"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.03.1.2-biometric-access-revocation.md",
+      "bytes": 379,
+      "sha256": "1919ab91e59d0b23f1d51f3075a087aa2669f491e5ed0d5f5f9ad11f6721fce4"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.03.2.1-realtime-access-logs-and-alerts.md",
+      "bytes": 384,
+      "sha256": "db3695dee2eaf5b0a02d8ed8a493d81ef8b4d9eb1d863307f3edd401da54977a"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.04.1.1-resident-realtime-power-monitor.md",
+      "bytes": 386,
+      "sha256": "98372c8ba1b00dfe73d00442fa50b9aa03c4697eb56b82d7ad6c5e5f9d11e3e0"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.04.2.1-projected-energy-cost-estimation.md",
+      "bytes": 378,
+      "sha256": "3ebe3b00907fda8711f83bafb576486712a728a7e2b49e4f378082f2ac2f5146"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.05.1.1-issue-ticket-submission.md",
+      "bytes": 1127,
+      "sha256": "f502efae1d8ab007780fab2b0ddd62bc72f9280e20b50892ab349f48db497603"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.05.2.1-kanban-issue-dispatch-and-costing.md",
+      "bytes": 1811,
+      "sha256": "0c6b2363e89d013187c7ea9d433395ba31e9cc8de96efe018dca051819b9dbda"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.05.3.1-preventive-maintenance-scheduler.md",
+      "bytes": 468,
+      "sha256": "c60da39b283a86afd9ef074951edd68c32b2be95cf0a79978111dc77a618b043"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.06.1.1-notice-broadcast-management.md",
+      "bytes": 1184,
+      "sha256": "9e9f92a6a4ae4ff8414a0bb59d31be66ccef40968ae735df79519c50de7e19a3"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.06.2.1-resident-notice-board-feed.md",
+      "bytes": 1169,
+      "sha256": "53cbdd3447fbb3a1dbdfc6476411f5afffc792ae9230ae0376c995027cc138f1"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.07.1.1-single-property-analytics-dashboard.md",
+      "bytes": 1418,
+      "sha256": "a12e17200b56e4fd89a9912974ec9b5a69012fb89b4b05ee72669e85c51ae571"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.08.1.1-residence-declaration-export.md",
+      "bytes": 1333,
+      "sha256": "1ccb238679d5fbef1bbf16b2e299924cdd8961f7dae44a0f0d0f4b92ed34bab3"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.09.1.1-account-session-role-management.md",
+      "bytes": 1787,
+      "sha256": "00dda088b34afa4694c4956d565724c63e92566bad12648eb7a3034afd5746b9"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.09.1.2-resident-self-profile.md",
+      "bytes": 1616,
+      "sha256": "2b9b63f50702f096b62e3bd66dbc1ea882a0c823c7fac7c390a62866a4eeeb0b"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.09.2.1-single-property-room-management.md",
+      "bytes": 1405,
+      "sha256": "f734f5dba9960870c44db529c62e10426b1a1ffeaaf36eb150d584c2b7291080"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.09.2.2-resident-record-management.md",
+      "bytes": 1286,
+      "sha256": "645dccdd4c4c63682557b99eec83fff682e433c3c20e18294ef61b7f2027e12c"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.09.3.1-service-tariff-management.md",
+      "bytes": 1617,
+      "sha256": "0d52dbb167ef249f314b994aa47bb4ee8fcbb08dd024e4c8f2bd0062d1fc0d75"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.09.4.1-cash-ledger.md",
+      "bytes": 1248,
+      "sha256": "e7d93b4aad3768b74e775c0e9ff367e45875b4ba8fd8c35a16396917fe148257"
+    },
+    {
+      "path": ".spec/functional-requirements/FR.09.5.1-protected-files-and-audit.md",
+      "bytes": 1589,
+      "sha256": "2cfa9619f8e4626a5b4514132eca52ac26fa325b5f673a42d9e498e848e0a7e2"
+    },
+    {
+      "path": ".spec/non-functional-requirements/_index.md",
+      "bytes": 1267,
+      "sha256": "3ab332c3dd0b0d06ce7121484f9f35fffa4fdd91f99b7aa0e0666268393b148c"
+    },
+    {
+      "path": ".spec/non-functional-requirements/NFR.01-internal-data-access-control.md",
+      "bytes": 1939,
+      "sha256": "8bd56f92f48912a5c828eb3b06f5e73f4aaf93bdd8c4cee4af054f80f56511b7"
+    },
+    {
+      "path": ".spec/non-functional-requirements/NFR.02-payment-reconciliation-latency.md",
+      "bytes": 322,
+      "sha256": "7f0147822cbc2e8ac521a6dbf109fb79253ab9dd2d3348acf27348845d7ca406"
+    },
+    {
+      "path": ".spec/non-functional-requirements/NFR.03-personal-data-encryption.md",
+      "bytes": 1694,
+      "sha256": "9208e0978fdb8fe1e8eadf2af294afb8e4e9d0249b9ff46f51f932ed860f251b"
+    },
+    {
+      "path": ".spec/non-functional-requirements/NFR.04-batch-billing-throughput.md",
+      "bytes": 1539,
+      "sha256": "579bb2b5662e364279281fab0a1de5449c03975086f74b943fe3bf49e6e261ca"
+    },
+    {
+      "path": ".spec/non-functional-requirements/NFR.05-access-control-and-audit.md",
+      "bytes": 2749,
+      "sha256": "185b1bf9a0a4703328aa6dbb33b146a2b58911bdddbc11c5d175ea14e67af9ad"
+    },
+    {
+      "path": ".spec/traceability-matrix.md",
+      "bytes": 3723,
+      "sha256": "443e3b471e6f83bfe7d011565a1f782e9cc9c48756b374ab16705ad9e04545c9"
+    },
+    {
+      "path": ".spectral.yaml",
+      "bytes": 24,
+      "sha256": "5befb63d37647289ad6b7beb11354bf28fb044fbad2918dae770068c99de7c89"
+    },
+    {
+      "path": "contracts/openapi.ts",
+      "bytes": 288149,
+      "sha256": "b69d46b6f57fde41e50d93907064060a886142c58a68280996871a40a9d7918d"
+    },
+    {
+      "path": "database/internal/identity-grants.sql",
+      "bytes": 1590,
+      "sha256": "0745acaf219c2b962aa29430593cf9c03db367fc2a8001db1550766018f0770f"
+    },
+    {
+      "path": "database/internal/migrations/0001_internal.sql",
+      "bytes": 79571,
+      "sha256": "e1707463e98b3ce4ea7886fef8dc514215d055d218da16888fbda3129e669a54"
+    },
+    {
+      "path": "database/internal/model.json",
+      "bytes": 59347,
+      "sha256": "c9ca417055c9f8fe624926b916ae5df8bc1d3122851f1b8c1a8887c9a8367083"
+    },
+    {
+      "path": "database/internal/README.md",
+      "bytes": 1880,
+      "sha256": "df56375e86cca0e5bed05c637b40b89aacc33212163b38201a5730c5ef36bf50"
+    },
+    {
+      "path": "database/internal/runtime-grants.sql",
+      "bytes": 5140,
+      "sha256": "370fc37725fe3725a6c401170a22ad871fad3c86a4788709f57cd8ee2c0a4d69"
+    },
+    {
+      "path": "database/internal/schema.prisma",
+      "bytes": 43463,
+      "sha256": "3aec228df999298e43859a9f0e8c4d27821f3b4d38ebc8a331dd94f0f7b0568b"
+    },
+    {
+      "path": "database/internal/SETUP.md",
+      "bytes": 2504,
+      "sha256": "0c800f0c77934254cb27470fcc498ff1d082ae49d760fd4c24c98eaffdea60c3"
+    },
+    {
+      "path": "database/internal/tests/schema.test.cjs",
+      "bytes": 28266,
+      "sha256": "a039816b8734caa60ddff6a6f4b12cb83ce344d39ee5155d7bde19ef11b96be6"
+    },
+    {
+      "path": "database/README.md",
+      "bytes": 698,
+      "sha256": "f3606dc10cb5afe8af78a2e5b5b0aee4d70c0c7f62d26d681e0c17c9318dff9b"
+    },
+    {
+      "path": "docs/ACCEPTANCE_CHECKLIST.md",
+      "bytes": 2734,
+      "sha256": "5c1da2d2792b95b0717a26c9a076aedc55da90aa83f685092660e99a6e5969fe"
+    },
+    {
+      "path": "docs/CONTEXT.md",
+      "bytes": 3992,
+      "sha256": "74a8d6af74e95e72bdc87bf10060aeced77aebf8ee52d42dd26d82eb1e32b887"
+    },
+    {
+      "path": "docs/DESIGN.md",
+      "bytes": 14138,
+      "sha256": "980a894a79937d87385f5a5545d837293aa5e2da9bf6dfe04355c76966320452"
+    },
+    {
+      "path": "docs/DOCUMENT_MAP.md",
+      "bytes": 1438,
+      "sha256": "6859afed9997563d4da4026395fc3378ed0e5b08f94491d8932e82aee3116791"
+    },
+    {
+      "path": "docs/idea.md",
+      "bytes": 2958,
+      "sha256": "ed9de1af6151a949880a95752c44df337b5b8be4fb1f8376321c0b82267d2361"
+    },
+    {
+      "path": "docs/IMPLEMENTATION_NOTES.md",
+      "bytes": 3142,
+      "sha256": "4ca051b6b755310709977f52dfa10a8b1f8ffb15379a7d8a3c84a18b6b43eaec"
+    },
+    {
+      "path": "docs/IMPLEMENTATION_PLAN.md",
+      "bytes": 3823,
+      "sha256": "2a02cdb8a4e480712d9ad08da88d784b6434ec436de3fbb4558f7c81dfbdbb78"
+    },
+    {
+      "path": "docs/masterpromt.md",
+      "bytes": 1593,
+      "sha256": "ef635f78854917b5fb117e4f354e608990a47b88bc49eef9d4e562056a48b381"
+    },
+    {
+      "path": "docs/REQUIREMENTS.md",
+      "bytes": 9905,
+      "sha256": "82d996f3ba987f8bc3a82ca6493c23fb8bceb75f41a7944d5942d0abc277a787"
+    },
+    {
+      "path": "docs/ROLES.md",
+      "bytes": 9155,
+      "sha256": "415e9d7a9d69abb6ad620708c307e979f4167de9d57e506b865165d80024fd3a"
+    },
+    {
+      "path": "docs/TWO_DEVELOPER_PLAN.md",
+      "bytes": 11220,
+      "sha256": "97e06e6686754eff9c28ae7c29a87744f17c387f9bbf7caf7214cafce3cf38f7"
+    },
+    {
+      "path": "docs/VERIFICATION.md",
+      "bytes": 1711,
+      "sha256": "c489e4af1e6abde5824089d1f06a6f36de8c5d7fc93dd04ef7ee2680b4274e90"
+    },
+    {
+      "path": "package.json",
+      "bytes": 1014,
+      "sha256": "b2a23aa6447193a344ae0d3516e50442a6052c64dfecd1047deb16a395330393"
+    },
+    {
+      "path": "PRODUCT.md",
+      "bytes": 4624,
+      "sha256": "51a5f3e74f1e3001400c5f273a86dc112737d920b2cadae2de9a43382a85f0cc"
+    },
+    {
+      "path": "provenance.json",
+      "bytes": 16655,
+      "sha256": "cf61320da29e0e9f817b5a80f4ead163952ea80c955a8c00a7ca34b028cafc53"
+    },
+    {
+      "path": "README.md",
+      "bytes": 2841,
+      "sha256": "ea1a639536197bafc2d986e5225fec2287c10e8b33129b5c19990c47918fc45b"
+    },
+    {
+      "path": "TAI_LIEU_TONG_HOP.md",
+      "bytes": 171444,
+      "sha256": "83e5183e95319028cc6bafb23f62e9265fa12ef73f3790ef3d4d17ae39139e5b"
+    },
+    {
+      "path": "tools/check-docs.mjs",
+      "bytes": 974,
+      "sha256": "d29ca1f42edd269c07607e69776bbeb5bb0f82cb8a1cb79acbaa520184567b96"
+    },
+    {
+      "path": "tools/generate-types.mjs",
+      "bytes": 651,
+      "sha256": "6f405287680011eee6bca06f69c83abf1f10dd84a9bbb9329db929e137144169"
+    },
+    {
+      "path": "tools/validate-prisma.mjs",
+      "bytes": 663,
+      "sha256": "bd26a7f33398d3c7da6b19e5cecd9a5c965a43f779f3f4f3bd43302faf4bf54b"
+    },
+    {
+      "path": "tsconfig.contracts.json",
+      "bytes": 239,
+      "sha256": "d8b757549446c770e90d44a626c6da81ad82046ff19f9b886f297be0e8af1c5a"
+    },
+    {
+      "path": "verification/package-checks.json",
+      "bytes": 1784,
+      "sha256": "a94ee89401c5d725ed5c0e2b61d1a076c82ccbaf61c863ea014a57d8d1b2604d"
+    },
+    {
+      "path": "verification/source-api-results.json",
+      "bytes": 2211,
+      "sha256": "34cb16309803e327c2c6bb9dbfc7d948a44b0765091d2e82efcf96d1820c6515"
+    },
+    {
+      "path": "verification/source-pglite-results.json",
+      "bytes": 3720,
+      "sha256": "6a253bf063b7eb46d2e0d9df842c178c825d712a0214f1915f20acf79dec48e5"
+    },
+    {
+      "path": "verification/source-postgres-results.json",
+      "bytes": 3986,
+      "sha256": "ab129e2296b64482b6b730feda96aa216abb81f8ff398fa48f9d6332a4456514"
+    }
+  ]
+}

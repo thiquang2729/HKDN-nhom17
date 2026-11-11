@@ -1,0 +1,11 @@
+node_modules/
+database/internal/generated-client/
+.env
+*.log
+dist/
+coverage/
+.env.*
+!.env.example
+!.env.*.example
+.DS_Store
+*.tsbuildinfo

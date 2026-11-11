@@ -1,0 +1,61 @@
+{
+  "exportDate": "2026-11-11",
+  "purpose": "Standalone greenfield specifications; no deployed application included",
+  "documents": 73,
+  "functionalRequirements": {
+    "total": 31,
+    "active": 20,
+    "deferred": 10,
+    "removed": 1
+  },
+  "nonFunctionalRequirements": {
+    "total": 5,
+    "active": 4,
+    "deferred": 1
+  },
+  "tables": 45,
+  "api": {
+    "paths": 88,
+    "operations": 134,
+    "oneContract": ".spec/api/openapi.yaml",
+    "roles": [
+      "admin",
+      "manager",
+      "resident"
+    ]
+  },
+  "checks": {
+    "localMarkdownLinks": "PASS",
+    "openApiRefs": "PASS",
+    "scopeAndRoleCounts": "PASS",
+    "sqlModelGrantsExactMatchToAuditedSource": "PASS",
+    "openApiPathsAndComponentsUnchanged": "PASS",
+    "PrismaValidation": "PASS",
+    "SpectralLint": "PASS, no warnings/errors",
+    "GeneratedTypesStrictTypeScript": "PASS",
+    "PortablePGliteTests": "31/31 PASS",
+    "PostgreSQLSourceEvidence": "33/33 PASS on identical SQL/model/grants; source results included",
+    "AbsoluteProjectPathDependencies": "NONE",
+    "AppAndDatabaseDeployment": "NOT PERFORMED; package is specifications/schema/contracts"
+  },
+  "dependencyValidation": "Export tests used already installed dependencies at the exact direct versions declared in package.json; node_modules are not bundled.",
+  "manifest": "MANIFEST_SHA256.json covers all other package files; manifest itself is excluded to avoid self-reference.",
+  "revision": "two-developer plan added",
+  "twoDeveloperPlan": {
+    "document": "docs/TWO_DEVELOPER_PLAN.md",
+    "developers": [
+      "A",
+      "B"
+    ],
+    "activeRequirementsMapped": 20,
+    "duplicateOrMissingOwner": false,
+    "milestones": [
+      "M0",
+      "M1",
+      "M2",
+      "M3",
+      "M4"
+    ],
+    "localLinks": "PASS"
+  }
+}

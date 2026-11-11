@@ -1,0 +1,99 @@
+{
+  "tool": "Ajv 8.20.0, JSON Schema 2020-12",
+  "total": 23,
+  "passed": 23,
+  "tests": [
+    {
+      "name": "account must provide a contact",
+      "status": "PASS"
+    },
+    {
+      "name": "account with contact accepted",
+      "status": "PASS"
+    },
+    {
+      "name": "registration cannot choose admin",
+      "status": "PASS"
+    },
+    {
+      "name": "self profile rejects role/room injection",
+      "status": "PASS"
+    },
+    {
+      "name": "self account rejects status escalation",
+      "status": "PASS"
+    },
+    {
+      "name": "matrix requires derived displayStatus",
+      "status": "PASS"
+    },
+    {
+      "name": "matrix accepts occupied status",
+      "status": "PASS"
+    },
+    {
+      "name": "matrix excludes inactive as a display status",
+      "status": "PASS"
+    },
+    {
+      "name": "period reading requires period ID",
+      "status": "PASS"
+    },
+    {
+      "name": "period reading with period ID accepted",
+      "status": "PASS"
+    },
+    {
+      "name": "move-out reading requires contract ID",
+      "status": "PASS"
+    },
+    {
+      "name": "move-out reading with contract accepted",
+      "status": "PASS"
+    },
+    {
+      "name": "close day matches SQL range",
+      "status": "PASS"
+    },
+    {
+      "name": "room capacity matches SQL range",
+      "status": "PASS"
+    },
+    {
+      "name": "operator cannot send acceptance status",
+      "status": "PASS"
+    },
+    {
+      "name": "operator may request resident acceptance",
+      "status": "PASS"
+    },
+    {
+      "name": "upload completion is checksum based",
+      "status": "PASS"
+    },
+    {
+      "name": "upload completion accepts size/hash",
+      "status": "PASS"
+    },
+    {
+      "name": "utility line requires evidence",
+      "status": "PASS"
+    },
+    {
+      "name": "rent line uses null evidence",
+      "status": "PASS"
+    },
+    {
+      "name": "challenge result provides challenge ID",
+      "status": "PASS"
+    },
+    {
+      "name": "logout has synchronous 204 without unavailable ETag",
+      "status": "PASS"
+    },
+    {
+      "name": "all operations have unique IDs, declared path params and three-role scope; reports admin-only",
+      "status": "PASS"
+    }
+  ]
+}

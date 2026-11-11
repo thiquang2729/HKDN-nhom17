@@ -1,0 +1,11 @@
+import {createRequire} from 'node:module';
+import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import path from 'node:path';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const req=createRequire(path.join(root,'package.json'));
+const {default:openapiTS,astToString}=req('openapi-typescript');
+const types=astToString(await openapiTS(pathToFileURL(path.join(root,'.spec/api/openapi.yaml'))));
+mkdirSync(path.join(root,'contracts'),{recursive:true});
+writeFileSync(path.join(root,'contracts/openapi.ts'),types);
+console.log('Generated contracts/openapi.ts');
