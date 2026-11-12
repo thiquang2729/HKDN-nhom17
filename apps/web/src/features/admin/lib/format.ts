@@ -27,6 +27,11 @@ export function getCurrentDateTimeLocalValue(): string {
   return `${now.getFullYear()}-${padTwo(now.getMonth() + 1)}-${padTwo(now.getDate())}T${padTwo(now.getHours())}:${padTwo(now.getMinutes())}`;
 }
 
+export function getCurrentIsoDate(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${padTwo(now.getMonth() + 1)}-${padTwo(now.getDate())}`;
+}
+
 export function formatDateTimeInputToDisplay(value: string): string {
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) {
@@ -142,4 +147,20 @@ export function formatVndInWords(amount: number): string {
   }
 
   return `${parts.join(' ')} đồng`;
+}
+
+export function formatIsoDateToDisplay(isoDate: string | null | undefined): string {
+  if (!isoDate) return 'Không giới hạn';
+  const match = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return isoDate;
+  return `${match[3]}/${match[2]}/${match[1]}`;
+}
+
+export function addOneDayIsoDate(isoDate: string): string {
+  const match = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return isoDate;
+  const date = new Date(
+    Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + 1),
+  );
+  return `${date.getUTCFullYear()}-${padTwo(date.getUTCMonth() + 1)}-${padTwo(date.getUTCDate())}`;
 }

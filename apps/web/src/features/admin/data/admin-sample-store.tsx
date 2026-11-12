@@ -3,30 +3,47 @@ import {
   BILLING_RECONCILIATION_SERIES,
   CASH_LEDGER_SAMPLE_ITEMS,
   FACILITY_SUMMARY,
+  INITIAL_FLOORS,
+  INITIAL_PROPERTY_SETTINGS,
   INVOICE_SAMPLE_ITEMS,
   MANUAL_READING_SAMPLE_ITEMS,
   SAMPLE_BILLING_PERIODS,
   SAMPLE_ROOM_CONTRACTS,
   SAMPLE_TARIFFS,
+  SERVICE_RATE_SAMPLE_ITEMS,
+  SERVICE_SAMPLE_ITEMS,
+  TARIFF_PLAN_SAMPLE_ITEMS,
+  TARIFF_TIER_SAMPLE_ITEMS,
   UTILITY_SERIES_DATA,
   type BillingPeriodSampleItem,
   type BillingReconciliationPoint,
   type CashLedgerSampleItem,
+  type FloorSampleItem,
   type InvoiceLineItem,
   type InvoiceSampleItem,
   type ManualPaymentRecord,
   type ManualReadingSampleItem,
   type PaymentChannel,
+  type PricingMethod,
+  type PropertySettingsSampleItem,
   type ReadingPurpose,
   type RoomContractSampleItem,
+  type ServiceBillingBasis,
+  type ServiceRateSampleItem,
+  type ServiceSampleItem,
+  type TariffPlanSampleItem,
+  type TariffTierSampleItem,
   type UtilityKind,
   type UtilitySeriesPoint,
 } from '@/features/admin/data/sample-portal-data';
-import { formatDateTimeInputToDisplay } from '@/features/admin/lib/format';
+import {
+  formatDateTimeInputToDisplay,
+  getCurrentDateTimeLocalValue,
+} from '@/features/admin/lib/format';
 import type { AdminPortalRole } from '@/features/admin/navigation/admin-navigation';
 
 export type ActionResult<T = void> =
-  | ({ ok: true } & (T extends void ? Record<string, never> : { data: T }))
+  | ([T] extends [void] ? { ok: true } : { ok: true; data: T })
   | { ok: false; error: string };
 
 export interface RecordManualReadingInput {
@@ -124,10 +141,76 @@ export interface RecordCashEntryInput {
   actorName: string;
 }
 
+export interface CreateTariffPlanInput {
+  utility: UtilityKind;
+  name: string;
+  pricingMethod: PricingMethod;
+  validFrom: string;
+  validTo: string | null;
+  fixedUnitPriceVnd?: number | undefined;
+}
+
+export interface UpdateTariffPlanInput {
+  name: string;
+  validFrom: string;
+  validTo: string | null;
+}
+
+export interface TariffTierMutationInput {
+  tariffPlanId: string;
+  position: number;
+  fromQuantity: number;
+  toQuantity: number | null;
+  unitPriceVnd: number;
+}
+
+export interface CreateServiceInput {
+  code: string;
+  name: string;
+  billingBasis: ServiceBillingBasis;
+  active: boolean;
+  initialRateVnd?: number | undefined;
+  initialValidFrom?: string | undefined;
+  initialValidTo?: string | null | undefined;
+}
+
+export interface UpdateServiceInput {
+  code: string;
+  name: string;
+  billingBasis: ServiceBillingBasis;
+  active: boolean;
+}
+
+export interface ServiceRateMutationInput {
+  serviceId: string;
+  validFrom: string;
+  validTo: string | null;
+  amountVnd: number;
+}
+
+export interface UpdatePropertySettingsInput {
+  name: string;
+  address: string;
+  timezone: string;
+  billingCloseDay: number;
+  dueDays: number;
+}
+
+export interface FloorMutationInput {
+  name: string;
+  sortOrder: number;
+}
+
 interface AdminSampleStoreValue {
+  propertySettings: PropertySettingsSampleItem;
+  floors: readonly FloorSampleItem[];
   readings: readonly ManualReadingSampleItem[];
   invoices: readonly InvoiceSampleItem[];
   cashLedger: readonly CashLedgerSampleItem[];
+  tariffPlans: readonly TariffPlanSampleItem[];
+  tariffTiers: readonly TariffTierSampleItem[];
+  services: readonly ServiceSampleItem[];
+  serviceRates: readonly ServiceRateSampleItem[];
   reconciliationSeries: readonly BillingReconciliationPoint[];
   utilitySeries: readonly UtilitySeriesPoint[];
   totalOutstandingVnd: number;
@@ -146,6 +229,30 @@ interface AdminSampleStoreValue {
   recordManualPayment: (input: RecordManualPaymentInput) => ActionResult<InvoiceSampleItem>;
   resolvePaymentExcess: (input: ResolveExcessInput) => ActionResult<InvoiceSampleItem>;
   recordCashEntry: (input: RecordCashEntryInput) => ActionResult<CashLedgerSampleItem>;
+  createTariffPlan: (input: CreateTariffPlanInput) => ActionResult<TariffPlanSampleItem>;
+  updateTariffPlan: (id: string, input: UpdateTariffPlanInput) => ActionResult<TariffPlanSampleItem>;
+  deleteTariffPlan: (id: string) => ActionResult;
+  createTariffTier: (input: TariffTierMutationInput) => ActionResult<TariffTierSampleItem>;
+  updateTariffTier: (
+    id: string,
+    input: Omit<TariffTierMutationInput, 'tariffPlanId'>,
+  ) => ActionResult<TariffTierSampleItem>;
+  deleteTariffTier: (id: string) => ActionResult;
+  createService: (input: CreateServiceInput) => ActionResult<ServiceSampleItem>;
+  updateService: (id: string, input: UpdateServiceInput) => ActionResult<ServiceSampleItem>;
+  deleteService: (id: string) => ActionResult;
+  createServiceRate: (input: ServiceRateMutationInput) => ActionResult<ServiceRateSampleItem>;
+  updateServiceRate: (
+    id: string,
+    input: Omit<ServiceRateMutationInput, 'serviceId'>,
+  ) => ActionResult<ServiceRateSampleItem>;
+  deleteServiceRate: (id: string) => ActionResult;
+  updatePropertySettings: (
+    input: UpdatePropertySettingsInput,
+  ) => ActionResult<PropertySettingsSampleItem>;
+  createFloor: (input: FloorMutationInput) => ActionResult<FloorSampleItem>;
+  updateFloor: (id: string, input: FloorMutationInput) => ActionResult<FloorSampleItem>;
+  deleteFloor: (id: string) => ActionResult;
 }
 
 const BASELINE_T10_BILLED_VND = INVOICE_SAMPLE_ITEMS.filter(
@@ -174,6 +281,28 @@ function roundQuantity(value: number): number {
   return Math.round(value * 1000) / 1000;
 }
 
+function isDateRangesOverlap(
+  aFrom: string,
+  aTo: string | null,
+  bFrom: string,
+  bTo: string | null,
+): boolean {
+  const aEnd = aTo ?? '9999-12-31';
+  const bEnd = bTo ?? '9999-12-31';
+  return aFrom <= bEnd && bFrom <= aEnd;
+}
+
+function isHalfOpenRangesOverlap(
+  aFrom: number,
+  aTo: number | null,
+  bFrom: number,
+  bTo: number | null,
+): boolean {
+  const aEnd = aTo ?? Number.POSITIVE_INFINITY;
+  const bEnd = bTo ?? Number.POSITIVE_INFINITY;
+  return aFrom < bEnd && bFrom < aEnd;
+}
+
 function buildPeriodInvoiceNumber(periodCode: string, roomCode: string): string {
   const [monthPart, yearPart] = periodCode.replace('T', '').split('/');
   const ym = `${yearPart ?? '2026'}${(monthPart ?? '10').padStart(2, '0')}`;
@@ -190,6 +319,24 @@ export function AdminSampleStoreProvider({ children }: { children: React.ReactNo
   ]);
   const [cashLedger, setCashLedger] = React.useState<CashLedgerSampleItem[]>(() => [
     ...CASH_LEDGER_SAMPLE_ITEMS,
+  ]);
+  const [propertySettings, setPropertySettings] = React.useState<PropertySettingsSampleItem>(
+    () => ({ ...INITIAL_PROPERTY_SETTINGS }),
+  );
+  const [floors, setFloors] = React.useState<FloorSampleItem[]>(() =>
+    [...INITIAL_FLOORS].sort((a, b) => a.sortOrder - b.sortOrder),
+  );
+  const [tariffPlans, setTariffPlans] = React.useState<TariffPlanSampleItem[]>(() => [
+    ...TARIFF_PLAN_SAMPLE_ITEMS,
+  ]);
+  const [tariffTiers, setTariffTiers] = React.useState<TariffTierSampleItem[]>(() => [
+    ...TARIFF_TIER_SAMPLE_ITEMS,
+  ]);
+  const [services, setServices] = React.useState<ServiceSampleItem[]>(() => [
+    ...SERVICE_SAMPLE_ITEMS,
+  ]);
+  const [serviceRates, setServiceRates] = React.useState<ServiceRateSampleItem[]>(() => [
+    ...SERVICE_RATE_SAMPLE_ITEMS,
   ]);
 
   const getLatestReadingSuggestion = React.useCallback(
@@ -719,6 +866,669 @@ export function AdminSampleStoreProvider({ children }: { children: React.ReactNo
     [],
   );
 
+  const createTariffPlan = React.useCallback(
+    (input: CreateTariffPlanInput): ActionResult<TariffPlanSampleItem> => {
+      const trimmedName = input.name.trim();
+      if (trimmedName.length < 3) {
+        return { ok: false, error: 'Tên biểu giá cần tối thiểu 3 ký tự.' };
+      }
+      if (!input.validFrom) {
+        return { ok: false, error: 'Bắt buộc chọn ngày bắt đầu hiệu lực.' };
+      }
+      if (input.validTo && input.validTo < input.validFrom) {
+        return { ok: false, error: 'Ngày kết thúc hiệu lực không được nhỏ hơn ngày bắt đầu.' };
+      }
+      const conflict = tariffPlans.find(
+        (plan) =>
+          plan.utility === input.utility &&
+          isDateRangesOverlap(input.validFrom, input.validTo, plan.validFrom, plan.validTo),
+      );
+      if (conflict) {
+        return {
+          ok: false,
+          error: `Khoảng thời hiệu bị chồng lấn với biểu giá "${conflict.name}" (${conflict.validFrom} – ${conflict.validTo ?? '∞'}).`,
+        };
+      }
+
+      if (input.pricingMethod === 'fixed') {
+        if (
+          input.fixedUnitPriceVnd === undefined ||
+          !Number.isSafeInteger(input.fixedUnitPriceVnd) ||
+          input.fixedUnitPriceVnd < 0
+        ) {
+          return { ok: false, error: 'Đơn giá cố định phải là số nguyên không âm (VNĐ).' };
+        }
+      }
+
+      const planId = `tp-${Date.now()}`;
+      const newPlan: TariffPlanSampleItem = {
+        id: planId,
+        utility: input.utility,
+        name: trimmedName,
+        pricingMethod: input.pricingMethod,
+        validFrom: input.validFrom,
+        validTo: input.validTo,
+        version: 1,
+        usedOnIssuedInvoice: false,
+      };
+
+      setTariffPlans((prev) => [newPlan, ...prev]);
+
+      if (input.pricingMethod === 'fixed' && input.fixedUnitPriceVnd !== undefined) {
+        const fixedTier: TariffTierSampleItem = {
+          id: `tt-${Date.now()}`,
+          tariffPlanId: planId,
+          position: 1,
+          fromQuantity: 0,
+          toQuantity: null,
+          unitPriceVnd: input.fixedUnitPriceVnd,
+        };
+        setTariffTiers((prev) => [...prev, fixedTier]);
+      }
+
+      return { ok: true, data: newPlan };
+    },
+    [tariffPlans],
+  );
+
+  const updateTariffPlan = React.useCallback(
+    (id: string, input: UpdateTariffPlanInput): ActionResult<TariffPlanSampleItem> => {
+      const target = tariffPlans.find((plan) => plan.id === id);
+      if (!target) {
+        return { ok: false, error: 'Không tìm thấy biểu giá.' };
+      }
+      if (target.usedOnIssuedInvoice) {
+        return {
+          ok: false,
+          error:
+            'Biểu giá đã dùng trên hóa đơn phát hành nên bất biến; vui lòng tạo phiên bản thời hiệu mới.',
+        };
+      }
+      const trimmedName = input.name.trim();
+      if (trimmedName.length < 3) {
+        return { ok: false, error: 'Tên biểu giá cần tối thiểu 3 ký tự.' };
+      }
+      if (!input.validFrom) {
+        return { ok: false, error: 'Bắt buộc chọn ngày bắt đầu hiệu lực.' };
+      }
+      if (input.validTo && input.validTo < input.validFrom) {
+        return { ok: false, error: 'Ngày kết thúc hiệu lực không được nhỏ hơn ngày bắt đầu.' };
+      }
+      const conflict = tariffPlans.find(
+        (plan) =>
+          plan.id !== id &&
+          plan.utility === target.utility &&
+          isDateRangesOverlap(input.validFrom, input.validTo, plan.validFrom, plan.validTo),
+      );
+      if (conflict) {
+        return {
+          ok: false,
+          error: `Khoảng thời hiệu bị chồng lấn với biểu giá "${conflict.name}".`,
+        };
+      }
+
+      const updated: TariffPlanSampleItem = {
+        ...target,
+        name: trimmedName,
+        validFrom: input.validFrom,
+        validTo: input.validTo,
+        version: target.version + 1,
+      };
+      setTariffPlans((prev) => prev.map((plan) => (plan.id === id ? updated : plan)));
+      return { ok: true, data: updated };
+    },
+    [tariffPlans],
+  );
+
+  const deleteTariffPlan = React.useCallback(
+    (id: string): ActionResult => {
+      const target = tariffPlans.find((plan) => plan.id === id);
+      if (!target) {
+        return { ok: false, error: 'Không tìm thấy biểu giá cần xóa.' };
+      }
+      if (target.usedOnIssuedInvoice) {
+        return {
+          ok: false,
+          error: 'Không thể xóa biểu giá đã tham chiếu trên hóa đơn phát hành.',
+        };
+      }
+      setTariffPlans((prev) => prev.filter((plan) => plan.id !== id));
+      setTariffTiers((prev) => prev.filter((tier) => tier.tariffPlanId !== id));
+      return { ok: true };
+    },
+    [tariffPlans],
+  );
+
+  const createTariffTier = React.useCallback(
+    (input: TariffTierMutationInput): ActionResult<TariffTierSampleItem> => {
+      const parentPlan = tariffPlans.find((plan) => plan.id === input.tariffPlanId);
+      if (!parentPlan) {
+        return { ok: false, error: 'Không tìm thấy biểu giá cha.' };
+      }
+      if (parentPlan.usedOnIssuedInvoice) {
+        return {
+          ok: false,
+          error: 'Không được thêm bậc vào biểu giá đã dùng trên hóa đơn phát hành.',
+        };
+      }
+      const existingTiers = tariffTiers.filter(
+        (t) => t.tariffPlanId === input.tariffPlanId,
+      );
+      if (parentPlan.pricingMethod === 'fixed' && existingTiers.length >= 1) {
+        return {
+          ok: false,
+          error: 'Biểu giá cố định chỉ cho phép đúng 1 bậc [0, ∞).',
+        };
+      }
+      if (
+        parentPlan.pricingMethod === 'fixed' &&
+        (input.fromQuantity !== 0 || input.toQuantity !== null)
+      ) {
+        return {
+          ok: false,
+          error: 'Bậc của biểu giá cố định phải phủ trọn dải [0, ∞).',
+        };
+      }
+      if (!Number.isInteger(input.position) || input.position < 1) {
+        return { ok: false, error: 'Thứ tự bậc phải là số nguyên từ 1 trở lên.' };
+      }
+      if (existingTiers.some((t) => t.position === input.position)) {
+        return {
+          ok: false,
+          error: `Bậc vị trí ${input.position} đã tồn tại trong biểu giá này.`,
+        };
+      }
+      if (!Number.isFinite(input.fromQuantity) || input.fromQuantity < 0) {
+        return { ok: false, error: 'Sản lượng bắt đầu phải >= 0.' };
+      }
+      if (input.toQuantity !== null && input.toQuantity <= input.fromQuantity) {
+        return { ok: false, error: 'Sản lượng đến mức phải lớn hơn mức bắt đầu.' };
+      }
+      if (!Number.isSafeInteger(input.unitPriceVnd) || input.unitPriceVnd < 0) {
+        return { ok: false, error: 'Đơn giá bậc phải là số nguyên không âm (VNĐ).' };
+      }
+      const overlap = existingTiers.find((t) =>
+        isHalfOpenRangesOverlap(
+          input.fromQuantity,
+          input.toQuantity,
+          t.fromQuantity,
+          t.toQuantity,
+        ),
+      );
+      if (overlap) {
+        return {
+          ok: false,
+          error: `Khoảng [${input.fromQuantity}, ${input.toQuantity ?? '∞'}) bị chồng chéo với Bậc ${overlap.position}.`,
+        };
+      }
+
+      const newTier: TariffTierSampleItem = {
+        id: `tt-${Date.now()}`,
+        tariffPlanId: input.tariffPlanId,
+        position: input.position,
+        fromQuantity: roundQuantity(input.fromQuantity),
+        toQuantity: input.toQuantity === null ? null : roundQuantity(input.toQuantity),
+        unitPriceVnd: input.unitPriceVnd,
+      };
+      setTariffTiers((prev) => [...prev, newTier]);
+      return { ok: true, data: newTier };
+    },
+    [tariffPlans, tariffTiers],
+  );
+
+  const updateTariffTier = React.useCallback(
+    (
+      id: string,
+      input: Omit<TariffTierMutationInput, 'tariffPlanId'>,
+    ): ActionResult<TariffTierSampleItem> => {
+      const target = tariffTiers.find((t) => t.id === id);
+      if (!target) {
+        return { ok: false, error: 'Không tìm thấy bậc giá cần sửa.' };
+      }
+      const parentPlan = tariffPlans.find((plan) => plan.id === target.tariffPlanId);
+      if (parentPlan?.usedOnIssuedInvoice) {
+        return {
+          ok: false,
+          error: 'Biểu giá đã dùng trên hóa đơn phát hành, không được sửa bậc giá.',
+        };
+      }
+      const otherTiers = tariffTiers.filter(
+        (t) => t.tariffPlanId === target.tariffPlanId && t.id !== id,
+      );
+      if (
+        parentPlan?.pricingMethod === 'fixed' &&
+        (input.fromQuantity !== 0 || input.toQuantity !== null)
+      ) {
+        return {
+          ok: false,
+          error: 'Biểu giá cố định bắt buộc giữ dải [0, ∞).',
+        };
+      }
+      if (!Number.isInteger(input.position) || input.position < 1) {
+        return { ok: false, error: 'Thứ tự bậc phải là số nguyên từ 1 trở lên.' };
+      }
+      if (otherTiers.some((t) => t.position === input.position)) {
+        return { ok: false, error: `Bậc vị trí ${input.position} đã tồn tại.` };
+      }
+      if (!Number.isFinite(input.fromQuantity) || input.fromQuantity < 0) {
+        return { ok: false, error: 'Sản lượng bắt đầu phải >= 0.' };
+      }
+      if (input.toQuantity !== null && input.toQuantity <= input.fromQuantity) {
+        return { ok: false, error: 'Sản lượng đến mức phải lớn hơn mức bắt đầu.' };
+      }
+      if (!Number.isSafeInteger(input.unitPriceVnd) || input.unitPriceVnd < 0) {
+        return { ok: false, error: 'Đơn giá bậc phải là số nguyên không âm (VNĐ).' };
+      }
+      const overlap = otherTiers.find((t) =>
+        isHalfOpenRangesOverlap(
+          input.fromQuantity,
+          input.toQuantity,
+          t.fromQuantity,
+          t.toQuantity,
+        ),
+      );
+      if (overlap) {
+        return {
+          ok: false,
+          error: `Khoảng [${input.fromQuantity}, ${input.toQuantity ?? '∞'}) bị chồng chéo với Bậc ${overlap.position}.`,
+        };
+      }
+
+      const updated: TariffTierSampleItem = {
+        ...target,
+        position: input.position,
+        fromQuantity: roundQuantity(input.fromQuantity),
+        toQuantity: input.toQuantity === null ? null : roundQuantity(input.toQuantity),
+        unitPriceVnd: input.unitPriceVnd,
+      };
+      setTariffTiers((prev) => prev.map((t) => (t.id === id ? updated : t)));
+      return { ok: true, data: updated };
+    },
+    [tariffPlans, tariffTiers],
+  );
+
+  const deleteTariffTier = React.useCallback(
+    (id: string): ActionResult => {
+      const target = tariffTiers.find((t) => t.id === id);
+      if (!target) {
+        return { ok: false, error: 'Không tìm thấy bậc giá.' };
+      }
+      const parentPlan = tariffPlans.find((plan) => plan.id === target.tariffPlanId);
+      if (parentPlan?.usedOnIssuedInvoice) {
+        return {
+          ok: false,
+          error: 'Không thể xóa bậc của biểu giá đã dùng trên hóa đơn phát hành.',
+        };
+      }
+      setTariffTiers((prev) => prev.filter((t) => t.id !== id));
+      return { ok: true };
+    },
+    [tariffPlans, tariffTiers],
+  );
+
+  const createService = React.useCallback(
+    (input: CreateServiceInput): ActionResult<ServiceSampleItem> => {
+      const normalizedCode = input.code.trim().toUpperCase().replace(/\s+/g, '_');
+      const trimmedName = input.name.trim();
+      if (normalizedCode.length < 2) {
+        return { ok: false, error: 'Mã dịch vụ cần tối thiểu 2 ký tự.' };
+      }
+      if (trimmedName.length < 2) {
+        return { ok: false, error: 'Tên dịch vụ cần tối thiểu 2 ký tự.' };
+      }
+      if (services.some((s) => s.code.toUpperCase() === normalizedCode)) {
+        return { ok: false, error: `Mã dịch vụ "${normalizedCode}" đã tồn tại.` };
+      }
+
+      if (input.initialRateVnd !== undefined) {
+        if (!Number.isSafeInteger(input.initialRateVnd) || input.initialRateVnd < 0) {
+          return { ok: false, error: 'Đơn giá khởi tạo phải là số nguyên không âm (VNĐ).' };
+        }
+        if (!input.initialValidFrom) {
+          return { ok: false, error: 'Cần chọn ngày bắt đầu hiệu lực cho mức giá đầu tiên.' };
+        }
+        if (input.initialValidTo && input.initialValidTo < input.initialValidFrom) {
+          return { ok: false, error: 'Ngày kết thúc không được nhỏ hơn ngày bắt đầu.' };
+        }
+      }
+
+      const serviceId = `svc-${Date.now()}`;
+      const newService: ServiceSampleItem = {
+        id: serviceId,
+        code: normalizedCode,
+        name: trimmedName,
+        billingBasis: input.billingBasis,
+        active: input.active,
+        referencedByContract: false,
+      };
+      setServices((prev) => [newService, ...prev]);
+
+      if (input.initialRateVnd !== undefined && input.initialValidFrom) {
+        const newRate: ServiceRateSampleItem = {
+          id: `sr-${Date.now()}`,
+          serviceId,
+          validFrom: input.initialValidFrom,
+          validTo: input.initialValidTo ?? null,
+          amountVnd: input.initialRateVnd,
+          usedOnIssuedInvoice: false,
+        };
+        setServiceRates((prev) => [newRate, ...prev]);
+      }
+
+      return { ok: true, data: newService };
+    },
+    [services],
+  );
+
+  const updateService = React.useCallback(
+    (id: string, input: UpdateServiceInput): ActionResult<ServiceSampleItem> => {
+      const target = services.find((s) => s.id === id);
+      if (!target) {
+        return { ok: false, error: 'Không tìm thấy dịch vụ.' };
+      }
+      const normalizedCode = input.code.trim().toUpperCase().replace(/\s+/g, '_');
+      const trimmedName = input.name.trim();
+      if (normalizedCode.length < 2) {
+        return { ok: false, error: 'Mã dịch vụ cần tối thiểu 2 ký tự.' };
+      }
+      if (trimmedName.length < 2) {
+        return { ok: false, error: 'Tên dịch vụ cần tối thiểu 2 ký tự.' };
+      }
+      if (services.some((s) => s.id !== id && s.code.toUpperCase() === normalizedCode)) {
+        return { ok: false, error: `Mã dịch vụ "${normalizedCode}" đã tồn tại.` };
+      }
+      const updated: ServiceSampleItem = {
+        ...target,
+        code: normalizedCode,
+        name: trimmedName,
+        billingBasis: input.billingBasis,
+        active: input.active,
+      };
+      setServices((prev) => prev.map((s) => (s.id === id ? updated : s)));
+      return { ok: true, data: updated };
+    },
+    [services],
+  );
+
+  const deleteService = React.useCallback(
+    (id: string): ActionResult => {
+      const target = services.find((s) => s.id === id);
+      if (!target) {
+        return { ok: false, error: 'Không tìm thấy dịch vụ cần xóa.' };
+      }
+      if (target.referencedByContract) {
+        return {
+          ok: false,
+          error:
+            'Dịch vụ đang gắn với hợp đồng thuê, không thể xóa. Hãy chuyển sang trạng thái Tạm ngừng.',
+        };
+      }
+      const hasUsedRate = serviceRates.some(
+        (r) => r.serviceId === id && r.usedOnIssuedInvoice,
+      );
+      if (hasUsedRate) {
+        return {
+          ok: false,
+          error: 'Dịch vụ có mức giá đã dùng trên hóa đơn phát hành, không thể xóa.',
+        };
+      }
+      setServices((prev) => prev.filter((s) => s.id !== id));
+      setServiceRates((prev) => prev.filter((r) => r.serviceId !== id));
+      return { ok: true };
+    },
+    [services, serviceRates],
+  );
+
+  const createServiceRate = React.useCallback(
+    (input: ServiceRateMutationInput): ActionResult<ServiceRateSampleItem> => {
+      if (!services.some((s) => s.id === input.serviceId)) {
+        return { ok: false, error: 'Không tìm thấy dịch vụ.' };
+      }
+      if (!input.validFrom) {
+        return { ok: false, error: 'Bắt buộc chọn ngày bắt đầu hiệu lực.' };
+      }
+      if (input.validTo && input.validTo < input.validFrom) {
+        return { ok: false, error: 'Ngày kết thúc không được nhỏ hơn ngày bắt đầu.' };
+      }
+      if (!Number.isSafeInteger(input.amountVnd) || input.amountVnd < 0) {
+        return { ok: false, error: 'Đơn giá dịch vụ phải là số nguyên không âm (VNĐ).' };
+      }
+      const overlap = serviceRates.find(
+        (r) =>
+          r.serviceId === input.serviceId &&
+          isDateRangesOverlap(input.validFrom, input.validTo, r.validFrom, r.validTo),
+      );
+      if (overlap) {
+        return {
+          ok: false,
+          error: `Khoảng thời hiệu bị chồng với mức giá ${overlap.validFrom} – ${overlap.validTo ?? '∞'}.`,
+        };
+      }
+      const created: ServiceRateSampleItem = {
+        id: `sr-${Date.now()}`,
+        serviceId: input.serviceId,
+        validFrom: input.validFrom,
+        validTo: input.validTo,
+        amountVnd: input.amountVnd,
+        usedOnIssuedInvoice: false,
+      };
+      setServiceRates((prev) => [created, ...prev]);
+      return { ok: true, data: created };
+    },
+    [services, serviceRates],
+  );
+
+  const updateServiceRate = React.useCallback(
+    (
+      id: string,
+      input: Omit<ServiceRateMutationInput, 'serviceId'>,
+    ): ActionResult<ServiceRateSampleItem> => {
+      const target = serviceRates.find((r) => r.id === id);
+      if (!target) {
+        return { ok: false, error: 'Không tìm thấy mức giá.' };
+      }
+      if (target.usedOnIssuedInvoice) {
+        return {
+          ok: false,
+          error:
+            'Mức giá đã dùng trên hóa đơn phát hành nên bất biến; vui lòng tạo phiên bản thời hiệu mới.',
+        };
+      }
+      if (!input.validFrom) {
+        return { ok: false, error: 'Bắt buộc chọn ngày bắt đầu hiệu lực.' };
+      }
+      if (input.validTo && input.validTo < input.validFrom) {
+        return { ok: false, error: 'Ngày kết thúc không được nhỏ hơn ngày bắt đầu.' };
+      }
+      if (!Number.isSafeInteger(input.amountVnd) || input.amountVnd < 0) {
+        return { ok: false, error: 'Đơn giá dịch vụ phải là số nguyên không âm (VNĐ).' };
+      }
+      const overlap = serviceRates.find(
+        (r) =>
+          r.id !== id &&
+          r.serviceId === target.serviceId &&
+          isDateRangesOverlap(input.validFrom, input.validTo, r.validFrom, r.validTo),
+      );
+      if (overlap) {
+        return {
+          ok: false,
+          error: `Khoảng thời hiệu bị chồng với mức giá ${overlap.validFrom} – ${overlap.validTo ?? '∞'}.`,
+        };
+      }
+      const updated: ServiceRateSampleItem = {
+        ...target,
+        validFrom: input.validFrom,
+        validTo: input.validTo,
+        amountVnd: input.amountVnd,
+      };
+      setServiceRates((prev) => prev.map((r) => (r.id === id ? updated : r)));
+      return { ok: true, data: updated };
+    },
+    [serviceRates],
+  );
+
+  const deleteServiceRate = React.useCallback(
+    (id: string): ActionResult => {
+      const target = serviceRates.find((r) => r.id === id);
+      if (!target) {
+        return { ok: false, error: 'Không tìm thấy mức giá cần xóa.' };
+      }
+      if (target.usedOnIssuedInvoice) {
+        return {
+          ok: false,
+          error: 'Không thể xóa mức giá đã dùng trên hóa đơn phát hành.',
+        };
+      }
+      setServiceRates((prev) => prev.filter((r) => r.id !== id));
+      return { ok: true };
+    },
+    [serviceRates],
+  );
+
+  const updatePropertySettings = React.useCallback(
+    (input: UpdatePropertySettingsInput): ActionResult<PropertySettingsSampleItem> => {
+      const trimmedName = input.name.trim();
+      const trimmedAddress = input.address.trim();
+      const trimmedTimezone = input.timezone.trim();
+
+      if (trimmedName.length < 2) {
+        return { ok: false, error: 'Tên cơ sở / tòa nhà cần tối thiểu 2 ký tự.' };
+      }
+      if (trimmedAddress.length < 5) {
+        return { ok: false, error: 'Địa chỉ cơ sở cần rõ ràng (tối thiểu 5 ký tự).' };
+      }
+      if (!trimmedTimezone) {
+        return { ok: false, error: 'Vui lòng chọn múi giờ vận hành cho cơ sở.' };
+      }
+      if (
+        !Number.isSafeInteger(input.billingCloseDay) ||
+        input.billingCloseDay < 1 ||
+        input.billingCloseDay > 28
+      ) {
+        return {
+          ok: false,
+          error: 'Ngày chốt kỳ hàng tháng phải là số nguyên từ 1 đến 28.',
+        };
+      }
+      if (!Number.isSafeInteger(input.dueDays) || input.dueDays < 0 || input.dueDays > 90) {
+        return {
+          ok: false,
+          error: 'Số ngày hạn thanh toán phải là số nguyên không âm (0–90 ngày).',
+        };
+      }
+
+      const updated: PropertySettingsSampleItem = {
+        id: 1,
+        name: trimmedName,
+        address: trimmedAddress,
+        timezone: trimmedTimezone,
+        billingCloseDay: input.billingCloseDay,
+        dueDays: input.dueDays,
+        updatedAt: formatDateTimeInputToDisplay(getCurrentDateTimeLocalValue()),
+      };
+      setPropertySettings(updated);
+      return { ok: true, data: updated };
+    },
+    [],
+  );
+
+  const createFloor = React.useCallback(
+    (input: FloorMutationInput): ActionResult<FloorSampleItem> => {
+      const trimmedName = input.name.trim();
+      if (!trimmedName) {
+        return { ok: false, error: 'Tên tầng không được để trống.' };
+      }
+      if (!Number.isSafeInteger(input.sortOrder)) {
+        return { ok: false, error: 'Thứ tự sắp xếp tầng phải là số nguyên hợp lệ.' };
+      }
+      if (
+        floors.some(
+          (floor) => floor.name.trim().toLowerCase() === trimmedName.toLowerCase(),
+        )
+      ) {
+        return { ok: false, error: `Tầng "${trimmedName}" đã tồn tại.` };
+      }
+      if (floors.some((floor) => floor.sortOrder === input.sortOrder)) {
+        return {
+          ok: false,
+          error: `Thứ tự sắp xếp ${input.sortOrder} đã được dùng bởi tầng khác (sort_order phải duy nhất).`,
+        };
+      }
+
+      const newFloor: FloorSampleItem = {
+        id: `floor-${Date.now()}`,
+        name: trimmedName,
+        sortOrder: input.sortOrder,
+        roomCount: 0,
+      };
+      setFloors((prev) => [...prev, newFloor].sort((a, b) => a.sortOrder - b.sortOrder));
+      return { ok: true, data: newFloor };
+    },
+    [floors],
+  );
+
+  const updateFloor = React.useCallback(
+    (id: string, input: FloorMutationInput): ActionResult<FloorSampleItem> => {
+      const target = floors.find((floor) => floor.id === id);
+      if (!target) {
+        return { ok: false, error: 'Không tìm thấy tầng cần cập nhật.' };
+      }
+      const trimmedName = input.name.trim();
+      if (!trimmedName) {
+        return { ok: false, error: 'Tên tầng không được để trống.' };
+      }
+      if (!Number.isSafeInteger(input.sortOrder)) {
+        return { ok: false, error: 'Thứ tự sắp xếp tầng phải là số nguyên hợp lệ.' };
+      }
+      if (
+        floors.some(
+          (floor) =>
+            floor.id !== id &&
+            floor.name.trim().toLowerCase() === trimmedName.toLowerCase(),
+        )
+      ) {
+        return { ok: false, error: `Tầng "${trimmedName}" đã tồn tại.` };
+      }
+      if (floors.some((floor) => floor.id !== id && floor.sortOrder === input.sortOrder)) {
+        return {
+          ok: false,
+          error: `Thứ tự sắp xếp ${input.sortOrder} đã được dùng bởi tầng khác (sort_order phải duy nhất).`,
+        };
+      }
+
+      const updated: FloorSampleItem = {
+        ...target,
+        name: trimmedName,
+        sortOrder: input.sortOrder,
+      };
+      setFloors((prev) =>
+        prev
+          .map((floor) => (floor.id === id ? updated : floor))
+          .sort((a, b) => a.sortOrder - b.sortOrder),
+      );
+      return { ok: true, data: updated };
+    },
+    [floors],
+  );
+
+  const deleteFloor = React.useCallback(
+    (id: string): ActionResult => {
+      const target = floors.find((floor) => floor.id === id);
+      if (!target) {
+        return { ok: false, error: 'Không tìm thấy tầng cần xóa.' };
+      }
+      if (target.roomCount > 0) {
+        return {
+          ok: false,
+          error: `Tầng "${target.name}" đang có ${target.roomCount} phòng tham chiếu, không thể xóa (ON DELETE RESTRICT).`,
+        };
+      }
+      setFloors((prev) => prev.filter((floor) => floor.id !== id));
+      return { ok: true };
+    },
+    [floors],
+  );
+
   const reconciliationSeries = React.useMemo<readonly BillingReconciliationPoint[]>(() => {
     const currentT10Billed = invoices
       .filter((item) => item.billingPeriodId === 'bp-2026-10')
@@ -772,9 +1582,15 @@ export function AdminSampleStoreProvider({ children }: { children: React.ReactNo
 
   const value = React.useMemo<AdminSampleStoreValue>(
     () => ({
+      propertySettings,
+      floors,
       readings,
       invoices,
       cashLedger,
+      tariffPlans,
+      tariffTiers,
+      services,
+      serviceRates,
       reconciliationSeries,
       utilitySeries,
       totalOutstandingVnd:
@@ -789,11 +1605,33 @@ export function AdminSampleStoreProvider({ children }: { children: React.ReactNo
       recordManualPayment,
       resolvePaymentExcess,
       recordCashEntry,
+      createTariffPlan,
+      updateTariffPlan,
+      deleteTariffPlan,
+      createTariffTier,
+      updateTariffTier,
+      deleteTariffTier,
+      createService,
+      updateService,
+      deleteService,
+      createServiceRate,
+      updateServiceRate,
+      deleteServiceRate,
+      updatePropertySettings,
+      createFloor,
+      updateFloor,
+      deleteFloor,
     }),
     [
+      propertySettings,
+      floors,
       readings,
       invoices,
       cashLedger,
+      tariffPlans,
+      tariffTiers,
+      services,
+      serviceRates,
       reconciliationSeries,
       utilitySeries,
       totalOutstandingVnd,
@@ -805,6 +1643,22 @@ export function AdminSampleStoreProvider({ children }: { children: React.ReactNo
       recordManualPayment,
       resolvePaymentExcess,
       recordCashEntry,
+      createTariffPlan,
+      updateTariffPlan,
+      deleteTariffPlan,
+      createTariffTier,
+      updateTariffTier,
+      deleteTariffTier,
+      createService,
+      updateService,
+      deleteService,
+      createServiceRate,
+      updateServiceRate,
+      deleteServiceRate,
+      updatePropertySettings,
+      createFloor,
+      updateFloor,
+      deleteFloor,
     ],
   );
 

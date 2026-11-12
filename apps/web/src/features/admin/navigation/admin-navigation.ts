@@ -11,7 +11,6 @@ import {
   Megaphone,
   ReceiptText,
   Settings,
-  Tags,
   UserCheck,
   UserCog,
   Users,
@@ -114,16 +113,6 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
           'Nhập chỉ số điện/nước thủ công theo phòng và kỳ kèm ảnh đồng hồ bắt buộc; kiểm tra chênh lệch trước khi lập hóa đơn.',
       },
       {
-        id: 'pricing',
-        label: 'Đơn giá & dịch vụ',
-        path: '/admin/pricing',
-        screenCode: 'B05',
-        icon: Tags,
-        roles: ['admin'],
-        summary:
-          'Quản trị biểu giá điện/nước cố định hoặc bậc thang và dịch vụ theo thời hiệu; bảo toàn giá đã dùng trên hóa đơn phát hành.',
-      },
-      {
         id: 'invoices',
         label: 'Hóa đơn & thu phí',
         path: '/admin/invoices',
@@ -220,13 +209,13 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
       },
       {
         id: 'settings',
-        label: 'Cài đặt cơ sở',
+        label: 'Cấu hình cơ sở',
         path: '/admin/settings',
-        screenCode: 'A01',
+        screenCode: 'A01 / B05',
         icon: Settings,
         roles: ['admin'],
         summary:
-          'Cấu hình thông tin một tòa nhà hoặc dãy trọ duy nhất: tên cơ sở, địa chỉ, múi giờ, ngày chốt kỳ và hạn thanh toán.',
+          'Cấu hình một tòa nhà hoặc dãy trọ duy nhất (tên, địa chỉ, múi giờ, ngày chốt kỳ, hạn thanh toán, danh sách tầng) và quản trị biểu giá điện/nước, dịch vụ theo thời hiệu.',
       },
     ],
   },

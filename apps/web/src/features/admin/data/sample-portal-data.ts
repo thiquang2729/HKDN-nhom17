@@ -1,6 +1,63 @@
 export type UtilityKind = 'electricity' | 'water';
 export type ReadingPurpose = 'period_close' | 'move_out';
 export type PaymentChannel = 'cash' | 'bank_manual';
+export type PricingMethod = 'fixed' | 'tiered';
+export type ServiceBillingBasis = 'per_room' | 'per_resident' | 'per_vehicle';
+
+export interface PropertySettingsSampleItem {
+  id: 1;
+  name: string;
+  address: string;
+  timezone: string;
+  billingCloseDay: number;
+  dueDays: number;
+  updatedAt: string;
+}
+
+export interface FloorSampleItem {
+  id: string;
+  name: string;
+  sortOrder: number;
+  roomCount: number;
+}
+
+export interface TariffTierSampleItem {
+  id: string;
+  tariffPlanId: string;
+  position: number;
+  fromQuantity: number;
+  toQuantity: number | null;
+  unitPriceVnd: number;
+}
+
+export interface TariffPlanSampleItem {
+  id: string;
+  utility: UtilityKind;
+  name: string;
+  pricingMethod: PricingMethod;
+  validFrom: string;
+  validTo: string | null;
+  version: number;
+  usedOnIssuedInvoice: boolean;
+}
+
+export interface ServiceSampleItem {
+  id: string;
+  code: string;
+  name: string;
+  billingBasis: ServiceBillingBasis;
+  active: boolean;
+  referencedByContract: boolean;
+}
+
+export interface ServiceRateSampleItem {
+  id: string;
+  serviceId: string;
+  validFrom: string;
+  validTo: string | null;
+  amountVnd: number;
+  usedOnIssuedInvoice: boolean;
+}
 
 export interface UtilitySeriesPoint {
   month: string;
@@ -1190,5 +1247,196 @@ export const REVENUE_BREAKDOWN_DATA: readonly RevenueBreakdownItem[] = [
     label: 'Dịch vụ & phụ thu',
     amountVnd: 16_800_000,
     fill: 'var(--color-services)',
+  },
+];
+
+export const TARIFF_PLAN_SAMPLE_ITEMS: readonly TariffPlanSampleItem[] = [
+  {
+    id: 'tp-elec-2026',
+    utility: 'electricity',
+    name: 'Biểu giá điện sinh hoạt cố định 2026',
+    pricingMethod: 'fixed',
+    validFrom: '2026-01-01',
+    validTo: '2026-12-31',
+    version: 1,
+    usedOnIssuedInvoice: true,
+  },
+  {
+    id: 'tp-water-2026',
+    utility: 'water',
+    name: 'Biểu giá nước sạch cố định 2026',
+    pricingMethod: 'fixed',
+    validFrom: '2026-01-01',
+    validTo: '2026-12-31',
+    version: 1,
+    usedOnIssuedInvoice: true,
+  },
+  {
+    id: 'tp-elec-2027',
+    utility: 'electricity',
+    name: 'Biểu giá điện bậc thang dự kiến 2027',
+    pricingMethod: 'tiered',
+    validFrom: '2027-01-01',
+    validTo: null,
+    version: 1,
+    usedOnIssuedInvoice: false,
+  },
+];
+
+export const TARIFF_TIER_SAMPLE_ITEMS: readonly TariffTierSampleItem[] = [
+  {
+    id: 'tt-elec-2026-1',
+    tariffPlanId: 'tp-elec-2026',
+    position: 1,
+    fromQuantity: 0,
+    toQuantity: null,
+    unitPriceVnd: SAMPLE_TARIFFS.electricityVndPerKwh,
+  },
+  {
+    id: 'tt-water-2026-1',
+    tariffPlanId: 'tp-water-2026',
+    position: 1,
+    fromQuantity: 0,
+    toQuantity: null,
+    unitPriceVnd: SAMPLE_TARIFFS.waterVndPerM3,
+  },
+  {
+    id: 'tt-elec-2027-1',
+    tariffPlanId: 'tp-elec-2027',
+    position: 1,
+    fromQuantity: 0,
+    toQuantity: 100,
+    unitPriceVnd: 3_200,
+  },
+  {
+    id: 'tt-elec-2027-2',
+    tariffPlanId: 'tp-elec-2027',
+    position: 2,
+    fromQuantity: 100,
+    toQuantity: 200,
+    unitPriceVnd: 3_600,
+  },
+  {
+    id: 'tt-elec-2027-3',
+    tariffPlanId: 'tp-elec-2027',
+    position: 3,
+    fromQuantity: 200,
+    toQuantity: null,
+    unitPriceVnd: 4_100,
+  },
+];
+
+export const SERVICE_SAMPLE_ITEMS: readonly ServiceSampleItem[] = [
+  {
+    id: 'svc-cleaning',
+    code: 'SVC_CLEANING',
+    name: 'Vệ sinh hành lang & thu gom rác',
+    billingBasis: 'per_room',
+    active: true,
+    referencedByContract: true,
+  },
+  {
+    id: 'svc-common-filter',
+    code: 'SVC_COMMON',
+    name: 'Chiếu sáng chung & lọc nước tổng',
+    billingBasis: 'per_resident',
+    active: true,
+    referencedByContract: true,
+  },
+  {
+    id: 'svc-parking-moto',
+    code: 'SVC_PARKING_MOTO',
+    name: 'Giữ xe máy tầng trệt',
+    billingBasis: 'per_vehicle',
+    active: true,
+    referencedByContract: true,
+  },
+  {
+    id: 'svc-laundry',
+    code: 'SVC_LAUNDRY',
+    name: 'Máy giặt dùng chung (tạm ngưng)',
+    billingBasis: 'per_resident',
+    active: false,
+    referencedByContract: false,
+  },
+];
+
+export const SERVICE_RATE_SAMPLE_ITEMS: readonly ServiceRateSampleItem[] = [
+  {
+    id: 'sr-cleaning-2026',
+    serviceId: 'svc-cleaning',
+    validFrom: '2026-01-01',
+    validTo: '2026-12-31',
+    amountVnd: 150_000,
+    usedOnIssuedInvoice: true,
+  },
+  {
+    id: 'sr-cleaning-2027',
+    serviceId: 'svc-cleaning',
+    validFrom: '2027-01-01',
+    validTo: null,
+    amountVnd: 170_000,
+    usedOnIssuedInvoice: false,
+  },
+  {
+    id: 'sr-common-2026',
+    serviceId: 'svc-common-filter',
+    validFrom: '2026-01-01',
+    validTo: null,
+    amountVnd: 60_000,
+    usedOnIssuedInvoice: true,
+  },
+  {
+    id: 'sr-moto-2026',
+    serviceId: 'svc-parking-moto',
+    validFrom: '2026-01-01',
+    validTo: null,
+    amountVnd: 120_000,
+    usedOnIssuedInvoice: true,
+  },
+  {
+    id: 'sr-laundry-2026',
+    serviceId: 'svc-laundry',
+    validFrom: '2026-01-01',
+    validTo: '2026-12-31',
+    amountVnd: 80_000,
+    usedOnIssuedInvoice: false,
+  },
+];
+
+export const INITIAL_PROPERTY_SETTINGS: PropertySettingsSampleItem = {
+  id: 1,
+  name: FACILITY_SUMMARY.name,
+  address: '128 Nguyễn Trãi, Phường Thượng Đình, Quận Thanh Xuân, Hà Nội',
+  timezone: 'Asia/Ho_Chi_Minh',
+  billingCloseDay: 1,
+  dueDays: 5,
+  updatedAt: '01/11/2026 09:00',
+};
+
+export const INITIAL_FLOORS: readonly FloorSampleItem[] = [
+  {
+    id: 'floor-1',
+    name: 'Tầng 1',
+    sortOrder: 1,
+    roomCount: 8,
+  },
+  {
+    id: 'floor-2',
+    name: 'Tầng 2',
+    sortOrder: 2,
+    roomCount: 9,
+  },
+  {
+    id: 'floor-3',
+    name: 'Tầng 3',
+    sortOrder: 3,
+    roomCount: 8,
+  },
+  {
+    id: 'floor-4',
+    name: 'Tầng 4 (mới xây)',
+    sortOrder: 4,
+    roomCount: 0,
   },
 ];

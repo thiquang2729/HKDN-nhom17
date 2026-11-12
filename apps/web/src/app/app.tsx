@@ -10,6 +10,7 @@ import { DebtsPage } from '@/features/admin/pages/debts-page';
 import { InvoicesPage } from '@/features/admin/pages/invoices-page';
 import { MeterReadingsPage } from '@/features/admin/pages/meter-readings-page';
 import { ReportsPage } from '@/features/admin/pages/reports-page';
+import { SettingsPage } from '@/features/admin/pages/settings-page';
 import { FoundationPage } from '@/features/foundation/foundation-page';
 
 const queryClient = new QueryClient({
@@ -22,6 +23,7 @@ const ADMIN_PAGE_ELEMENTS: Record<string, React.ReactNode> = {
   debts: <DebtsPage />,
   'cash-ledger': <CashLedgerPage />,
   reports: <ReportsPage />,
+  settings: <SettingsPage />,
 };
 
 export function App() {
@@ -34,6 +36,7 @@ export function App() {
 
           <Route path="/admin" element={<AdminLayout />}>
             <Route index element={<Navigate to="/admin/room-matrix" replace />} />
+            <Route path="pricing" element={<Navigate to="/admin/settings?tab=pricing" replace />} />
             {ALL_ADMIN_NAV_ITEMS.map((item) => (
               <Route
                 key={item.id}
