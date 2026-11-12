@@ -15,15 +15,23 @@ const reconciliationChartConfig = {
 
 interface BillingReconciliationChartProps {
   data: readonly BillingReconciliationPoint[];
+  showToolbar?: boolean;
+  heightClassName?: string;
 }
 
-export function BillingReconciliationChart({ data }: BillingReconciliationChartProps) {
+export function BillingReconciliationChart({
+  data,
+  showToolbar = true,
+  heightClassName = 'h-[260px]',
+}: BillingReconciliationChartProps) {
   return (
     <MonthlyDualBarChart
       data={data}
       primaryKey="issuedVnd"
       secondaryKey="collectedVnd"
       config={reconciliationChartConfig}
+      showToolbar={showToolbar}
+      heightClassName={heightClassName}
     />
   );
 }

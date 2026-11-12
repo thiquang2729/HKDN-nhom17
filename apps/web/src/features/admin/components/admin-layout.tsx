@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/sidebar';
 import { cn } from '@/lib/utils';
 import { AdminSidebar } from '@/features/admin/components/admin-sidebar';
+import { AdminSampleStoreProvider } from '@/features/admin/data/admin-sample-store';
 import {
   canAccessAdminItem,
   findAdminNavItem,
@@ -35,14 +36,15 @@ export function AdminLayout() {
   const hasAccess = activeItem ? canAccessAdminItem(activeItem, previewRole) : true;
 
   return (
-    <SidebarProvider
-      style={
-        {
-          '--sidebar-width': '15.5rem',
-          '--sidebar-width-icon': 'calc(3rem + 1px)',
-        } as React.CSSProperties
-      }
-    >
+    <AdminSampleStoreProvider>
+      <SidebarProvider
+        style={
+          {
+            '--sidebar-width': '15.5rem',
+            '--sidebar-width-icon': 'calc(3rem + 1px)',
+          } as React.CSSProperties
+        }
+      >
       <AdminSidebar role={previewRole} />
 
       <SidebarInset className="min-w-0 bg-background">
@@ -133,6 +135,7 @@ export function AdminLayout() {
         </div>
       </SidebarInset>
     </SidebarProvider>
+    </AdminSampleStoreProvider>
   );
 }
 

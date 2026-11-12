@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { I18nProvider } from 'react-aria-components';
 import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { AdminLayout } from '@/features/admin/components/admin-layout';
 import { ALL_ADMIN_NAV_ITEMS } from '@/features/admin/navigation/admin-navigation';
@@ -25,8 +26,9 @@ const ADMIN_PAGE_ELEMENTS: Record<string, React.ReactNode> = {
 
 export function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
+    <I18nProvider locale="vi-VN">
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
         <Routes>
           <Route path="/" element={<FoundationPage />} />
 
@@ -71,6 +73,7 @@ export function App() {
           />
         </Routes>
       </BrowserRouter>
-    </QueryClientProvider>
+      </QueryClientProvider>
+    </I18nProvider>
   );
 }

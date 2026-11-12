@@ -7,8 +7,13 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from '@/components/ui/chart';
-import { MonthWindowNav, useMonthWindow } from '@/features/admin/components/month-window-nav';
+import {
+  formatMonthRangeLabel,
+  MonthWindowNav,
+  useMonthWindow,
+} from '@/features/admin/components/month-window-nav';
 import { formatMillionVnd, formatVnd } from '@/features/admin/lib/format';
+import { cn } from '@/lib/utils';
 
 interface MonthlyDualBarChartProps<T extends { month: string }> {
   data: readonly T[];
@@ -16,6 +21,8 @@ interface MonthlyDualBarChartProps<T extends { month: string }> {
   secondaryKey: keyof T & string;
   config: ChartConfig;
   hintText?: string;
+  showToolbar?: boolean;
+  heightClassName?: string;
 }
 
 export function MonthlyDualBarChart<T extends { month: string }>({
@@ -24,18 +31,22 @@ export function MonthlyDualBarChart<T extends { month: string }>({
   secondaryKey,
   config,
   hintText = 'Hiển thị 6 tháng mỗi khung; dùng mũi tên để xem các tháng trước.',
+  showToolbar = true,
+  heightClassName = 'h-[260px]',
 }: MonthlyDualBarChartProps<T>) {
-  const { visibleData, canPrev, canNext, goPrev, goNext } = useMonthWindow(data, 6);
-  const firstMonth = visibleData[0]?.month ?? '';
-  const lastMonth = visibleData[visibleData.length - 1]?.month ?? '';
-  const rangeLabel = firstMonth && lastMonth ? `${firstMonth} – ${lastMonth}` : '—';
+  const { visibleData, canPrev, canNext, goPrev, goNext } = useMonthWindow(
+    data,
+    showToolbar ? 6 : data.length,
+  );
+  const rowsToRender = showToolbar ? visibleData : data;
+  const rangeLabel = formatMonthRangeLabel(rowsToRender);
 
   const primaryKeyName: string = primaryKey;
   const secondaryKeyName: string = secondaryKey;
   const primaryLabel = config[primaryKeyName]?.label ?? primaryKeyName;
   const secondaryLabel = config[secondaryKeyName]?.label ?? secondaryKeyName;
 
-  const chartRows: Array<Record<string, string | number>> = visibleData.map((item) => ({
+  const chartRows: Array<Record<string, string | number>> = rowsToRender.map((item) => ({
     month: item.month,
     [primaryKeyName]: Number(item[primaryKey]),
     [secondaryKeyName]: Number(item[secondaryKey]),
@@ -43,18 +54,23 @@ export function MonthlyDualBarChart<T extends { month: string }>({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">{hintText}</p>
-        <MonthWindowNav
-          rangeLabel={rangeLabel}
-          canPrev={canPrev}
-          canNext={canNext}
-          onPrev={goPrev}
-          onNext={goNext}
-        />
-      </div>
+      {showToolbar && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground">{hintText}</p>
+          <MonthWindowNav
+            rangeLabel={rangeLabel}
+            canPrev={canPrev}
+            canNext={canNext}
+            onPrev={goPrev}
+            onNext={goNext}
+          />
+        </div>
+      )}
 
-      <ChartContainer config={config} className="aspect-auto h-[265px] w-full">
+      <ChartContainer
+        config={config}
+        className={cn('aspect-auto w-full', heightClassName)}
+      >
         <BarChart
           accessibilityLayer
           data={chartRows}

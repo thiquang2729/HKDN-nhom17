@@ -1,6 +1,17 @@
+import * as React from 'react';
+import { Download, Eye, HandCoins, Layers, MoreHorizontal } from 'lucide-react';
 import { useOutletContext } from 'react-router-dom';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { ChartConfig } from '@/components/ui/chart';
+import {
+  DropdownMenu,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
   Table,
   TableBody,
@@ -12,14 +23,21 @@ import {
 import { ActiveDonutChart, type DonutSliceItem } from '@/features/admin/components/active-donut-chart';
 import type { AdminOutletContext } from '@/features/admin/components/admin-layout';
 import { BillingReconciliationChart } from '@/features/admin/components/billing-reconciliation-chart';
-import { MonthWindowNav, useMonthWindow } from '@/features/admin/components/month-window-nav';
+import { InlineActionFeedback } from '@/features/admin/components/inline-action-feedback';
+import { InvoiceBatchDialog } from '@/features/admin/components/invoice-batch-dialog';
+import { InvoiceDetailSheet } from '@/features/admin/components/invoice-detail-sheet';
+import { ManualPaymentDialog } from '@/features/admin/components/manual-payment-dialog';
+import {
+  formatMonthRangeLabel,
+  MonthWindowNav,
+  useMonthWindow,
+} from '@/features/admin/components/month-window-nav';
 import { SampleDataNotice } from '@/features/admin/components/sample-data-notice';
 import { StatusIndicator, type StatusTone } from '@/features/admin/components/status-indicator';
 import { TablePagination, usePagination } from '@/features/admin/components/table-pagination';
+import { useAdminSampleStore } from '@/features/admin/data/admin-sample-store';
 import {
-  BILLING_RECONCILIATION_SERIES,
   FACILITY_SUMMARY,
-  INVOICE_SAMPLE_ITEMS,
   type InvoiceSampleItem,
 } from '@/features/admin/data/sample-portal-data';
 import { formatVnd } from '@/features/admin/lib/format';
@@ -48,6 +66,22 @@ const managerInvoiceChartConfig = {
 
 export function InvoicesPage() {
   const { role } = useOutletContext<AdminOutletContext>();
+  const { invoices, reconciliationSeries } = useAdminSampleStore();
+
+  const [batchDialogOpen, setBatchDialogOpen] = React.useState(false);
+  const [detailInvoiceId, setDetailInvoiceId] = React.useState<string | null>(null);
+  const [paymentInvoiceId, setPaymentInvoiceId] = React.useState<string | null>(null);
+  const [feedbackMessage, setFeedbackMessage] = React.useState<string | null>(null);
+
+  const detailInvoice = React.useMemo(
+    () => invoices.find((item) => item.id === detailInvoiceId) ?? null,
+    [invoices, detailInvoiceId],
+  );
+  const paymentInvoice = React.useMemo(
+    () => invoices.find((item) => item.id === paymentInvoiceId) ?? null,
+    [invoices, paymentInvoiceId],
+  );
+
   const {
     currentPage,
     totalPages,
@@ -56,20 +90,31 @@ export function InvoicesPage() {
     endIndex,
     pageItems: pagedInvoices,
     setPage,
-  } = usePagination(INVOICE_SAMPLE_ITEMS, 5);
+  } = usePagination(invoices, 5);
   const {
     visibleData: selectedPeriodWindow,
     canPrev: canPrevPeriod,
     canNext: canNextPeriod,
     goPrev: goPrevPeriod,
     goNext: goNextPeriod,
-  } = useMonthWindow(BILLING_RECONCILIATION_SERIES, 1);
+  } = useMonthWindow(reconciliationSeries, 1);
+  const {
+    visibleData: visibleReconciliationSeries,
+    canPrev: canPrevRecon,
+    canNext: canNextRecon,
+    goPrev: goPrevRecon,
+    goNext: goNextRecon,
+  } = useMonthWindow(reconciliationSeries, 6);
+  const reconRangeLabel = formatMonthRangeLabel(visibleReconciliationSeries);
   const selectedPeriod = selectedPeriodWindow[0] ?? {
     month: 'T10/26',
     issuedVnd: FACILITY_SUMMARY.totalBilledVnd,
     collectedVnd: FACILITY_SUMMARY.totalCollectedVnd,
   };
-  const selectedOutstandingVnd = Math.max(0, selectedPeriod.issuedVnd - selectedPeriod.collectedVnd);
+  const selectedOutstandingVnd = Math.max(
+    0,
+    selectedPeriod.issuedVnd - selectedPeriod.collectedVnd,
+  );
   const selectedRatePercent =
     selectedPeriod.issuedVnd > 0
       ? ((selectedPeriod.collectedVnd / selectedPeriod.issuedVnd) * 100).toFixed(1)
@@ -97,28 +142,28 @@ export function InvoicesPage() {
       key: 'paid',
       label: 'Đã thanh toán',
       shortLabel: 'Đã thu đủ',
-      value: INVOICE_SAMPLE_ITEMS.filter((i) => i.status === 'paid').length,
+      value: invoices.filter((i) => i.status === 'paid').length,
       fill: 'var(--color-paid)',
     },
     {
       key: 'partially_paid',
       label: 'Thanh toán một phần',
       shortLabel: 'Một phần',
-      value: INVOICE_SAMPLE_ITEMS.filter((i) => i.status === 'partially_paid').length,
+      value: invoices.filter((i) => i.status === 'partially_paid').length,
       fill: 'var(--color-partially_paid)',
     },
     {
       key: 'issued',
       label: 'Chờ thu tiền',
       shortLabel: 'Chờ thu',
-      value: INVOICE_SAMPLE_ITEMS.filter((i) => i.status === 'issued').length,
+      value: invoices.filter((i) => i.status === 'issued').length,
       fill: 'var(--color-issued)',
     },
     {
       key: 'overdue',
       label: 'Quá hạn',
       shortLabel: 'Quá hạn',
-      value: INVOICE_SAMPLE_ITEMS.filter((i) => i.status === 'overdue').length,
+      value: invoices.filter((i) => i.status === 'overdue').length,
       fill: 'var(--color-overdue)',
     },
   ];
@@ -131,18 +176,28 @@ export function InvoicesPage() {
             Hóa đơn & thu phí · {FACILITY_SUMMARY.periodLabel}
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Phát hành hóa đơn bất biến theo hợp đồng và ghi nhận thu tiền mặt hoặc chuyển khoản thủ công có chứng từ.
+            Kiểm tra dữ liệu để phát hành lô hóa đơn bất biến (B06) và ghi nhận thu tiền thủ công có chứng từ (B08).
           </p>
         </div>
+
+        <Button type="button" size="sm" onClick={() => setBatchDialogOpen(true)}>
+          <Layers data-icon="inline-start" aria-hidden="true" />
+          Phát hành lô hóa đơn
+        </Button>
       </div>
 
       <SampleDataNotice context="B06–B08 · Hóa đơn & thu phí" />
+
+      <InlineActionFeedback
+        message={feedbackMessage}
+        onDismiss={() => setFeedbackMessage(null)}
+      />
 
       {role === 'admin' ? (
         <div className="grid gap-6 xl:grid-cols-12">
           <Card className="flex flex-col shadow-none xl:col-span-5">
             <CardHeader className="border-b border-border pb-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
                 <CardTitle className="text-base">
                   Tiến độ thu ngân (Kỳ {selectedPeriod.month})
                 </CardTitle>
@@ -155,10 +210,10 @@ export function InvoicesPage() {
                 />
               </div>
               <CardDescription className="tabular-nums">
-                Tỷ lệ thực thu đạt {selectedRatePercent}% trên tổng hóa đơn phát hành.
+                Tỷ lệ thực thu đạt {selectedRatePercent}% trên tổng phát hành.
               </CardDescription>
             </CardHeader>
-            <CardContent className="flex flex-1 flex-col justify-between gap-4 pt-6">
+            <CardContent className="flex flex-1 flex-col justify-between gap-4 pt-0">
               <ActiveDonutChart
                 items={adminCollectionSlices}
                 config={adminCollectionChartConfig}
@@ -177,17 +232,30 @@ export function InvoicesPage() {
             </CardContent>
           </Card>
 
-          <Card className="shadow-none xl:col-span-7">
+          <Card className="flex flex-col shadow-none xl:col-span-7">
             <CardHeader className="border-b border-border pb-4">
-              <CardTitle className="text-base">
-                Đối soát Hóa đơn Phát hành vs Số tiền Thực thu
-              </CardTitle>
+              <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
+                <CardTitle className="text-base">
+                  Đối soát Phát hành vs Thực thu
+                </CardTitle>
+                <MonthWindowNav
+                  rangeLabel={reconRangeLabel}
+                  canPrev={canPrevRecon}
+                  canNext={canNextRecon}
+                  onPrev={goPrevRecon}
+                  onNext={goNextRecon}
+                />
+              </div>
               <CardDescription className="tabular-nums">
-                Dữ liệu theo chu kỳ 6 tháng trong 12 tháng gần nhất; tỷ lệ thu hồi 6 tháng cuối đạt {FACILITY_SUMMARY.averageSixMonthRecoveryPercent}%.
+                Chu kỳ 6 tháng · tỷ lệ thu hồi 6 tháng cuối đạt {FACILITY_SUMMARY.averageSixMonthRecoveryPercent}%.
               </CardDescription>
             </CardHeader>
-            <CardContent className="pt-6">
-              <BillingReconciliationChart data={BILLING_RECONCILIATION_SERIES} />
+            <CardContent className="pt-0">
+              <BillingReconciliationChart
+                data={visibleReconciliationSeries}
+                showToolbar={false}
+                heightClassName="h-[265px]"
+              />
             </CardContent>
           </Card>
         </div>
@@ -198,10 +266,10 @@ export function InvoicesPage() {
               Trạng thái xử lý hóa đơn vận hành ({FACILITY_SUMMARY.periodLabel})
             </CardTitle>
             <CardDescription>
-              Theo <code>docs/ROLES.md</code>, vai trò manager xem số tiền từng hóa đơn để thu tiền thủ công và không xem tổng doanh thu toàn cơ sở.
+              Theo <code>docs/ROLES.md</code>, vai trò manager xem số tiền từng hóa đơn để phát hành và thu tiền thủ công, không xem tổng doanh thu toàn cơ sở.
             </CardDescription>
           </CardHeader>
-          <CardContent className="pt-6">
+          <CardContent className="pt-0">
             <ActiveDonutChart
               items={managerStatusSlices}
               config={managerInvoiceChartConfig}
@@ -216,10 +284,10 @@ export function InvoicesPage() {
         <CardHeader className="border-b border-border pb-4">
           <CardTitle className="text-base">Danh sách hóa đơn theo phòng</CardTitle>
           <CardDescription>
-            Nợ cũ chỉ hiển thị để tham khảo và vẫn được phân bổ thanh toán về đúng hóa đơn gốc.
+            Nợ cũ chỉ hiển thị để tham khảo và vẫn được phân bổ thanh toán về đúng hóa đơn gốc. Mở menu thao tác ở cuối dòng để xem chi tiết hoặc thu tiền.
           </CardDescription>
         </CardHeader>
-        <CardContent className="pt-2">
+        <CardContent className="pt-0">
           <Table aria-label="Bảng danh sách hóa đơn kỳ hiện tại">
             <TableHeader>
               <TableRow>
@@ -231,40 +299,108 @@ export function InvoicesPage() {
                 <TableHead className="text-right">Đã thu</TableHead>
                 <TableHead className="text-right">Còn nợ</TableHead>
                 <TableHead>Trạng thái</TableHead>
+                <TableHead className="text-right">Thao tác</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-                {
-                  pagedInvoices.map((invoice) => {
-                    const statusMeta = INVOICE_STATUS_META[invoice.status];
-                    return (
-                      <TableRow key={invoice.id}>
-                        <TableCell className="font-mono text-xs font-medium text-foreground">
-                          {invoice.invoiceNumber}
-                        </TableCell>
-                        <TableCell className="font-medium tabular-nums">{invoice.roomCode}</TableCell>
-                        <TableCell>{invoice.primaryPayer}</TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {formatVnd(invoice.currentTotalVnd)}
-                        </TableCell>
-                        <TableCell className="text-right text-muted-foreground tabular-nums">
-                          {invoice.priorDebtDisplayVnd > 0
-                            ? formatVnd(invoice.priorDebtDisplayVnd)
-                            : '—'}
-                        </TableCell>
-                        <TableCell className="text-right text-muted-foreground tabular-nums">
-                          {formatVnd(invoice.paidVnd)}
-                        </TableCell>
-                        <TableCell className="text-right font-medium text-foreground tabular-nums">
-                          {formatVnd(invoice.outstandingVnd)}
-                        </TableCell>
-                        <TableCell>
-                          <StatusIndicator label={statusMeta.label} tone={statusMeta.tone} />
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })
-                }
+              {pagedInvoices.map((invoice) => {
+                const statusMeta = INVOICE_STATUS_META[invoice.status];
+                const hasPendingExcess = invoice.payments.some(
+                  (p) => p.excessVnd > 0 && !p.excessResolved,
+                );
+                return (
+                  <TableRow key={invoice.id}>
+                    <TableCell>
+                      <button
+                        type="button"
+                        onClick={() => setDetailInvoiceId(invoice.id)}
+                        className="font-mono text-xs font-medium text-primary hover:underline"
+                      >
+                        {invoice.invoiceNumber}
+                      </button>
+                      <div className="text-xs text-muted-foreground">
+                        {invoice.periodLabel}
+                      </div>
+                    </TableCell>
+                    <TableCell className="font-medium tabular-nums">
+                      {invoice.roomCode}
+                    </TableCell>
+                    <TableCell>{invoice.primaryPayer}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {formatVnd(invoice.currentTotalVnd)}
+                    </TableCell>
+                    <TableCell className="text-right text-muted-foreground tabular-nums">
+                      {invoice.priorDebtDisplayVnd > 0
+                        ? formatVnd(invoice.priorDebtDisplayVnd)
+                        : '—'}
+                    </TableCell>
+                    <TableCell className="text-right text-muted-foreground tabular-nums">
+                      {formatVnd(invoice.paidVnd)}
+                    </TableCell>
+                    <TableCell className="text-right font-medium text-foreground tabular-nums">
+                      {formatVnd(invoice.outstandingVnd)}
+                    </TableCell>
+                    <TableCell>
+                      <StatusIndicator label={statusMeta.label} tone={statusMeta.tone} />
+                      {hasPendingExcess && (
+                        <div className="mt-0.5 text-xs text-[var(--status-attention)]">
+                          Có tiền thừa chờ xử lý
+                        </div>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <DropdownMenuTrigger>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`Thao tác hóa đơn ${invoice.invoiceNumber}`}
+                        >
+                          <MoreHorizontal />
+                        </Button>
+                        <DropdownMenu>
+                          <DropdownMenuGroup>
+                            <DropdownMenuLabel>
+                              {invoice.invoiceNumber} · {invoice.roomCode}
+                            </DropdownMenuLabel>
+                            <DropdownMenuItem
+                              textValue="Xem chi tiết bảng kê"
+                              onAction={() => setDetailInvoiceId(invoice.id)}
+                            >
+                              <Eye />
+                              Xem chi tiết & bảng kê
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              textValue="Ghi nhận thu tiền"
+                              isDisabled={invoice.outstandingVnd <= 0}
+                              onAction={() => setPaymentInvoiceId(invoice.id)}
+                            >
+                              <HandCoins />
+                              {invoice.outstandingVnd > 0
+                                ? 'Ghi nhận thu tiền thủ công'
+                                : 'Đã thu đủ hóa đơn'}
+                            </DropdownMenuItem>
+                          </DropdownMenuGroup>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuGroup>
+                            <DropdownMenuItem
+                              textValue="Tải hóa đơn PDF"
+                              onAction={() =>
+                                setFeedbackMessage(
+                                  `Xuất PDF cho ${invoice.invoiceNumber} cần kết nối worker GET /api/v2/invoices/${invoice.id}/pdf.`,
+                                )
+                              }
+                            >
+                              <Download />
+                              Tải hóa đơn PDF
+                            </DropdownMenuItem>
+                          </DropdownMenuGroup>
+                        </DropdownMenu>
+                      </DropdownMenuTrigger>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
           <TablePagination
@@ -278,7 +414,36 @@ export function InvoicesPage() {
           />
         </CardContent>
       </Card>
+
+      <InvoiceBatchDialog
+        open={batchDialogOpen}
+        onOpenChange={setBatchDialogOpen}
+        role={role}
+        onIssued={(msg) => {
+          setFeedbackMessage(msg);
+          setPage(1);
+        }}
+      />
+
+      <InvoiceDetailSheet
+        invoice={detailInvoice}
+        open={detailInvoice !== null}
+        onOpenChange={(open) => {
+          if (!open) setDetailInvoiceId(null);
+        }}
+        role={role}
+        onRequestPayment={(inv) => setPaymentInvoiceId(inv.id)}
+      />
+
+      <ManualPaymentDialog
+        invoice={paymentInvoice}
+        open={paymentInvoice !== null}
+        onOpenChange={(open) => {
+          if (!open) setPaymentInvoiceId(null);
+        }}
+        role={role}
+        onRecorded={(_updated, msg) => setFeedbackMessage(msg)}
+      />
     </div>
   );
 }
-

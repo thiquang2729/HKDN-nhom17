@@ -80,10 +80,10 @@ export function ActiveDonutChart({
 
   return (
     <div className="@container">
-      <div className="grid items-center gap-5 @md:grid-cols-[210px_minmax(0,1fr)]">
+      <div className="grid items-center gap-5 @md:grid-cols-[196px_minmax(0,1fr)]">
         <ChartContainer
           config={config}
-          className="mx-auto aspect-square h-[204px] max-h-[204px] w-[204px]"
+          className="mx-auto aspect-square h-[188px] max-h-[188px] w-[188px]"
         >
           <PieChart>
             <ChartTooltip
@@ -111,8 +111,8 @@ export function ActiveDonutChart({
               nameKey="key"
               startAngle={90}
               endAngle={-270}
-              innerRadius={62}
-              outerRadius={86}
+              innerRadius={56}
+              outerRadius={78}
               paddingAngle={nonZeroCount > 1 ? 2 : 0}
               cornerRadius={3}
               strokeWidth={0}

@@ -6,6 +6,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import type { ChartConfig } from '@/components/ui/chart';
 import { ActiveDonutChart, type DonutSliceItem } from '@/features/admin/components/active-donut-chart';
 import { BillingReconciliationChart } from '@/features/admin/components/billing-reconciliation-chart';
+import {
+  formatMonthRangeLabel,
+  MonthWindowNav,
+  useMonthWindow,
+} from '@/features/admin/components/month-window-nav';
 import { SampleDataNotice } from '@/features/admin/components/sample-data-notice';
 import {
   BILLING_RECONCILIATION_SERIES,
@@ -58,6 +63,14 @@ const REVENUE_SHORT_LABELS: Record<string, string> = {
 
 export function ReportsPage() {
   const [exportNote, setExportNote] = React.useState<string | null>(null);
+  const {
+    visibleData: visibleReconSeries,
+    canPrev: canPrevRecon,
+    canNext: canNextRecon,
+    goPrev: goPrevRecon,
+    goNext: goNextRecon,
+  } = useMonthWindow(BILLING_RECONCILIATION_SERIES, 6);
+  const reconRangeLabel = formatMonthRangeLabel(visibleReconSeries);
 
   const revenueSlices: DonutSliceItem[] = REVENUE_BREAKDOWN_DATA.map((item) => ({
     key: item.key,
@@ -193,26 +206,41 @@ export function ReportsPage() {
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <Card className="shadow-none">
+        <Card className="flex flex-col shadow-none">
           <CardHeader className="border-b border-border pb-4">
-            <CardTitle className="text-base">Đối soát Hóa đơn Phát hành vs Thực thu</CardTitle>
+            <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
+              <CardTitle className="text-base">Đối soát Phát hành vs Thực thu</CardTitle>
+              <MonthWindowNav
+                rangeLabel={reconRangeLabel}
+                canPrev={canPrevRecon}
+                canNext={canNextRecon}
+                onPrev={goPrevRecon}
+                onNext={goNextRecon}
+              />
+            </div>
             <CardDescription>
-              Theo dõi theo chu kỳ 6 tháng (tỷ lệ thu hồi 6 tháng cuối {FACILITY_SUMMARY.averageSixMonthRecoveryPercent}%).
+              Chu kỳ 6 tháng · tỷ lệ thu hồi 6 tháng cuối {FACILITY_SUMMARY.averageSixMonthRecoveryPercent}%.
             </CardDescription>
           </CardHeader>
-          <CardContent className="pt-5">
-            <BillingReconciliationChart data={BILLING_RECONCILIATION_SERIES} />
+          <CardContent className="pt-0">
+            <BillingReconciliationChart
+              data={visibleReconSeries}
+              showToolbar={false}
+              heightClassName="h-[255px]"
+            />
           </CardContent>
         </Card>
 
-        <Card className="shadow-none">
+        <Card className="flex flex-col shadow-none">
           <CardHeader className="border-b border-border pb-4">
-            <CardTitle className="text-base">Cơ cấu hóa đơn theo loại phí ({FACILITY_SUMMARY.periodLabel})</CardTitle>
+            <div className="flex min-h-7 items-center justify-between gap-2">
+              <CardTitle className="text-base">Cơ cấu hóa đơn theo loại phí ({FACILITY_SUMMARY.periodLabel})</CardTitle>
+            </div>
             <CardDescription>
-              Chọn từng nhóm khoản thu để xem chi tiết tỷ trọng trong tổng lập hóa đơn.
+              Chọn từng nhóm khoản thu để xem tỷ trọng trong tổng lập hóa đơn.
             </CardDescription>
           </CardHeader>
-          <CardContent className="pt-6">
+          <CardContent className="flex flex-1 flex-col justify-center pt-0">
             <ActiveDonutChart
               items={revenueSlices}
               config={revenueChartConfig}

@@ -37,6 +37,14 @@ export function useMonthWindow<T>(data: readonly T[], windowSize = 6) {
   };
 }
 
+export function formatMonthRangeLabel<T extends { month: string }>(
+  visibleData: readonly T[],
+): string {
+  const firstMonth = visibleData[0]?.month ?? '';
+  const lastMonth = visibleData[visibleData.length - 1]?.month ?? '';
+  return firstMonth && lastMonth ? `${firstMonth} – ${lastMonth}` : '—';
+}
+
 interface MonthWindowNavProps {
   rangeLabel: string;
   canPrev: boolean;
