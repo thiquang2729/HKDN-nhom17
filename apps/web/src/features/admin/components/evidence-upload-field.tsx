@@ -1,5 +1,12 @@
 import * as React from 'react';
-import { FileText, Image as ImageIcon, Paperclip, Trash2, Upload } from 'lucide-react';
+import {
+  CheckCircle2,
+  FileText,
+  Image as ImageIcon,
+  Paperclip,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Field,
@@ -21,6 +28,7 @@ interface EvidenceUploadFieldProps {
   required?: boolean;
   hint?: string;
   accept?: string;
+  variant?: 'compact' | 'preview-card' | undefined;
   value: EvidenceAttachmentValue | null;
   sampleCodePrefix?: string;
   sampleTitle?: string;
@@ -61,6 +69,7 @@ export function EvidenceUploadField({
   required = false,
   hint,
   accept = 'image/png,image/jpeg,image/webp,application/pdf',
+  variant = 'compact',
   value,
   sampleCodePrefix = 'IMG',
   sampleTitle = 'Chứng từ đối soát HKDN',
@@ -143,15 +152,32 @@ export function EvidenceUploadField({
             <span className="text-xs font-normal text-muted-foreground">(tùy chọn)</span>
           )}
         </FieldLabel>
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          onClick={handleUseSampleAttachment}
-          className="text-primary"
-        >
-          Dùng ảnh mẫu thử
-        </Button>
+        {variant === 'preview-card' ? (
+          <div className="flex items-center gap-3 text-xs">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={handleUseSampleAttachment}
+              className="text-primary"
+            >
+              Dùng ảnh mẫu thử
+            </Button>
+            <span className="font-medium text-muted-foreground">
+              {value ? '1 tệp đính kèm' : 'Chưa đính kèm'}
+            </span>
+          </div>
+        ) : (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={handleUseSampleAttachment}
+            className="text-primary"
+          >
+            Dùng ảnh mẫu thử
+          </Button>
+        )}
       </div>
 
       <input
@@ -165,11 +191,17 @@ export function EvidenceUploadField({
       />
 
       {!value ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-dashed border-input bg-card px-3 py-2.5">
-          <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+        <div
+          className={
+            variant === 'preview-card'
+              ? 'flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-input bg-muted/30 px-4 py-3.5'
+              : 'flex flex-wrap items-center justify-between gap-3 rounded-md border border-dashed border-input bg-card px-3 py-2.5'
+          }
+        >
+          <div className="flex min-w-0 items-center gap-2.5 text-xs text-muted-foreground">
             <Paperclip aria-hidden="true" className="size-4 shrink-0" />
             <span className="truncate">
-              Chưa chọn tệp (ảnh PNG, JPG, WebP hoặc PDF · tối đa 5 MB)
+              Chưa chọn tệp (hỗ trợ PNG, JPG, WebP hoặc PDF · tối đa 5 MB)
             </span>
           </div>
           <Button
@@ -181,6 +213,69 @@ export function EvidenceUploadField({
             <Upload data-icon="inline-start" aria-hidden="true" />
             Chọn tệp từ máy
           </Button>
+        </div>
+      ) : variant === 'preview-card' ? (
+        <div className="flex flex-col gap-3.5 rounded-lg border border-border bg-muted/30 p-3 sm:flex-row sm:items-center">
+          {value.previewUrl ? (
+            <div className="h-24 w-full shrink-0 overflow-hidden rounded-md border border-border bg-card sm:w-32">
+              <img
+                src={value.previewUrl}
+                alt={value.fileName ?? value.evidenceCode}
+                className="h-full w-full object-cover"
+              />
+            </div>
+          ) : (
+            <div className="flex h-24 w-full shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground sm:w-32">
+              {value.fileName?.endsWith('.pdf') ? (
+                <FileText aria-hidden="true" className="size-6" />
+              ) : (
+                <ImageIcon aria-hidden="true" className="size-6" />
+              )}
+            </div>
+          )}
+
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <span className="truncate text-sm font-medium text-foreground">
+                {value.fileName ?? value.evidenceCode}
+              </span>
+              {typeof value.byteSize === 'number' && (
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  ({Math.max(1, Math.round(value.byteSize / 1024))} KB)
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--status-occupied)]">
+              <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
+              <span>Đã đính kèm chứng từ đối soát · Mã {value.evidenceCode}</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Upload data-icon="inline-start" aria-hidden="true" />
+                Thay ảnh khác
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={handleClear}
+                className="text-muted-foreground hover:text-destructive"
+              >
+                <Trash2 data-icon="inline-start" aria-hidden="true" />
+                Gỡ tệp
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                Hỗ trợ PNG, JPG, WebP, PDF tối đa 5 MB
+              </span>
+            </div>
+          </div>
         </div>
       ) : (
         <div className="flex items-center justify-between gap-3 rounded-md border border-input bg-card p-2.5">

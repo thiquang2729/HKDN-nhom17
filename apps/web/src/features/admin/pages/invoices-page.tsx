@@ -349,54 +349,67 @@ export function InvoicesPage() {
                       )}
                     </TableCell>
                     <TableCell className="text-right">
-                      <DropdownMenuTrigger>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`Thao tác hóa đơn ${invoice.invoiceNumber}`}
-                        >
-                          <MoreHorizontal />
-                        </Button>
-                        <DropdownMenu>
-                          <DropdownMenuGroup>
-                            <DropdownMenuLabel>
-                              {invoice.invoiceNumber} · {invoice.roomCode}
-                            </DropdownMenuLabel>
-                            <DropdownMenuItem
-                              textValue="Xem chi tiết bảng kê"
-                              onAction={() => setDetailInvoiceId(invoice.id)}
-                            >
-                              <Eye />
-                              Xem chi tiết & bảng kê
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              textValue="Ghi nhận thu tiền"
-                              isDisabled={invoice.outstandingVnd <= 0}
-                              onAction={() => setPaymentInvoiceId(invoice.id)}
-                            >
-                              <HandCoins />
-                              {invoice.outstandingVnd > 0
-                                ? 'Ghi nhận thu tiền thủ công'
-                                : 'Đã thu đủ hóa đơn'}
-                            </DropdownMenuItem>
-                          </DropdownMenuGroup>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuGroup>
-                            <DropdownMenuItem
-                              textValue="Tải hóa đơn PDF"
-                              onAction={() =>
-                                setFeedbackMessage(
-                                  `Xuất PDF cho ${invoice.invoiceNumber} cần kết nối worker GET /api/v2/invoices/${invoice.id}/pdf.`,
-                                )
-                              }
-                            >
-                              <Download />
-                              Tải hóa đơn PDF
-                            </DropdownMenuItem>
-                          </DropdownMenuGroup>
-                        </DropdownMenu>
-                      </DropdownMenuTrigger>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {invoice.outstandingVnd > 0 && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="xs"
+                            onClick={() => setPaymentInvoiceId(invoice.id)}
+                          >
+                            <HandCoins data-icon="inline-start" aria-hidden="true" />
+                            Thu tiền
+                          </Button>
+                        )}
+                        <DropdownMenuTrigger>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label={`Thao tác hóa đơn ${invoice.invoiceNumber}`}
+                          >
+                            <MoreHorizontal />
+                          </Button>
+                          <DropdownMenu>
+                            <DropdownMenuGroup>
+                              <DropdownMenuLabel>
+                                {invoice.invoiceNumber} · {invoice.roomCode}
+                              </DropdownMenuLabel>
+                              <DropdownMenuItem
+                                textValue="Xem chi tiết bảng kê"
+                                onAction={() => setDetailInvoiceId(invoice.id)}
+                              >
+                                <Eye />
+                                Xem chi tiết & bảng kê
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                textValue="Ghi nhận thu tiền"
+                                isDisabled={invoice.outstandingVnd <= 0}
+                                onAction={() => setPaymentInvoiceId(invoice.id)}
+                              >
+                                <HandCoins />
+                                {invoice.outstandingVnd > 0
+                                  ? 'Ghi nhận thu tiền thủ công'
+                                  : 'Đã thu đủ hóa đơn'}
+                              </DropdownMenuItem>
+                            </DropdownMenuGroup>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuGroup>
+                              <DropdownMenuItem
+                                textValue="Tải hóa đơn PDF"
+                                onAction={() =>
+                                  setFeedbackMessage(
+                                    `Xuất PDF cho ${invoice.invoiceNumber} cần kết nối worker GET /api/v2/invoices/${invoice.id}/pdf.`,
+                                  )
+                                }
+                              >
+                                <Download />
+                                Tải hóa đơn PDF
+                              </DropdownMenuItem>
+                            </DropdownMenuGroup>
+                          </DropdownMenu>
+                        </DropdownMenuTrigger>
+                      </div>
                     </TableCell>
                   </TableRow>
                 );

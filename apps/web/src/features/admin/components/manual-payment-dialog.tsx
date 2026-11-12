@@ -1,4 +1,12 @@
 import * as React from 'react';
+import {
+  Banknote,
+  Check,
+  FileText,
+  Landmark,
+  ShieldCheck,
+  Wallet,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DateTimePicker } from '@/components/ui/date-picker';
 import {
@@ -14,11 +22,9 @@ import {
   FieldError,
   FieldGroup,
   FieldLabel,
-  FieldSeparator,
   FieldSet,
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { NativeSelect } from '@/components/ui/native-select';
 import { Textarea } from '@/components/ui/textarea';
 import {
   EvidenceUploadField,
@@ -38,6 +44,7 @@ import {
   getCurrentDateTimeLocalValue,
 } from '@/features/admin/lib/format';
 import type { AdminPortalRole } from '@/features/admin/navigation/admin-navigation';
+import { cn } from '@/lib/utils';
 
 interface ManualPaymentDialogProps {
   invoice: InvoiceSampleItem | null;
@@ -46,6 +53,23 @@ interface ManualPaymentDialogProps {
   role: AdminPortalRole;
   onRecorded?: (updatedInvoice: InvoiceSampleItem, message: string) => void;
 }
+
+const CHANNEL_OPTIONS: readonly {
+  value: PaymentChannel;
+  label: string;
+  icon: typeof Landmark;
+}[] = [
+  {
+    value: 'bank_manual',
+    label: 'Chuyển khoản ngân hàng',
+    icon: Landmark,
+  },
+  {
+    value: 'cash',
+    label: 'Tiền mặt tại quầy',
+    icon: Banknote,
+  },
+];
 
 export function ManualPaymentDialog({
   invoice,
@@ -87,6 +111,7 @@ export function ManualPaymentDialog({
     Number.isFinite(parsedAmount) &&
     parsedAmount > 0 &&
     !Number.isSafeInteger(parsedAmount);
+  const isExactFullPayment = validAmount && parsedAmount === invoice.outstandingVnd;
   const allocatedPreview = validAmount
     ? Math.min(parsedAmount, invoice.outstandingVnd)
     : 0;
@@ -103,6 +128,11 @@ export function ManualPaymentDialog({
 
     if (!validAmount) {
       setFormError('Vui lòng nhập số tiền thu nguyên dương hợp lệ trong phạm vi cho phép (VNĐ).');
+      return;
+    }
+
+    if (!reason.trim() || reason.trim().length < 3) {
+      setFormError('Ghi chú giao dịch cần tối thiểu 3 ký tự.');
       return;
     }
 
@@ -142,103 +172,133 @@ export function ManualPaymentDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} className="sm:max-w-2xl">
-      <DialogHeader>
-        <DialogTitle>Ghi nhận thu tiền thủ công · {invoice.invoiceNumber}</DialogTitle>
-        <DialogDescription>
-          Khai báo khoản thu tiền mặt hoặc chuyển khoản thủ công kèm chứng từ đối soát (FR.02.4.1).
-        </DialogDescription>
+      <DialogHeader className="pr-8">
+        <div className="flex items-start gap-3">
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <Wallet aria-hidden="true" className="size-4.5" />
+          </div>
+          <div className="min-w-0 space-y-0.5">
+            <DialogTitle className="text-base sm:text-lg">
+              Ghi nhận thanh toán & Gạch nợ thủ công
+            </DialogTitle>
+            <DialogDescription>
+              Đối soát hóa đơn trực tiếp · Ghi nhận thực thu vào Sổ quỹ (FR.02.4.1)
+            </DialogDescription>
+          </div>
+        </div>
       </DialogHeader>
 
-      <div className="grid grid-cols-2 gap-3 border-y border-border py-2.5 text-sm sm:grid-cols-3">
-        <div>
-          <div className="text-xs text-muted-foreground">Phòng · Cư dân</div>
-          <div className="font-medium text-foreground">
-            {invoice.roomCode} · {invoice.primaryPayer}
-          </div>
-        </div>
-        <div>
-          <div className="text-xs text-muted-foreground">Còn nợ hiện tại</div>
-          <div className="font-semibold text-[var(--status-overdue)] tabular-nums">
-            {formatVnd(invoice.outstandingVnd)}
-          </div>
-        </div>
-        <div className="col-span-2 sm:col-span-1 sm:text-right">
-          <div className="text-xs text-muted-foreground">Phiên bản (If-Match)</div>
-          <div className="font-mono text-xs font-medium text-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-xs sm:text-sm">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
+          <span>
+            Mã HĐ:{' '}
+            <strong className="font-mono font-semibold text-primary">
+              #{invoice.invoiceNumber}
+            </strong>
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>
+            Phòng:{' '}
+            <strong className="font-medium text-foreground">
+              {invoice.roomCode} ({invoice.primaryPayer})
+            </strong>
+          </span>
+          <span className="font-mono text-xs text-muted-foreground">
             v{invoice.version}
-          </div>
+          </span>
+        </div>
+
+        <div className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1">
+          <span className="text-xs text-muted-foreground">Số dư nợ:</span>
+          <span className="text-sm font-semibold text-[var(--status-overdue)] tabular-nums">
+            {formatVnd(invoice.outstandingVnd)}
+          </span>
         </div>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <FieldSet>
-          <FieldGroup className="gap-3.5">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field>
-                <FieldLabel htmlFor="mp-channel">Kênh thanh toán</FieldLabel>
-                <NativeSelect
-                  id="mp-channel"
-                  value={channel}
-                  onChange={(e) => setChannel(e.target.value as PaymentChannel)}
-                >
-                  <option value="bank_manual">Chuyển khoản thủ công</option>
-                  <option value="cash">Tiền mặt</option>
-                </NativeSelect>
-              </Field>
-
-              <Field>
-                <FieldLabel htmlFor="mp-received-at">Ngày và giờ thực nhận</FieldLabel>
-                <DateTimePicker
-                  id="mp-received-at"
-                  timeId="mp-received-at-time"
-                  value={receivedAt}
-                  onChange={setReceivedAt}
-                />
-              </Field>
-            </div>
-
-            <FieldSeparator>Số tiền & phân bổ gạch nợ</FieldSeparator>
+          <FieldGroup className="gap-4">
+            <Field>
+              <FieldLabel>1. Phương thức thanh toán</FieldLabel>
+              <div
+                role="group"
+                aria-label="Chọn phương thức thanh toán"
+                className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted/60 p-1"
+              >
+                {CHANNEL_OPTIONS.map((option) => {
+                  const Icon = option.icon;
+                  const selected = channel === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setChannel(option.value)}
+                      className={cn(
+                        'inline-flex h-9 items-center justify-center gap-2 rounded-md px-3 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        selected
+                          ? 'border border-border/80 bg-card text-foreground shadow-xs'
+                          : 'border border-transparent text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      <Icon aria-hidden="true" className="size-4 shrink-0" />
+                      <span className="truncate">{option.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
 
             <div className="grid items-start gap-4 sm:grid-cols-2">
               <Field>
-                <div className="flex min-h-6 flex-wrap items-center justify-between gap-2">
+                <div className="flex min-h-5 flex-wrap items-center justify-between gap-2">
                   <FieldLabel htmlFor="mp-amount">
-                    Số tiền thu (VNĐ){' '}
+                    2. Số tiền thực nhận (VNĐ){' '}
                     <span className="text-[var(--status-overdue)]" aria-hidden="true">
                       *
                     </span>
                   </FieldLabel>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    onClick={() => setAmountText(String(invoice.outstandingVnd))}
-                    className="text-primary"
-                  >
-                    Thu đủ {formatVnd(invoice.outstandingVnd)}
-                  </Button>
+                  {isExactFullPayment ? (
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
+                      <Check aria-hidden="true" className="size-3.5" />
+                      Thu đủ 100%
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setAmountText(String(invoice.outstandingVnd))}
+                      className="text-xs font-medium text-primary hover:underline focus-visible:underline focus-visible:outline-none"
+                    >
+                      Thu đủ {formatVnd(invoice.outstandingVnd)}
+                    </button>
+                  )}
                 </div>
-                <Input
-                  id="mp-amount"
-                  type="number"
-                  min="1"
-                  step="1000"
-                  value={amountText}
-                  onChange={(e) => setAmountText(e.target.value)}
-                  className="tabular-nums"
-                />
+
+                <div className="relative">
+                  <Input
+                    id="mp-amount"
+                    type="number"
+                    min="1"
+                    step="1000"
+                    value={amountText}
+                    onChange={(e) => setAmountText(e.target.value)}
+                    className="h-10 pr-12 text-lg font-semibold tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                    required
+                  />
+                  <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs font-medium text-muted-foreground">
+                    VNĐ
+                  </span>
+                </div>
+
                 {validAmount && (
                   <FieldDescription className="space-y-0.5 tabular-nums">
                     <span className="block font-medium text-foreground">
                       {formatVnd(parsedAmount)}
+                      {amountWords ? ` · ${amountWords}` : ''}
                     </span>
-                    {amountWords && (
-                      <span className="block text-muted-foreground">
-                        Bằng chữ: {amountWords}
-                      </span>
-                    )}
                     <span className="block text-muted-foreground">
-                      Phân bổ gốc: {formatVnd(allocatedPreview)} · Còn lại:{' '}
+                      Phân bổ gạch nợ: {formatVnd(allocatedPreview)} · Còn nợ:{' '}
                       {formatVnd(remainingPreview)}
                     </span>
                   </FieldDescription>
@@ -246,35 +306,73 @@ export function ManualPaymentDialog({
                 {isUnsafeOverflow && (
                   <FieldError>Số tiền vượt quá giới hạn xử lý an toàn.</FieldError>
                 )}
+                {validAmount && excessPreview > 0 && (
+                  <p className="text-xs font-medium text-[var(--status-attention)] tabular-nums">
+                    Thu thừa {formatVnd(excessPreview)}: sẽ đưa vào hàng chờ ngoại lệ để Admin xử lý thủ công.
+                  </p>
+                )}
               </Field>
 
               <Field>
-                <div className="flex min-h-6 items-center">
-                  <FieldLabel htmlFor="mp-ext-ref">
-                    Mã tham chiếu / số phiếu (tùy chọn)
+                <div className="flex min-h-5 items-center">
+                  <FieldLabel htmlFor="mp-received-at">
+                    3. Thời gian ghi nhận
                   </FieldLabel>
                 </div>
-                <Input
-                  id="mp-ext-ref"
-                  placeholder={
-                    channel === 'bank_manual'
-                      ? 'Ví dụ: VCB_992104'
-                      : 'Ví dụ: PT_204_00143'
-                  }
-                  value={externalReference}
-                  onChange={(e) => setExternalReference(e.target.value)}
+                <DateTimePicker
+                  id="mp-received-at"
+                  timeId="mp-received-at-time"
+                  value={receivedAt}
+                  onChange={setReceivedAt}
                 />
-                {validAmount && excessPreview > 0 && (
-                  <FieldDescription className="font-medium text-[var(--status-attention)]">
-                    Dư {formatVnd(excessPreview)}: đưa vào hàng chờ ngoại lệ để Admin xử lý thủ công.
-                  </FieldDescription>
-                )}
+                <FieldDescription>
+                  Mốc thời gian thực nhận tiền dùng để đối soát Sổ quỹ thu chi.
+                </FieldDescription>
               </Field>
             </div>
 
             <Field>
+              <FieldLabel htmlFor="mp-ext-ref">
+                4. Mã tham chiếu giao dịch / Số UNC{' '}
+                <span className="text-xs font-normal text-muted-foreground">(tùy chọn)</span>
+              </FieldLabel>
+              <div className="relative">
+                <FileText
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  id="mp-ext-ref"
+                  placeholder={
+                    channel === 'bank_manual'
+                      ? 'Ví dụ: FT2630891823901 (Vietcombank)'
+                      : 'Ví dụ: PT_302_00143 (Phiếu thu tiền mặt)'
+                  }
+                  value={externalReference}
+                  onChange={(e) => setExternalReference(e.target.value)}
+                  className="pl-9"
+                />
+              </div>
+            </Field>
+
+            <EvidenceUploadField
+              id="mp-evidence-file"
+              variant="preview-card"
+              label={
+                channel === 'bank_manual'
+                  ? '5. Chứng từ / Biên lai chuyển khoản'
+                  : '5. Chứng từ / Ảnh phiếu thu tiền mặt'
+              }
+              required
+              value={evidence}
+              sampleCodePrefix={channel === 'cash' ? 'PT' : 'CK'}
+              sampleTitle={`Biên lai thu ${invoice.invoiceNumber}`}
+              onChange={setEvidence}
+            />
+
+            <Field>
               <FieldLabel htmlFor="mp-reason">
-                Lý do / ghi chú giao dịch{' '}
+                6. Ghi chú nội bộ{' '}
                 <span className="text-[var(--status-overdue)]" aria-hidden="true">
                   *
                 </span>
@@ -284,30 +382,31 @@ export function ManualPaymentDialog({
                 rows={2}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
+                placeholder="Ví dụ: Cư dân chuyển khoản trực tiếp vào tài khoản ban quản lý, đã đối soát khớp số tiền."
                 className="min-h-14"
+                required
               />
             </Field>
-
-            <EvidenceUploadField
-              id="mp-evidence-file"
-              label="Chứng từ biên lai / ảnh chụp chuyển khoản"
-              required
-              value={evidence}
-              sampleCodePrefix={channel === 'cash' ? 'PT' : 'CK'}
-              sampleTitle={`Chứng từ thu ${invoice.invoiceNumber}`}
-              hint="Chứng từ hợp lệ giúp ghi sổ thu đúng một lần và giữ vết đối soát cho Admin/Cư dân."
-              onChange={setEvidence}
-            />
           </FieldGroup>
         </FieldSet>
 
         {formError && <FieldError>{formError}</FieldError>}
 
-        <DialogFooter className="border-t border-border pt-4">
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-            Hủy
-          </Button>
-          <Button type="submit">Xác nhận thu tiền</Button>
+        <DialogFooter className="border-t border-border pt-4 sm:items-center sm:justify-between">
+          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
+            <span>Tự động phân bổ gạch nợ hóa đơn & ghi vào Sổ quỹ thu chi</span>
+          </span>
+
+          <div className="flex flex-col-reverse gap-2 sm:flex-row">
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              Hủy bỏ
+            </Button>
+            <Button type="submit">
+              <ShieldCheck data-icon="inline-start" aria-hidden="true" />
+              Xác nhận gạch nợ & Ghi nhận thu
+            </Button>
+          </div>
         </DialogFooter>
       </form>
     </Dialog>
