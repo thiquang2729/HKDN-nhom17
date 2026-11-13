@@ -58,6 +58,7 @@ export function InvoiceDetailSheet({
     string | null
   >(null);
   const [pdfNotice, setPdfNotice] = React.useState<string | null>(null);
+  React.useEffect(() => { if (!pdfNotice) return; const timer = window.setTimeout(() => setPdfNotice(null), 3000); return () => window.clearTimeout(timer); }, [pdfNotice]);
   const [resolutionNotes, setResolutionNotes] = React.useState<Record<string, string>>({});
   const [excessError, setExcessError] = React.useState<string | null>(null);
 
@@ -293,7 +294,7 @@ export function InvoiceDetailSheet({
                             <Input
                               id={`excess-${payment.id}`}
                               aria-label="Ghi chú xử lý tiền thừa"
-                              placeholder="Ví dụ: Đã hoàn lại tiền mặt cho cư dân có ký nhận"
+                              placeholder="Đã hoàn tiền mặt cho cư dân có ký nhận"
                               value={resolutionNotes[payment.id] ?? ''}
                               onChange={(e) =>
                                 setResolutionNotes((prev) => ({

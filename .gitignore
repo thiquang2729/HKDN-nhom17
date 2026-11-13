@@ -15,3 +15,6 @@ coverage/
 .agents/skills/impeccable/
 skills-lock.json
 graphify-out/
+
+# Local runtime logs
+.local/

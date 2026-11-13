@@ -281,6 +281,7 @@ export function ManualPaymentDialog({
                     type="number"
                     min="1"
                     step="1000"
+                    placeholder="Nhập số tiền cần thu"
                     value={amountText}
                     onChange={(e) => setAmountText(e.target.value)}
                     className="h-10 pr-12 text-lg font-semibold tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
@@ -345,8 +346,8 @@ export function ManualPaymentDialog({
                   id="mp-ext-ref"
                   placeholder={
                     channel === 'bank_manual'
-                      ? 'Ví dụ: FT2630891823901 (Vietcombank)'
-                      : 'Ví dụ: PT_302_00143 (Phiếu thu tiền mặt)'
+                      ? 'FT2630891823901 (Vietcombank)'
+                      : 'PT_302_00143 (Phiếu thu tiền mặt)'
                   }
                   value={externalReference}
                   onChange={(e) => setExternalReference(e.target.value)}
@@ -382,7 +383,7 @@ export function ManualPaymentDialog({
                 rows={2}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                placeholder="Ví dụ: Cư dân chuyển khoản trực tiếp vào tài khoản ban quản lý, đã đối soát khớp số tiền."
+                placeholder="Ghi rõ cách nhận tiền và kết quả đối soát."
                 className="min-h-14"
                 required
               />

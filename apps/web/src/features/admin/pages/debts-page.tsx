@@ -685,7 +685,7 @@ export function DebtsPage() {
                 setReminderReason(event.target.value);
                 setReminderError(null);
               }}
-              placeholder="Ví dụ: Nhắc thanh toán hóa đơn kỳ T10/2026 đã đến hạn..."
+              placeholder="Nhập nội dung nhắc thanh toán..."
               required
             />
             <FieldDescription>

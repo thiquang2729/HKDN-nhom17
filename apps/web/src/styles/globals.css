@@ -126,3 +126,6 @@
     display: none;
   }
 }
+
+@theme { --color-navy:#18364c;--color-navy-dark:#102433;--color-navy-light:#234a66;--color-paper:#f6f7f8;--color-charcoal:#26343d;--color-status-success:#2e7d32;--color-status-warning:#ed6c02;--color-status-danger:#d32f2f; }
+.ported-portal { --muted:#6e7b84;--color-muted:#6e7b84;--font-be-vietnam-pro:'Be Vietnam Pro'; }

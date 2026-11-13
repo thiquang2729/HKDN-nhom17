@@ -185,7 +185,7 @@ export function CashEntryDialog({
                   type="number"
                   min="1"
                   step="1000"
-                  placeholder="Ví dụ: 1500000"
+                  placeholder="1500000"
                   value={amountText}
                   onChange={(e) => setAmountText(e.target.value)}
                   className="tabular-nums"
@@ -230,7 +230,7 @@ export function CashEntryDialog({
               <Textarea
                 id="ce-note"
                 rows={2}
-                placeholder="Ví dụ: Thanh toán tiền rác sinh hoạt tháng 10/2026 theo phiếu thu đơn vị môi trường"
+                placeholder="Thanh toán tiền rác sinh hoạt tháng 10/2026"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 className="min-h-16"

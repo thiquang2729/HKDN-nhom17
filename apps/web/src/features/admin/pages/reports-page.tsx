@@ -63,6 +63,7 @@ const REVENUE_SHORT_LABELS: Record<string, string> = {
 
 export function ReportsPage() {
   const [exportNote, setExportNote] = React.useState<string | null>(null);
+  React.useEffect(() => { if (!exportNote) return; const timer = window.setTimeout(() => setExportNote(null), 3000); return () => window.clearTimeout(timer); }, [exportNote]);
   const {
     visibleData: visibleReconSeries,
     canPrev: canPrevRecon,

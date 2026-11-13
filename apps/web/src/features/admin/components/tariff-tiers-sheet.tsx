@@ -104,6 +104,7 @@ export function TariffTiersSheet({
   const [unitPriceText, setUnitPriceText] = React.useState('');
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [feedback, setFeedback] = React.useState<string | null>(null);
+  React.useEffect(() => { if (!feedback) return; const timer = window.setTimeout(() => setFeedback(null), 3000); return () => window.clearTimeout(timer); }, [feedback]);
 
   const planTiers = React.useMemo(() => {
     if (!plan) return [];
@@ -391,6 +392,7 @@ export function TariffTiersSheet({
                         type="number"
                         min="1"
                         step="1"
+                        placeholder="1"
                         value={positionText}
                         onChange={(e) => setPositionText(e.target.value)}
                         className="bg-card tabular-nums"
@@ -404,6 +406,7 @@ export function TariffTiersSheet({
                         min="0"
                         step="0.001"
                         disabled={plan.pricingMethod === 'fixed'}
+                        placeholder="0"
                         value={fromQtyText}
                         onChange={(e) => setFromQtyText(e.target.value)}
                         className="bg-card tabular-nums"
@@ -436,6 +439,7 @@ export function TariffTiersSheet({
                       type="number"
                       min="0"
                       step="100"
+                        placeholder="2000"
                       value={unitPriceText}
                       onChange={(e) => setUnitPriceText(e.target.value)}
                       className="bg-card tabular-nums"

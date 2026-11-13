@@ -83,6 +83,7 @@ export function ServiceRatesSheet({
   const [amountText, setAmountText] = React.useState('');
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [feedback, setFeedback] = React.useState<string | null>(null);
+  React.useEffect(() => { if (!feedback) return; const timer = window.setTimeout(() => setFeedback(null), 3000); return () => window.clearTimeout(timer); }, [feedback]);
 
   const rates = React.useMemo(() => {
     if (!service) return [];
@@ -363,6 +364,7 @@ export function ServiceRatesSheet({
                       type="number"
                       min="0"
                       step="1000"
+                      placeholder="100000"
                       value={amountText}
                       onChange={(e) => setAmountText(e.target.value)}
                       className="bg-card tabular-nums"

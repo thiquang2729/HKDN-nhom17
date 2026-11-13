@@ -285,7 +285,7 @@ export function SettingsPage() {
                             id="property-name"
                             value={name}
                             onChange={(event) => setName(event.target.value)}
-                            placeholder="Ví dụ: HKDN Central"
+                            placeholder="HKDN Central"
                             maxLength={120}
                             required
                           />

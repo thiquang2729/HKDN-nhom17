@@ -7,6 +7,12 @@ export function InlineActionFeedback({
   message,
   onDismiss,
 }: InlineActionFeedbackProps) {
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(onDismiss, 3000);
+    return () => window.clearTimeout(timer);
+  }, [message, onDismiss]);
+
   if (!message) {
     return null;
   }
@@ -33,4 +39,6 @@ export function InlineActionFeedback({
     </div>
   );
 }
+
+import { useEffect } from 'react';
 

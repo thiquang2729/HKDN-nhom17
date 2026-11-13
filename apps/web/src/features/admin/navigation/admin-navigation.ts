@@ -92,7 +92,7 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
         icon: FileText,
         roles: ['admin', 'manager'],
         summary:
-          'Theo dõi hợp đồng, cảnh báo hết hạn 30/15 ngày, soạn hợp đồng mới và xử lý vòng đời kích hoạt, gia hạn, quyết toán trả phòng.',
+          'Tra cứu, lọc và xem chi tiết hợp đồng; tạo hợp đồng từ phòng và cư dân, xem hoặc in mẫu hợp đồng thuê.',
         managerConstraint:
           'Theo docs/ROLES.md, manager chỉ được xem và thêm hợp đồng mới; không sửa, xóa, kích hoạt, gia hạn hoặc xác nhận quyết toán hợp đồng đã lưu.',
       },

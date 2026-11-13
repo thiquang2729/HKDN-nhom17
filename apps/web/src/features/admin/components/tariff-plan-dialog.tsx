@@ -220,7 +220,7 @@ export function TariffPlanDialog({
               </FieldLabel>
               <Input
                 id="tp-name"
-                placeholder="Ví dụ: Biểu giá điện sinh hoạt 2027"
+                placeholder="Biểu giá điện sinh hoạt 2027"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -275,6 +275,7 @@ export function TariffPlanDialog({
                   type="number"
                   min="0"
                   step="100"
+                  placeholder="3500"
                   value={fixedPriceText}
                   onChange={(e) => setFixedPriceText(e.target.value)}
                   className="tabular-nums"

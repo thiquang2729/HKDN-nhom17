@@ -423,7 +423,7 @@ export function ManualReadingDialog({
                 <Textarea
                   id="mr-audit-note"
                   rows={2}
-                  placeholder="Ví dụ: Đọc nhầm chữ số hàng đơn vị từ ảnh đồng hồ, điều chỉnh lại trước khi phát hành kỳ."
+                  placeholder="Nêu lý do điều chỉnh chỉ số trước khi phát hành kỳ."
                   value={auditNote}
                   onChange={(e) => setAuditNote(e.target.value)}
                   className="min-h-14"

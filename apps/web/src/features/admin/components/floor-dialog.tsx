@@ -104,7 +104,7 @@ export function FloorDialog({
                 id="floor-name"
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                placeholder="Ví dụ: Tầng 4 hoặc Tầng trệt"
+                placeholder="Tầng 4 hoặc Tầng trệt"
                 maxLength={80}
                 required
               />
@@ -119,13 +119,14 @@ export function FloorDialog({
                 id="floor-sort-order"
                 type="number"
                 step={1}
+                placeholder="1"
                 value={sortOrderText}
                 onChange={(event) => setSortOrderText(event.target.value)}
                 className="tabular-nums"
                 required
               />
               <FieldDescription>
-                Số nguyên duy nhất dùng để sắp xếp các tầng (ví dụ 0 cho trệt, 1, 2, 3...).
+                Số nguyên duy nhất dùng để sắp xếp tầng; tầng trệt có thể đặt 0.
               </FieldDescription>
             </Field>
           </FieldGroup>

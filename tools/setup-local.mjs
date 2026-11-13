@@ -1,0 +1,12 @@
+import fs from 'node:fs';
+import {randomBytes} from 'node:crypto';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const file=path.join(root,'.env');
+if(!fs.existsSync(file))fs.copyFileSync(path.join(root,'.env.example'),file);
+let text=fs.readFileSync(file,'utf8');
+if(!/^APP_SECRET=.+$/m.test(text))text+='\nAPP_SECRET='+randomBytes(32).toString('hex')+'\n';
+if(!/^MAIL_TRANSPORT=/m.test(text))text+='MAIL_TRANSPORT=local\n';
+fs.writeFileSync(file,text);
+console.log('Local environment prepared. Configure DATABASE_URL in .env; secrets are not displayed.');

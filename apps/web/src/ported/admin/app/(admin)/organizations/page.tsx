@@ -1,0 +1,11 @@
+'use client';
+import {useEffect,useState} from 'react';
+import {useRouter} from '@/ported/compat/navigation';
+import {TableSkeleton} from '@/ported/components/page-skeleton';
+type Membership={id:string;tenantId:string;tenantName:string;role:string;status:string};
+const API='/api/v1';
+export default function OrganizationsPage(){const router=useRouter();const [items,setItems]=useState<Membership[]>([]);const [error,setError]=useState('');const [busy,setBusy]=useState('');const [loading,setLoading]=useState(true);
+ useEffect(()=>{fetch(`${API}/me/tenant-memberships`,{credentials:'include',cache:'no-store'}).then(async r=>{const x=await r.json();if(!r.ok)throw new Error(x.detail||'Không tải được tổ chức.');setItems((x.data||[]).filter((m:Membership)=>m.status==='active'));}).catch(e=>setError(e.message)).finally(()=>setLoading(false));},[]);
+ async function select(m:Membership){setBusy(m.tenantId);setError('');try{const r=await fetch(`${API}/identity/tenant-context`,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({tenantId:m.tenantId})});const x=await r.json().catch(()=>({}));if(!r.ok)throw new Error(x.detail||'Không thể chuyển tổ chức.');localStorage.setItem('hkdn_tenant_id',m.tenantId);router.push('/admin/dashboard');}catch(e){setError(e instanceof Error?e.message:'Không thể chuyển tổ chức.');setBusy('');}}
+ return <div className="max-w-4xl mx-auto space-y-5"><header><p className="text-xs uppercase tracking-wide text-muted">Không gian làm việc</p><h1 className="text-2xl font-semibold">Chọn tổ chức</h1><p className="text-sm text-muted">Chỉ các tổ chức bạn có membership đang hoạt động mới xuất hiện.</p></header>{error&&<p role="alert" className="p-3 bg-red-50 text-red-800">{error}</p>}{loading?<TableSkeleton rows={3} columns={2}/>:<><ul className="space-y-3">{items.map(m=><li key={m.id} className="bg-white border border-border p-5 flex items-center justify-between"><div><strong>{m.tenantName||m.tenantId}</strong><div className="text-sm text-muted">Vai trò: {m.role}</div></div><button disabled={!!busy} onClick={()=>void select(m)} className="bg-navy text-white px-4 py-2">{busy===m.tenantId?'Đang chuyển…':'Chuyển vào'}</button></li>)}</ul>{!items.length&&!error&&<p className="text-muted bg-white p-5">Chưa có tổ chức được cấp quyền.</p>}</>}</div>;
+}

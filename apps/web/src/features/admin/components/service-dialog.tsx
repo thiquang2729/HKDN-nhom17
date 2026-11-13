@@ -164,7 +164,7 @@ export function ServiceDialog({
                 </FieldLabel>
                 <Input
                   id="svc-code"
-                  placeholder="Ví dụ: SVC_INTERNET"
+                  placeholder="SVC_INTERNET"
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
                   className="font-mono uppercase"
@@ -196,7 +196,7 @@ export function ServiceDialog({
               </FieldLabel>
               <Input
                 id="svc-name"
-                placeholder="Ví dụ: Internet cáp quang tòa nhà"
+                placeholder="Internet cáp quang tòa nhà"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -231,7 +231,7 @@ export function ServiceDialog({
                     type="number"
                     min="0"
                     step="1000"
-                    placeholder="Ví dụ: 100000"
+                    placeholder="100000"
                     value={initialRateText}
                     onChange={(e) => setInitialRateText(e.target.value)}
                     className="tabular-nums"
