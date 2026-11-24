@@ -28,7 +28,7 @@ Admin là desktop-first, giống một sổ vận hành rõ ràng. Resident Port
 ## 4. Component Stylings
 
 - **Buttons:** góc bo nhẹ, navy chỉ dành cho một hành động chính trong mỗi màn hình. Các hành động phụ là outline hoặc text action yên tĩnh.
-- **Status:** chữ thường đi cùng chấm tròn nhỏ. Tuyệt đối không dùng pill, chip, badge nền màu hoặc viền màu.
+- **Status & Badge:** dùng `StatusIndicator` (chấm tròn nhỏ + chữ) hoặc `<Badge />` từ `@/components/ui/badge` (chuẩn shadcn Base UI Badge với các variant `default`, `secondary`, `destructive`, `outline`, `ghost`, `link`); giữ màu tiết chế theo semantic, không tự viết pill/chip rời rạc.
 - **Cards/containers:** chỉ dùng cho một nhóm thông tin có quan hệ chặt chẽ (ví dụ hồ sơ cư dân hoặc section hợp đồng). Không bọc từng hàng, từng form field hoặc từng action trong card.
 - **Tables/lists:** ưu tiên nền trắng phẳng và đường chia ngang mảnh. Dòng được chọn dùng nền navy rất nhạt cùng chỉ dấu dọc mảnh.
 - **Inputs/forms:** input có viền mảnh, chiều cao vừa phải và label rõ phía trên. Không dùng nền màu, shadow, icon trong ô màu hoặc phần tử bo tròn quá lớn. Form được chia bằng spacing và divider thay vì chuỗi card.
@@ -42,6 +42,12 @@ Admin là desktop-first, giống một sổ vận hành rõ ràng. Resident Port
 - **Resident desktop:** nội dung căn giữa với chiều rộng đọc dễ chịu; không sao chép sidebar Admin.
 - Mỗi màn hình chỉ có một primary action. Chỉ dùng màu semantic khi có sự kiện cần xử lý.
 - Motion chỉ phản hồi hành động của người dùng như mở panel, chọn dòng hoặc xác nhận. Tôn trọng `prefers-reduced-motion`.
+
+### Quy tắc triển khai UI (bắt buộc đọc trước khi code)
+
+- **Kiểm kê component trước khi làm:** Đọc trước danh sách component đang có tại `apps/web/src/components/ui/` và `apps/web/src/features/admin/components/` (như `StatusIndicator`, `TablePagination`, `InlineActionFeedback`, `SampleDataNotice`, `EvidenceUploadField`, `EvidencePreviewDialog`) và tham khảo các trang chuẩn (`debts-page.tsx`, `invoices-page.tsx`, `notices-page.tsx`, `cash-ledger-page.tsx`) để tái sử dụng đúng chuẩn, không tự tạo bản sao khác style.
+- **Tối giản chữ & mật độ hiển thị:** Tránh đoạn mô tả dài dưới tiêu đề bảng, dưới từng ô input hoặc trong từng dòng bảng. Bảng chỉ hiển thị thông tin chính 1–2 dòng dễ quét; nội dung chi tiết mở trong `Sheet` bên phải khi bấm vào dòng.
+- **Xem thêm quy trình đầy đủ tại:** `AGENTS.md` ở thư mục gốc dự án.
 
 
 ## 6. Checklist phạm vi hiện tại — 2026-11-11

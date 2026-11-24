@@ -7,13 +7,17 @@ import {
   INITIAL_PROPERTY_SETTINGS,
   INVOICE_SAMPLE_ITEMS,
   MANUAL_READING_SAMPLE_ITEMS,
+  NOTICE_SAMPLE_ITEMS,
   SAMPLE_BILLING_PERIODS,
+  SAMPLE_RESIDENT_DIRECTORY,
   SAMPLE_ROOM_CONTRACTS,
+  SAMPLE_STAFF_ASSIGNEES,
   SAMPLE_TARIFFS,
   SERVICE_RATE_SAMPLE_ITEMS,
   SERVICE_SAMPLE_ITEMS,
   TARIFF_PLAN_SAMPLE_ITEMS,
   TARIFF_TIER_SAMPLE_ITEMS,
+  TICKET_SAMPLE_ITEMS,
   UTILITY_SERIES_DATA,
   type BillingPeriodSampleItem,
   type BillingReconciliationPoint,
@@ -23,6 +27,12 @@ import {
   type InvoiceSampleItem,
   type ManualPaymentRecord,
   type ManualReadingSampleItem,
+  type NoticeAttachmentItem,
+  type NoticeAudience,
+  type NoticeImportance,
+  type NoticeRecipientReadItem,
+  type NoticeRevisionItem,
+  type NoticeSampleItem,
   type PaymentChannel,
   type PricingMethod,
   type PropertySettingsSampleItem,
@@ -33,6 +43,12 @@ import {
   type ServiceSampleItem,
   type TariffPlanSampleItem,
   type TariffTierSampleItem,
+  type TicketAttachmentItem,
+  type TicketCategory,
+  type TicketCostAllocation,
+  type TicketPriority,
+  type TicketSampleItem,
+  type TicketWorkLogItem,
   type UtilityKind,
   type UtilitySeriesPoint,
 } from '@/features/admin/data/sample-portal-data';
@@ -201,12 +217,70 @@ export interface FloorMutationInput {
   sortOrder: number;
 }
 
+export interface CreateNoticeInput {
+  title: string;
+  body: string;
+  importance: NoticeImportance;
+  audience: NoticeAudience;
+  residentIds: string[];
+  attachments: NoticeAttachmentItem[];
+  publishImmediately: boolean;
+  actorName: string;
+}
+
+export interface ReviseNoticeInput {
+  title: string;
+  body: string;
+  importance: NoticeImportance;
+  audience: NoticeAudience;
+  residentIds: string[];
+  attachments: NoticeAttachmentItem[];
+  changeNote?: string | undefined;
+  actorName: string;
+}
+
+export interface WithdrawNoticeInput {
+  reason: string;
+  actorName: string;
+}
+
+export type OperatorTicketStatus = 'new' | 'assigned' | 'in_progress' | 'awaiting_acceptance';
+
+export interface CreateTicketInput {
+  roomCode: string;
+  title: string;
+  description: string;
+  category: TicketCategory;
+  priority: TicketPriority;
+  assigneeId: string | null;
+  attachments: TicketAttachmentItem[];
+  actorName: string;
+}
+
+export interface UpdateTicketInput {
+  expectedVersion: number;
+  status?: OperatorTicketStatus | undefined;
+  assigneeId?: string | null | undefined;
+  externalContractorNote?: string | undefined;
+  costVnd?: number | undefined;
+  costAllocation?: TicketCostAllocation | undefined;
+  workLogNote?: string | undefined;
+  actorName: string;
+}
+
+export interface AddTicketWorkLogInput {
+  note: string;
+  actorName: string;
+}
+
 interface AdminSampleStoreValue {
   propertySettings: PropertySettingsSampleItem;
   floors: readonly FloorSampleItem[];
   readings: readonly ManualReadingSampleItem[];
   invoices: readonly InvoiceSampleItem[];
   cashLedger: readonly CashLedgerSampleItem[];
+  notices: readonly NoticeSampleItem[];
+  tickets: readonly TicketSampleItem[];
   tariffPlans: readonly TariffPlanSampleItem[];
   tariffTiers: readonly TariffTierSampleItem[];
   services: readonly ServiceSampleItem[];
@@ -253,6 +327,14 @@ interface AdminSampleStoreValue {
   createFloor: (input: FloorMutationInput) => ActionResult<FloorSampleItem>;
   updateFloor: (id: string, input: FloorMutationInput) => ActionResult<FloorSampleItem>;
   deleteFloor: (id: string) => ActionResult;
+  createNotice: (input: CreateNoticeInput) => ActionResult<NoticeSampleItem>;
+  reviseNotice: (id: string, input: ReviseNoticeInput) => ActionResult<NoticeSampleItem>;
+  publishNotice: (id: string, actorName: string) => ActionResult<NoticeSampleItem>;
+  withdrawNotice: (id: string, input: WithdrawNoticeInput) => ActionResult<NoticeSampleItem>;
+  deleteDraftNotice: (id: string) => ActionResult;
+  createTicket: (input: CreateTicketInput) => ActionResult<TicketSampleItem>;
+  updateTicket: (id: string, input: UpdateTicketInput) => ActionResult<TicketSampleItem>;
+  addTicketWorkLog: (id: string, input: AddTicketWorkLogInput) => ActionResult<TicketSampleItem>;
 }
 
 const BASELINE_T10_BILLED_VND = INVOICE_SAMPLE_ITEMS.filter(
@@ -319,6 +401,12 @@ export function AdminSampleStoreProvider({ children }: { children: React.ReactNo
   ]);
   const [cashLedger, setCashLedger] = React.useState<CashLedgerSampleItem[]>(() => [
     ...CASH_LEDGER_SAMPLE_ITEMS,
+  ]);
+  const [notices, setNotices] = React.useState<NoticeSampleItem[]>(() => [
+    ...NOTICE_SAMPLE_ITEMS,
+  ]);
+  const [tickets, setTickets] = React.useState<TicketSampleItem[]>(() => [
+    ...TICKET_SAMPLE_ITEMS,
   ]);
   const [propertySettings, setPropertySettings] = React.useState<PropertySettingsSampleItem>(
     () => ({ ...INITIAL_PROPERTY_SETTINGS }),
@@ -1529,6 +1617,518 @@ export function AdminSampleStoreProvider({ children }: { children: React.ReactNo
     [floors],
   );
 
+  const resolveNoticeRecipients = React.useCallback(
+    (
+      audience: NoticeAudience,
+      residentIds: string[],
+      previousRecipients?: NoticeRecipientReadItem[],
+    ): { recipientIds: string[]; recipients: NoticeRecipientReadItem[] } => {
+      const existingReadMap = new Map(
+        (previousRecipients ?? []).map((item) => [item.residentId, item.readAt]),
+      );
+      const selectedDirectory =
+        audience === 'all_residents'
+          ? SAMPLE_RESIDENT_DIRECTORY
+          : SAMPLE_RESIDENT_DIRECTORY.filter((item) => residentIds.includes(item.id));
+      return {
+        recipientIds: selectedDirectory.map((item) => item.id),
+        recipients: selectedDirectory.map((item) => ({
+          residentId: item.id,
+          roomCode: item.roomCode,
+          residentName: item.fullName,
+          readAt: existingReadMap.get(item.id) ?? null,
+        })),
+      };
+    },
+    [],
+  );
+
+  const createNotice = React.useCallback(
+    (input: CreateNoticeInput): ActionResult<NoticeSampleItem> => {
+      const trimmedTitle = input.title.trim();
+      const trimmedBody = input.body.trim();
+      if (trimmedTitle.length < 3) {
+        return { ok: false, error: 'Tiêu đề thông báo cần tối thiểu 3 ký tự.' };
+      }
+      if (trimmedBody.length < 10) {
+        return { ok: false, error: 'Nội dung thông báo cần tối thiểu 10 ký tự.' };
+      }
+      if (input.audience === 'selected_residents' && input.residentIds.length === 0) {
+        return {
+          ok: false,
+          error: 'Vui lòng chọn ít nhất một cư dân nhận thông báo.',
+        };
+      }
+
+      const nowDisplay = formatDateTimeInputToDisplay(getCurrentDateTimeLocalValue());
+      const { recipientIds, recipients } = resolveNoticeRecipients(
+        input.audience,
+        input.residentIds,
+      );
+      const isPublished = input.publishImmediately;
+
+      const revisions: NoticeRevisionItem[] = isPublished
+        ? [
+            {
+              version: 1,
+              title: trimmedTitle,
+              body: trimmedBody,
+              importance: input.importance,
+              audience: input.audience,
+              actorName: input.actorName,
+              occurredAt: nowDisplay,
+              changeNote: 'Phát hành thông báo lần đầu.',
+            },
+          ]
+        : [];
+
+      const created: NoticeSampleItem = {
+        id: `ntc-${Date.now()}`,
+        title: trimmedTitle,
+        body: trimmedBody,
+        importance: input.importance,
+        audience: input.audience,
+        status: isPublished ? 'published' : 'draft',
+        version: 1,
+        authorName: input.actorName,
+        createdAt: nowDisplay,
+        updatedAt: nowDisplay,
+        publishedAt: isPublished ? nowDisplay : null,
+        withdrawnAt: null,
+        recipientIds,
+        recipients,
+        attachments: [...input.attachments],
+        revisions,
+      };
+
+      setNotices((prev) => [created, ...prev]);
+      return { ok: true, data: created };
+    },
+    [resolveNoticeRecipients],
+  );
+
+  const reviseNotice = React.useCallback(
+    (id: string, input: ReviseNoticeInput): ActionResult<NoticeSampleItem> => {
+      const target = notices.find((item) => item.id === id);
+      if (!target) {
+        return { ok: false, error: 'Không tìm thấy thông báo cần cập nhật.' };
+      }
+      if (target.status === 'withdrawn') {
+        return {
+          ok: false,
+          error: 'Thông báo đã thu hồi không thể chỉnh sửa; hãy tạo thông báo mới nếu cần.',
+        };
+      }
+
+      const trimmedTitle = input.title.trim();
+      const trimmedBody = input.body.trim();
+      if (trimmedTitle.length < 3) {
+        return { ok: false, error: 'Tiêu đề thông báo cần tối thiểu 3 ký tự.' };
+      }
+      if (trimmedBody.length < 10) {
+        return { ok: false, error: 'Nội dung thông báo cần tối thiểu 10 ký tự.' };
+      }
+      if (input.audience === 'selected_residents' && input.residentIds.length === 0) {
+        return {
+          ok: false,
+          error: 'Vui lòng chọn ít nhất một cư dân nhận thông báo.',
+        };
+      }
+
+      const nowDisplay = formatDateTimeInputToDisplay(getCurrentDateTimeLocalValue());
+      const { recipientIds, recipients } = resolveNoticeRecipients(
+        input.audience,
+        input.residentIds,
+        target.recipients,
+      );
+
+      if (target.status === 'draft') {
+        const updatedDraft: NoticeSampleItem = {
+          ...target,
+          title: trimmedTitle,
+          body: trimmedBody,
+          importance: input.importance,
+          audience: input.audience,
+          updatedAt: nowDisplay,
+          recipientIds,
+          recipients,
+          attachments: [...input.attachments],
+        };
+        setNotices((prev) => prev.map((item) => (item.id === id ? updatedDraft : item)));
+        return { ok: true, data: updatedDraft };
+      }
+
+      const nextVersion = target.version + 1;
+      const newRevision: NoticeRevisionItem = {
+        version: nextVersion,
+        title: trimmedTitle,
+        body: trimmedBody,
+        importance: input.importance,
+        audience: input.audience,
+        actorName: input.actorName,
+        occurredAt: nowDisplay,
+        changeNote:
+          input.changeNote?.trim() || `Cập nhật nội dung thông báo lên phiên bản v${nextVersion}.`,
+      };
+
+      const updatedPublished: NoticeSampleItem = {
+        ...target,
+        title: trimmedTitle,
+        body: trimmedBody,
+        importance: input.importance,
+        audience: input.audience,
+        version: nextVersion,
+        updatedAt: nowDisplay,
+        recipientIds,
+        recipients,
+        attachments: [...input.attachments],
+        revisions: [newRevision, ...target.revisions],
+      };
+
+      setNotices((prev) => prev.map((item) => (item.id === id ? updatedPublished : item)));
+      return { ok: true, data: updatedPublished };
+    },
+    [notices, resolveNoticeRecipients],
+  );
+
+  const publishNotice = React.useCallback(
+    (id: string, actorName: string): ActionResult<NoticeSampleItem> => {
+      const target = notices.find((item) => item.id === id);
+      if (!target) {
+        return { ok: false, error: 'Không tìm thấy thông báo cần phát hành.' };
+      }
+      if (target.status !== 'draft') {
+        return { ok: false, error: 'Chỉ bản nháp mới có thể phát hành lên bảng tin.' };
+      }
+      if (target.recipientIds.length === 0) {
+        return {
+          ok: false,
+          error: 'Thông báo chưa có cư dân nhận hợp lệ; vui lòng chỉnh sửa trước khi phát hành.',
+        };
+      }
+
+      const nowDisplay = formatDateTimeInputToDisplay(getCurrentDateTimeLocalValue());
+      const firstRevision: NoticeRevisionItem = {
+        version: target.version,
+        title: target.title,
+        body: target.body,
+        importance: target.importance,
+        audience: target.audience,
+        actorName,
+        occurredAt: nowDisplay,
+        changeNote: 'Phát hành bản tin từ bản nháp.',
+      };
+
+      const published: NoticeSampleItem = {
+        ...target,
+        status: 'published',
+        publishedAt: nowDisplay,
+        updatedAt: nowDisplay,
+        revisions: [firstRevision, ...target.revisions],
+      };
+
+      setNotices((prev) => prev.map((item) => (item.id === id ? published : item)));
+      return { ok: true, data: published };
+    },
+    [notices],
+  );
+
+  const withdrawNotice = React.useCallback(
+    (id: string, input: WithdrawNoticeInput): ActionResult<NoticeSampleItem> => {
+      const target = notices.find((item) => item.id === id);
+      if (!target) {
+        return { ok: false, error: 'Không tìm thấy thông báo cần thu hồi.' };
+      }
+      if (target.status !== 'published') {
+        return {
+          ok: false,
+          error: 'Chỉ thông báo đang phát hành mới có thể thu hồi.',
+        };
+      }
+      const trimmedReason = input.reason.trim();
+      if (trimmedReason.length < 3) {
+        return {
+          ok: false,
+          error: 'Vui lòng nhập lý do thu hồi thông báo (tối thiểu 3 ký tự).',
+        };
+      }
+
+      const nowDisplay = formatDateTimeInputToDisplay(getCurrentDateTimeLocalValue());
+      const withdrawn: NoticeSampleItem = {
+        ...target,
+        status: 'withdrawn',
+        updatedAt: nowDisplay,
+        withdrawnAt: nowDisplay,
+        withdrawnBy: input.actorName,
+        withdrawalReason: trimmedReason,
+      };
+
+      setNotices((prev) => prev.map((item) => (item.id === id ? withdrawn : item)));
+      return { ok: true, data: withdrawn };
+    },
+    [notices],
+  );
+
+  const deleteDraftNotice = React.useCallback(
+    (id: string): ActionResult => {
+      const target = notices.find((item) => item.id === id);
+      if (!target) {
+        return { ok: false, error: 'Không tìm thấy thông báo cần xóa.' };
+      }
+      if (target.status !== 'draft') {
+        return {
+          ok: false,
+          error:
+            'Không thể xóa thông báo đã phát hành hoặc đã thu hồi để bảo toàn lịch sử (dùng thao tác Thu hồi).',
+        };
+      }
+      setNotices((prev) => prev.filter((item) => item.id !== id));
+      return { ok: true };
+    },
+    [notices],
+  );
+
+  const createTicket = React.useCallback(
+    (input: CreateTicketInput): ActionResult<TicketSampleItem> => {
+      const resident = SAMPLE_RESIDENT_DIRECTORY.find((r) => r.roomCode === input.roomCode);
+      if (!resident) {
+        return { ok: false, error: 'Không tìm thấy phòng hợp lệ trong cơ sở.' };
+      }
+      const trimmedTitle = input.title.trim();
+      const trimmedDesc = input.description.trim();
+      if (trimmedTitle.length < 3) {
+        return { ok: false, error: 'Tiêu đề sự cố cần tối thiểu 3 ký tự.' };
+      }
+      if (trimmedDesc.length < 5) {
+        return { ok: false, error: 'Mô tả sự cố cần tối thiểu 5 ký tự.' };
+      }
+      const assignee = input.assigneeId
+        ? SAMPLE_STAFF_ASSIGNEES.find((s) => s.id === input.assigneeId) ?? null
+        : null;
+      if (input.assigneeId && !assignee) {
+        return { ok: false, error: 'Người phụ trách phải là tài khoản admin hoặc manager.' };
+      }
+
+      const nowDisplay = formatDateTimeInputToDisplay(getCurrentDateTimeLocalValue());
+      const seq = String(tickets.length + 1).padStart(2, '0');
+      const ticketNumber = `TK-2611${seq}`;
+      const initialStatus = assignee ? 'assigned' : 'new';
+
+      const created: TicketSampleItem = {
+        id: `tkt-${Date.now()}`,
+        ticketNumber,
+        roomCode: resident.roomCode,
+        residentId: resident.id,
+        residentName: resident.fullName,
+        title: trimmedTitle,
+        description: trimmedDesc,
+        category: input.category,
+        priority: input.priority,
+        status: initialStatus,
+        version: 1,
+        assigneeId: assignee?.id ?? null,
+        assigneeName: assignee?.name ?? null,
+        costVnd: 0,
+        costAllocation: 'none',
+        rating: null,
+        acceptanceNote: null,
+        attachments: [...input.attachments],
+        workLogs: [
+          {
+            id: `wl-${Date.now()}`,
+            actorName: input.actorName,
+            action: initialStatus,
+            note: assignee
+              ? `Tạo yêu cầu vận hành và phân công cho ${assignee.name}.`
+              : 'Tạo yêu cầu vận hành mới.',
+            createdAt: nowDisplay,
+          },
+        ],
+        createdAt: nowDisplay,
+        updatedAt: nowDisplay,
+      };
+
+      setTickets((prev) => [created, ...prev]);
+      return { ok: true, data: created };
+    },
+    [tickets.length],
+  );
+
+  const updateTicket = React.useCallback(
+    (id: string, input: UpdateTicketInput): ActionResult<TicketSampleItem> => {
+      const target = tickets.find((item) => item.id === id);
+      if (!target) {
+        return { ok: false, error: 'Không tìm thấy yêu cầu sửa chữa.' };
+      }
+      if (target.status === 'completed') {
+        return {
+          ok: false,
+          error: 'Yêu cầu đã được cư dân nghiệm thu hoàn tất, không thể chỉnh sửa.',
+        };
+      }
+      if (target.version !== input.expectedVersion) {
+        return {
+          ok: false,
+          error: 'Yêu cầu vừa được cập nhật ở phiên bản khác. Vui lòng tải lại trước khi lưu.',
+        };
+      }
+
+      let nextAssigneeId = target.assigneeId;
+      let nextAssigneeName = target.assigneeName;
+      if (input.assigneeId !== undefined) {
+        if (input.assigneeId === null || input.assigneeId === '') {
+          nextAssigneeId = null;
+          nextAssigneeName = null;
+        } else {
+          const staff = SAMPLE_STAFF_ASSIGNEES.find((s) => s.id === input.assigneeId);
+          if (!staff) {
+            return {
+              ok: false,
+              error: 'Người phụ trách phải là tài khoản admin hoặc manager hợp lệ.',
+            };
+          }
+          nextAssigneeId = staff.id;
+          nextAssigneeName = staff.name;
+        }
+      }
+
+      const nextCostVnd = input.costVnd !== undefined ? input.costVnd : target.costVnd;
+      if (!Number.isFinite(nextCostVnd) || nextCostVnd < 0) {
+        return { ok: false, error: 'Chi phí sửa chữa không được âm.' };
+      }
+      const nextAllocation = input.costAllocation ?? target.costAllocation;
+      if (nextAllocation !== 'none' && nextCostVnd <= 0) {
+        return {
+          ok: false,
+          error: 'Vui lòng nhập số tiền lớn hơn 0 khi chọn Chi tòa nhà hoặc Phụ thu cư dân.',
+        };
+      }
+
+      const nextStatus = input.status ?? target.status;
+      const nowDisplay = formatDateTimeInputToDisplay(getCurrentDateTimeLocalValue());
+      const trimmedNote = input.workLogNote?.trim();
+
+      const autoNoteParts: string[] = [];
+      if (input.status && input.status !== target.status) {
+        const statusLabelMap: Record<OperatorTicketStatus, string> = {
+          new: 'Mới tiếp nhận',
+          assigned: 'Đã phân công',
+          in_progress: 'Đang xử lý',
+          awaiting_acceptance: 'Chờ nghiệm thu',
+        };
+        autoNoteParts.push(`Chuyển trạng thái → ${statusLabelMap[input.status]}`);
+      }
+      if (input.assigneeId !== undefined && nextAssigneeId !== target.assigneeId) {
+        autoNoteParts.push(
+          nextAssigneeName ? `Phân công ${nextAssigneeName}` : 'Gỡ người phụ trách',
+        );
+      }
+      if (
+        (input.costVnd !== undefined && nextCostVnd !== target.costVnd) ||
+        (input.costAllocation !== undefined && nextAllocation !== target.costAllocation)
+      ) {
+        const allocLabel =
+          nextAllocation === 'expense'
+            ? 'Chi tòa nhà'
+            : nextAllocation === 'surcharge'
+              ? 'Phụ thu cư dân'
+              : 'Không phát sinh';
+        autoNoteParts.push(
+          `Chi phí: ${nextCostVnd.toLocaleString('vi-VN')} đ (${allocLabel})`,
+        );
+      }
+
+      const logNote = trimmedNote || autoNoteParts.join(' · ');
+      const newLogs: TicketWorkLogItem[] = logNote
+        ? [
+            ...target.workLogs,
+            {
+              id: `wl-${Date.now()}`,
+              actorName: input.actorName,
+              action: input.status ?? 'updated',
+              note: logNote,
+              createdAt: nowDisplay,
+            },
+          ]
+        : target.workLogs;
+
+      const shouldRecordExpense =
+        nextAllocation === 'expense' &&
+        nextCostVnd > 0 &&
+        !target.expenseRecordedToLedger;
+
+      const updated: TicketSampleItem = {
+        ...target,
+        status: nextStatus,
+        version: target.version + 1,
+        assigneeId: nextAssigneeId,
+        assigneeName: nextAssigneeName,
+        externalContractorNote:
+          input.externalContractorNote !== undefined
+            ? input.externalContractorNote.trim() || undefined
+            : target.externalContractorNote,
+        costVnd: Math.round(nextCostVnd),
+        costAllocation: nextAllocation,
+        expenseRecordedToLedger: target.expenseRecordedToLedger || shouldRecordExpense,
+        workLogs: newLogs,
+        updatedAt: nowDisplay,
+      };
+
+      setTickets((prev) => prev.map((item) => (item.id === id ? updated : item)));
+
+      if (shouldRecordExpense) {
+        const ledgerEntry: CashLedgerSampleItem = {
+          id: `cl-tkt-${Date.now()}`,
+          occurredAt: nowDisplay,
+          direction: 'out',
+          category: 'Chi phí sửa chữa',
+          description: `Chi sửa chữa ${target.ticketNumber} — Phòng ${target.roomCode}`,
+          detail: target.title,
+          amountVnd: Math.round(nextCostVnd),
+          actorName: input.actorName,
+          channelLabel: 'Chi vận hành',
+          evidenceCode: target.ticketNumber,
+        };
+        setCashLedger((prev) => [ledgerEntry, ...prev]);
+      }
+
+      return { ok: true, data: updated };
+    },
+    [tickets],
+  );
+
+  const addTicketWorkLog = React.useCallback(
+    (id: string, input: AddTicketWorkLogInput): ActionResult<TicketSampleItem> => {
+      const target = tickets.find((item) => item.id === id);
+      if (!target) {
+        return { ok: false, error: 'Không tìm thấy yêu cầu sửa chữa.' };
+      }
+      const trimmedNote = input.note.trim();
+      if (trimmedNote.length < 2) {
+        return { ok: false, error: 'Nội dung ghi chú công việc cần tối thiểu 2 ký tự.' };
+      }
+      const nowDisplay = formatDateTimeInputToDisplay(getCurrentDateTimeLocalValue());
+      const updated: TicketSampleItem = {
+        ...target,
+        version: target.version + 1,
+        updatedAt: nowDisplay,
+        workLogs: [
+          ...target.workLogs,
+          {
+            id: `wl-${Date.now()}`,
+            actorName: input.actorName,
+            action: 'note',
+            note: trimmedNote,
+            createdAt: nowDisplay,
+          },
+        ],
+      };
+      setTickets((prev) => prev.map((item) => (item.id === id ? updated : item)));
+      return { ok: true, data: updated };
+    },
+    [tickets],
+  );
+
   const reconciliationSeries = React.useMemo<readonly BillingReconciliationPoint[]>(() => {
     const currentT10Billed = invoices
       .filter((item) => item.billingPeriodId === 'bp-2026-10')
@@ -1587,6 +2187,8 @@ export function AdminSampleStoreProvider({ children }: { children: React.ReactNo
       readings,
       invoices,
       cashLedger,
+      notices,
+      tickets,
       tariffPlans,
       tariffTiers,
       services,
@@ -1621,6 +2223,14 @@ export function AdminSampleStoreProvider({ children }: { children: React.ReactNo
       createFloor,
       updateFloor,
       deleteFloor,
+      createNotice,
+      reviseNotice,
+      publishNotice,
+      withdrawNotice,
+      deleteDraftNotice,
+      createTicket,
+      updateTicket,
+      addTicketWorkLog,
     }),
     [
       propertySettings,
@@ -1628,6 +2238,8 @@ export function AdminSampleStoreProvider({ children }: { children: React.ReactNo
       readings,
       invoices,
       cashLedger,
+      notices,
+      tickets,
       tariffPlans,
       tariffTiers,
       services,
@@ -1659,6 +2271,14 @@ export function AdminSampleStoreProvider({ children }: { children: React.ReactNo
       createFloor,
       updateFloor,
       deleteFloor,
+      createNotice,
+      reviseNotice,
+      publishNotice,
+      withdrawNotice,
+      deleteDraftNotice,
+      createTicket,
+      updateTicket,
+      addTicketWorkLog,
     ],
   );
 

@@ -1,0 +1,555 @@
+import * as React from 'react';
+import {
+  ClipboardList,
+  History,
+  Paperclip,
+  Send,
+  Star,
+  Wrench,
+} from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { NativeSelect } from '@/components/ui/native-select';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Textarea } from '@/components/ui/textarea';
+import {
+  EvidencePreviewDialog,
+  type PreviewEvidenceItem,
+} from '@/features/admin/components/evidence-preview-dialog';
+import {
+  StatusIndicator,
+  type StatusTone,
+} from '@/features/admin/components/status-indicator';
+import {
+  getActorDisplayName,
+  useAdminSampleStore,
+  type OperatorTicketStatus,
+} from '@/features/admin/data/admin-sample-store';
+import {
+  SAMPLE_STAFF_ASSIGNEES,
+  type TicketCostAllocation,
+  type TicketPriority,
+  type TicketSampleItem,
+  type TicketStatus,
+} from '@/features/admin/data/sample-portal-data';
+import { formatVnd } from '@/features/admin/lib/format';
+import type { AdminPortalRole } from '@/features/admin/navigation/admin-navigation';
+import { cn } from '@/lib/utils';
+
+interface TicketDetailSheetProps {
+  ticket: TicketSampleItem | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  role: AdminPortalRole;
+  onUpdated: (message: string) => void;
+}
+
+export const TICKET_STATUS_META: Record<TicketStatus, { label: string; tone: StatusTone }> = {
+  new: { label: 'Mới tiếp nhận', tone: 'expiring' },
+  assigned: { label: 'Đã phân công', tone: 'reserved' },
+  in_progress: { label: 'Đang xử lý', tone: 'maintenance' },
+  awaiting_acceptance: { label: 'Chờ nghiệm thu', tone: 'occupied' },
+  reopened: { label: 'Xử lý lại', tone: 'overdue' },
+  completed: { label: 'Hoàn tất', tone: 'occupied' },
+};
+
+export const TICKET_PRIORITY_META: Record<
+  TicketPriority,
+  { label: string; variant: 'destructive' | 'secondary' | 'outline' }
+> = {
+  urgent: { label: 'Khẩn cấp', variant: 'destructive' },
+  high: { label: 'Cao', variant: 'secondary' },
+  normal: { label: 'Bình thường', variant: 'outline' },
+  low: { label: 'Thấp', variant: 'outline' },
+};
+
+const OPERATOR_STATUS_STEPS: readonly { value: OperatorTicketStatus; label: string }[] = [
+  { value: 'new', label: 'Mới' },
+  { value: 'assigned', label: 'Phân công' },
+  { value: 'in_progress', label: 'Đang xử lý' },
+  { value: 'awaiting_acceptance', label: 'Chờ nghiệm thu' },
+];
+
+const COST_ALLOCATION_OPTIONS: readonly { value: TicketCostAllocation; label: string }[] = [
+  { value: 'none', label: 'Không phát sinh' },
+  { value: 'expense', label: 'Chi tòa nhà' },
+  { value: 'surcharge', label: 'Phụ thu cư dân' },
+];
+
+function formatBytes(byteSize?: number): string {
+  if (!byteSize) return '';
+  if (byteSize < 1024) return `${byteSize} B`;
+  if (byteSize < 1024 * 1024) return `${(byteSize / 1024).toFixed(1)} KB`;
+  return `${(byteSize / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function TicketDetailSheet({
+  ticket,
+  open,
+  onOpenChange,
+  role,
+  onUpdated,
+}: TicketDetailSheetProps) {
+  const { updateTicket, addTicketWorkLog } = useAdminSampleStore();
+
+  const [activeTab, setActiveTab] = React.useState('overview');
+  const [previewAttachment, setPreviewAttachment] =
+    React.useState<PreviewEvidenceItem | null>(null);
+
+  const [status, setStatus] = React.useState<OperatorTicketStatus>('new');
+  const [assigneeId, setAssigneeId] = React.useState<string>('');
+  const [externalContractorNote, setExternalContractorNote] = React.useState('');
+  const [costAllocation, setCostAllocation] = React.useState<TicketCostAllocation>('none');
+  const [costVndInput, setCostVndInput] = React.useState('0');
+  const [workLogNote, setWorkLogNote] = React.useState('');
+  const [formError, setFormError] = React.useState<string | null>(null);
+
+  const [quickLogNote, setQuickLogNote] = React.useState('');
+  const [quickLogError, setQuickLogError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!open || !ticket) return;
+    setActiveTab('overview');
+    setPreviewAttachment(null);
+    setStatus(
+      ticket.status === 'completed' || ticket.status === 'reopened'
+        ? 'in_progress'
+        : ticket.status,
+    );
+    setAssigneeId(ticket.assigneeId ?? '');
+    setExternalContractorNote(ticket.externalContractorNote ?? '');
+    setCostAllocation(ticket.costAllocation);
+    setCostVndInput(String(ticket.costVnd));
+    setWorkLogNote('');
+    setFormError(null);
+    setQuickLogNote('');
+    setQuickLogError(null);
+  }, [open, ticket]);
+
+  if (!ticket) {
+    return null;
+  }
+
+  const statusMeta = TICKET_STATUS_META[ticket.status];
+  const priorityMeta = TICKET_PRIORITY_META[ticket.priority];
+  const isCompleted = ticket.status === 'completed';
+
+  const handleSaveDispatch = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setFormError(null);
+
+    const parsedCost = costAllocation === 'none' ? 0 : Number(costVndInput.replace(/[^\d]/g, ''));
+    const result = updateTicket(ticket.id, {
+      expectedVersion: ticket.version,
+      status,
+      assigneeId: assigneeId || null,
+      externalContractorNote,
+      costAllocation,
+      costVnd: parsedCost,
+      workLogNote: workLogNote || undefined,
+      actorName: getActorDisplayName(role),
+    });
+
+    if (!result.ok) {
+      setFormError(result.error);
+      return;
+    }
+
+    setWorkLogNote('');
+    onUpdated(`Đã cập nhật sự cố ${result.data.ticketNumber} (${TICKET_STATUS_META[result.data.status].label}).`);
+  };
+
+  const handleAddQuickLog = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setQuickLogError(null);
+
+    const result = addTicketWorkLog(ticket.id, {
+      note: quickLogNote,
+      actorName: getActorDisplayName(role),
+    });
+
+    if (!result.ok) {
+      setQuickLogError(result.error);
+      return;
+    }
+
+    setQuickLogNote('');
+    onUpdated(`Đã ghi nhận nhật ký công việc cho ${result.data.ticketNumber}.`);
+  };
+
+  return (
+    <>
+      <Sheet open={open} onOpenChange={onOpenChange}>
+        <SheetContent side="right" className="w-full overflow-y-auto bg-card sm:max-w-xl">
+          <SheetHeader className="border-b border-border pb-4">
+            <div className="flex flex-wrap items-center gap-2 pr-6">
+              <StatusIndicator label={statusMeta.label} tone={statusMeta.tone} className="text-xs" />
+              <Badge variant={priorityMeta.variant}>{priorityMeta.label}</Badge>
+              <Badge variant="outline" className="font-mono">
+                {ticket.ticketNumber} · v{ticket.version}
+              </Badge>
+            </div>
+
+            <SheetTitle className="mt-1 text-base leading-snug text-foreground">
+              {ticket.title}
+            </SheetTitle>
+
+            <SheetDescription className="text-xs tabular-nums">
+              Phòng {ticket.roomCode} · {ticket.residentName} · {ticket.createdAt}
+            </SheetDescription>
+          </SheetHeader>
+
+          <div className="flex-1 space-y-4 px-4 py-4">
+            {ticket.status === 'reopened' && ticket.acceptanceNote && (
+              <div className="rounded-lg border border-[var(--status-overdue)]/30 bg-[var(--status-overdue)]/5 px-3.5 py-2.5 text-xs">
+                <div className="font-medium text-[var(--status-overdue)]">
+                  Cư dân yêu cầu xử lý lại
+                </div>
+                <p className="mt-0.5 text-foreground">{ticket.acceptanceNote}</p>
+              </div>
+            )}
+
+            {ticket.status === 'awaiting_acceptance' && (
+              <div className="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground">
+                Đang chờ cư dân xác nhận nghiệm thu trên Cổng cư dân. Quản trị không tự đánh dấu hoàn tất thay cư dân.
+              </div>
+            )}
+
+            <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+              <TabsList className="w-full justify-start">
+                <TabsTrigger value="overview" className="gap-1.5 text-xs">
+                  <ClipboardList className="size-3.5" aria-hidden="true" />
+                  Chi tiết
+                </TabsTrigger>
+                <TabsTrigger value="dispatch" className="gap-1.5 text-xs">
+                  <Wrench className="size-3.5" aria-hidden="true" />
+                  Xử lý &amp; chi phí
+                </TabsTrigger>
+                <TabsTrigger value="logs" className="gap-1.5 text-xs">
+                  <History className="size-3.5" aria-hidden="true" />
+                  Nhật ký ({ticket.workLogs.length})
+                </TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="overview" className="mt-4 space-y-4">
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 border-b border-border pb-4 text-xs">
+                  <div>
+                    <dt className="text-muted-foreground">Danh mục</dt>
+                    <dd className="mt-0.5 font-medium text-foreground">{ticket.category}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">Phụ trách</dt>
+                    <dd className="mt-0.5 font-medium text-foreground">
+                      {ticket.assigneeName ?? 'Chưa phân công'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">Chi phí sửa chữa</dt>
+                    <dd className="mt-0.5 font-medium text-foreground tabular-nums">
+                      {ticket.costVnd > 0 ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          <span>{formatVnd(ticket.costVnd)}</span>
+                          <Badge variant="outline">
+                            {ticket.costAllocation === 'expense'
+                              ? 'Chi tòa nhà'
+                              : 'Phụ thu cư dân'}
+                          </Badge>
+                        </span>
+                      ) : (
+                        'Chưa phát sinh'
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">Cập nhật gần nhất</dt>
+                    <dd className="mt-0.5 font-medium text-foreground tabular-nums">
+                      {ticket.updatedAt}
+                    </dd>
+                  </div>
+                  {ticket.externalContractorNote && (
+                    <div className="col-span-2">
+                      <dt className="text-muted-foreground">Thợ ngoài phối hợp</dt>
+                      <dd className="mt-0.5 font-medium text-foreground">
+                        {ticket.externalContractorNote}
+                      </dd>
+                    </div>
+                  )}
+                </dl>
+
+                <div>
+                  <div className="text-xs font-medium text-muted-foreground">Mô tả sự cố</div>
+                  <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-foreground">
+                    {ticket.description}
+                  </p>
+                </div>
+
+                {ticket.status === 'completed' && (
+                  <div className="space-y-1.5 rounded-lg border border-border bg-muted/30 p-3.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-foreground">Nghiệm thu của cư dân</span>
+                      {ticket.rating !== null && (
+                        <span className="inline-flex items-center gap-1 font-medium text-foreground tabular-nums">
+                          <Star className="size-3.5 fill-amber-400 text-amber-500" aria-hidden="true" />
+                          {ticket.rating}/5 sao
+                        </span>
+                      )}
+                    </div>
+                    {ticket.acceptanceNote && (
+                      <p className="text-muted-foreground">{ticket.acceptanceNote}</p>
+                    )}
+                  </div>
+                )}
+
+                {ticket.attachments.length > 0 && (
+                  <div className="space-y-2 border-t border-border pt-4">
+                    <div className="text-xs font-medium text-muted-foreground">
+                      Ảnh / tệp hiện trạng
+                    </div>
+                    <ul className="divide-y divide-border rounded-lg border border-border">
+                      {ticket.attachments.map((file) => (
+                        <li
+                          key={file.id}
+                          className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <Paperclip
+                              aria-hidden="true"
+                              className="size-3.5 shrink-0 text-muted-foreground"
+                            />
+                            <div className="min-w-0">
+                              <div className="truncate font-medium text-foreground">
+                                {file.fileName}
+                              </div>
+                              {file.byteSize && (
+                                <div className="text-[11px] text-muted-foreground tabular-nums">
+                                  {formatBytes(file.byteSize)}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="xs"
+                            onClick={() =>
+                              setPreviewAttachment({
+                                title: `${ticket.ticketNumber} · Phòng ${ticket.roomCode}`,
+                                code: file.evidenceCode,
+                                subtitle: file.fileName,
+                                previewUrl: file.previewUrl,
+                              })
+                            }
+                          >
+                            Xem
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </TabsContent>
+
+              <TabsContent value="dispatch" className="mt-4">
+                {isCompleted ? (
+                  <div className="rounded-lg border border-border bg-muted/30 p-4 text-xs text-muted-foreground">
+                    Yêu cầu này đã được cư dân nghiệm thu hoàn tất nên không thể thay đổi trạng thái hoặc chi phí.
+                  </div>
+                ) : (
+                  <form onSubmit={handleSaveDispatch} className="space-y-4">
+                    <Field>
+                      <FieldLabel>Trạng thái xử lý</FieldLabel>
+                      <div
+                        role="group"
+                        aria-label="Chọn trạng thái xử lý"
+                        className="grid grid-cols-2 gap-1 rounded-md border border-border bg-muted/60 p-0.5 sm:grid-cols-4"
+                      >
+                        {OPERATOR_STATUS_STEPS.map((step) => {
+                          const selected = status === step.value;
+                          return (
+                            <button
+                              key={step.value}
+                              type="button"
+                              aria-pressed={selected}
+                              onClick={() => setStatus(step.value)}
+                              className={cn(
+                                'rounded-[5px] px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                                selected
+                                  ? 'bg-card text-foreground shadow-xs'
+                                  : 'text-muted-foreground hover:text-foreground',
+                              )}
+                            >
+                              {step.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </Field>
+
+                    <Field>
+                      <FieldLabel htmlFor="detail-assignee">Người phụ trách</FieldLabel>
+                      <NativeSelect
+                        id="detail-assignee"
+                        value={assigneeId}
+                        onChange={(event) => setAssigneeId(event.target.value)}
+                      >
+                        <option value="">Chưa phân công</option>
+                        {SAMPLE_STAFF_ASSIGNEES.map((staff) => (
+                          <option key={staff.id} value={staff.id}>
+                            {staff.name} ({staff.roleLabel})
+                          </option>
+                        ))}
+                      </NativeSelect>
+                    </Field>
+
+                    <Field>
+                      <FieldLabel htmlFor="detail-contractor">Thợ ngoài (nếu có)</FieldLabel>
+                      <Input
+                        id="detail-contractor"
+                        value={externalContractorNote}
+                        onChange={(event) => setExternalContractorNote(event.target.value)}
+                        placeholder="Tên đơn vị / SĐT thợ thuê ngoài"
+                      />
+                    </Field>
+
+                    <div className="space-y-3 border-t border-border pt-4">
+                      <Field>
+                        <FieldLabel>Phân bổ chi phí</FieldLabel>
+                        <div
+                          role="group"
+                          aria-label="Chọn loại phân bổ chi phí"
+                          className="grid grid-cols-3 rounded-md border border-border bg-muted/60 p-0.5"
+                        >
+                          {COST_ALLOCATION_OPTIONS.map((option) => {
+                            const selected = costAllocation === option.value;
+                            return (
+                              <button
+                                key={option.value}
+                                type="button"
+                                aria-pressed={selected}
+                                onClick={() => setCostAllocation(option.value)}
+                                className={cn(
+                                  'rounded-[5px] px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                                  selected
+                                    ? 'bg-card text-foreground shadow-xs'
+                                    : 'text-muted-foreground hover:text-foreground',
+                                )}
+                              >
+                                {option.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {costAllocation === 'expense' && (
+                          <FieldDescription>
+                            Tự động ghi phiếu chi sửa chữa vào sổ quỹ tòa nhà khi lưu.
+                          </FieldDescription>
+                        )}
+                        {costAllocation === 'surcharge' && (
+                          <FieldDescription>
+                            Ghi nhận phụ thu cho kỳ hóa đơn tiếp theo, không sửa hóa đơn đã phát hành.
+                          </FieldDescription>
+                        )}
+                      </Field>
+
+                      {costAllocation !== 'none' && (
+                        <Field>
+                          <FieldLabel htmlFor="detail-cost">Số tiền (VNĐ)</FieldLabel>
+                          <Input
+                            id="detail-cost"
+                            type="number"
+                            min={0}
+                            step={1000}
+                            value={costVndInput}
+                            onChange={(event) => setCostVndInput(event.target.value)}
+                            className="tabular-nums"
+                          />
+                        </Field>
+                      )}
+                    </div>
+
+                    <Field>
+                      <FieldLabel htmlFor="detail-worklog">Ghi chú cập nhật (tùy chọn)</FieldLabel>
+                      <Textarea
+                        id="detail-worklog"
+                        rows={2}
+                        value={workLogNote}
+                        onChange={(event) => setWorkLogNote(event.target.value)}
+                        placeholder="Ghi nhận vật tư đã thay, kết quả kiểm tra..."
+                      />
+                    </Field>
+
+                    {formError && <FieldError>{formError}</FieldError>}
+
+                    <div className="flex justify-end gap-2 pt-1">
+                      <Button type="submit" size="sm">
+                        Lưu cập nhật
+                      </Button>
+                    </div>
+                  </form>
+                )}
+              </TabsContent>
+
+              <TabsContent value="logs" className="mt-4 space-y-4">
+                <ol className="space-y-3 border-l border-border pl-4">
+                  {ticket.workLogs.map((log) => (
+                    <li key={log.id} className="relative text-xs">
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-1.5 -left-[21px] size-2 rounded-full border border-border bg-card"
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-medium text-foreground">{log.actorName}</span>
+                        <span className="text-[11px] text-muted-foreground tabular-nums">
+                          {log.createdAt}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 leading-relaxed text-muted-foreground">{log.note}</p>
+                    </li>
+                  ))}
+                </ol>
+
+                {!isCompleted && (
+                  <form onSubmit={handleAddQuickLog} className="space-y-2 border-t border-border pt-4">
+                    <Field>
+                      <FieldLabel htmlFor="quick-worklog">Thêm ghi chú công việc</FieldLabel>
+                      <div className="flex gap-2">
+                        <Input
+                          id="quick-worklog"
+                          value={quickLogNote}
+                          onChange={(event) => setQuickLogNote(event.target.value)}
+                          placeholder="Ví dụ: Đã hẹn thợ 14:00 kiểm tra lại ống thoát nước..."
+                          className="h-8 text-xs"
+                        />
+                        <Button type="submit" size="sm" variant="outline">
+                          <Send className="size-3.5" aria-hidden="true" />
+                          Ghi
+                        </Button>
+                      </div>
+                    </Field>
+                    {quickLogError && <FieldError>{quickLogError}</FieldError>}
+                  </form>
+                )}
+              </TabsContent>
+            </Tabs>
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      <EvidencePreviewDialog
+        item={previewAttachment}
+        onOpenChange={(isOpen) => {
+          if (!isOpen) setPreviewAttachment(null);
+        }}
+      />
+    </>
+  );
+}

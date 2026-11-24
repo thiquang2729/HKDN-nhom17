@@ -1,2 +1,16 @@
-import {BrowserRouter} from 'react-router-dom';import {PortalRoutes} from '@/ported/routes';import {ToastProvider} from '@/ported/components/toast-provider';
-export function App(){return <ToastProvider><BrowserRouter><PortalRoutes/></BrowserRouter></ToastProvider>;}
+import { BrowserRouter } from 'react-router-dom';
+import { Toaster } from '@/components/ui/toast';
+import { ToastProvider } from '@/ported/components/toast-provider';
+import { PortalRoutes } from '@/ported/routes';
+
+export function App() {
+  return (
+    <Toaster>
+      <ToastProvider>
+        <BrowserRouter>
+          <PortalRoutes />
+        </BrowserRouter>
+      </ToastProvider>
+    </Toaster>
+  );
+}

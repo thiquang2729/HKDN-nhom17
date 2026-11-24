@@ -59,6 +59,16 @@ const ContractsPage = lazy(() =>
     default: m.ContractsPage,
   })),
 );
+const NoticesPage = lazy(() =>
+  import('@/features/admin/pages/notices-page').then((m) => ({
+    default: m.NoticesPage,
+  })),
+);
+const TicketsPage = lazy(() =>
+  import('@/features/admin/pages/tickets-page').then((m) => ({
+    default: m.TicketsPage,
+  })),
+);
 
 export function PortalRoutes() {
   return (
@@ -109,8 +119,8 @@ export function PortalRoutes() {
           <Route path="invoices" element={<InvoicesPage />} />
           <Route path="debts" element={<DebtsPage />} />
           <Route path="cash-ledger" element={<CashLedgerPage />} />
-          <Route path="tickets" element={<AdminModulePlaceholderPage />} />
-          <Route path="notices" element={<AdminModulePlaceholderPage />} />
+          <Route path="tickets" element={<TicketsPage />} />
+          <Route path="notices" element={<NoticesPage />} />
           <Route path="reports" element={<ReportsPage />} />
           <Route path="compliance" element={<AdminModulePlaceholderPage />} />
           <Route
