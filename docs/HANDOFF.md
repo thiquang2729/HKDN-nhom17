@@ -146,3 +146,38 @@ Tài liệu này ghi nhận các phần đã hoàn thành theo quy tắc bàn gi
 ### 4. Lưu ý tích hợp & Bước tiếp theo
 - Khởi động lại `@hkdn/api` (`npm run dev -w @hkdn/api`) để nạp các endpoint mới (`/me/debts`, `/me/resident/debts`, `/me/debts/reminders`, `/me/payment-exceptions`).
 - Tiếp theo: nâng cấp & nối UI thật cho **Sổ quỹ thu chi (`/admin/cash-ledger`)**, **Báo cáo tháng (`/admin/reports`)**, **Đơn giá & Dịch vụ (`/admin/settings`)**, **Ticket (`/admin/tickets`)**, và **Thông báo (`/admin/notices`)**.
+
+---
+
+## 2026-11-24 (Cập nhật 4) — Bên B: Hoàn thiện vertical slice Sổ quỹ thu chi (`FR.09.4.1`)
+
+### 1. Backend module Sổ quỹ thu chi (`apps/api/src/modules/cash-ledger/`)
+- Tách riêng khỏi `payments.routes.ts` thành module độc lập `apps/api/src/modules/cash-ledger/` (`cash-ledger.domain.ts`, `cash-ledger.schemas.ts`, `cash-ledger.routes.ts`, `index.ts`) và mount vào `apps/api/src/portal/app.ts`.
+- **Phân quyền chặt theo `docs/ROLES.md` & `FR.09.4.1`:** toàn bộ endpoint yêu cầu `ledger.manage` (**chỉ `admin` / `landlord`**; `manager` và `resident` bị chặn `403`).
+- **Domain logic (`cash-ledger.domain.ts`):**
+  - `normalizeDirection` (hỗ trợ cả `in`/`out` và `income`/`expense` theo OpenAPI).
+  - `deriveSourceKind` (`payment` | `ticket` | `adjustment` | `manual`), `buildCashLedgerSummary`, `buildMonthlyCashFlowSeries` (chuỗi dòng tiền liên tục ≥ 6 tháng cho biểu đồ).
+  - `buildOffsettingEntrySpec`: tạo đặc tả bút toán bù trừ ngược chiều, chặn số tiền bù trừ vượt quá bút toán gốc (`422`).
+- **API Endpoints (`cash-ledger.routes.ts`):**
+  - `GET /api/v1/me/cash-ledger`: hỗ trợ lọc `direction`, `source`, `from`, `to`, `search`; trả kèm `summary`, `monthlySeries` và `entries`.
+  - `POST /api/v1/me/cash-ledger`: ghi bút toán thu/chi thủ công (append-only, không chạm công nợ hóa đơn), hỗ trợ `Idempotency-Key` (replay `200`, lệch payload `409`), ghi audit `ledger.entry.created`.
+  - `POST /api/v1/me/cash-ledger/:id/adjust`: lập bút toán bù trừ ngược chiều (append-only, giữ nguyên bút toán gốc), hỗ trợ `Idempotency-Key`, ghi audit `ledger.entry.adjusted`.
+  - Chặn tường minh `PUT`/`PATCH`/`DELETE /api/v1/me/cash-ledger/:id` trả `405` để bảo toàn tính append-only.
+- **Gia cố `tickets.routes.ts`:** kiểm tra `sourceTicketId` đã tồn tại trong `CashLedgerEntry` trước khi ghi chi phí sửa chữa để đảm bảo ghi đúng 1 lần theo `FR.09.4.1`.
+
+### 2. Frontend (`/admin/cash-ledger`)
+- Tạo `apps/web/src/features/admin/lib/cash-ledger-api.ts` và nâng cấp `apps/web/src/features/admin/components/cash-entry-dialog.tsx` hỗ trợ `liveMode` + `Idempotency-Key` + `<Spinner />`.
+- Nối `apps/web/src/features/admin/pages/cash-ledger-page.tsx` sang `/api/v1/me/cash-ledger` khi đã đăng nhập (giữ fallback preview khi chưa đăng nhập):
+  - Hiển thị `<Skeleton />` lúc tải, nút **Tải lại**, ô tìm kiếm, biểu đồ cột 6 tháng từ `monthlySeries` thật, `<Badge variant="outline">` phân loại nguồn (`Hóa đơn`, `Sửa chữa`, `Bù trừ`, `Thủ công`).
+  - Bổ sung thao tác **Bù trừ** trên từng dòng gọi `POST /me/cash-ledger/:id/adjust` kèm `Idempotency-Key` và `<Spinner />`.
+  - Chuyển toàn bộ thông báo sang `toast.add(...)` (bỏ `InlineActionFeedback`).
+
+### 3. Kiểm thử đã chạy
+- `npm run typecheck -w @hkdn/api` & `npm run build -w @hkdn/api`: **Pass**
+- `npm test -w @hkdn/api` (`vitest run`): **Pass — 11/11 test files, 54/54 tests** (bổ sung `cash-ledger.domain.test.ts`, `cash-ledger.routes.test.ts`).
+- `npm run typecheck -w @hkdn/web` & `npm run build -w @hkdn/web`: **Pass**
+- `npx eslint` trên toàn bộ 12 file tạo/sửa: **Pass (0 lỗi)**.
+
+### 4. Lưu ý tích hợp & Bước tiếp theo
+- Khởi động lại `@hkdn/api` (`npm run dev -w @hkdn/api`) để nạp module `/me/cash-ledger` và `/me/cash-ledger/:id/adjust`.
+- Tiếp theo: nâng cấp & nối UI thật cho **Báo cáo tháng (`/admin/reports`)**, **Đơn giá & Dịch vụ (`/admin/settings`)**, **Ticket (`/admin/tickets`)**, và **Thông báo (`/admin/notices`)**.

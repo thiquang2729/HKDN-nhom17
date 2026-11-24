@@ -124,27 +124,33 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
         include: ticketInclude,
       });
 
-      // Push repair expense to CashLedgerEntry when allocated as 'expense' and cost > 0
+      // Push repair expense to CashLedgerEntry exactly once when allocated as 'expense' and cost > 0
       if (
         nextAllocation === 'expense' &&
         nextCostVnd > 0 &&
         existing.costAllocation !== 'expense'
       ) {
-        await tx.cashLedgerEntry.create({
-          data: {
-            tenantId: ctx.tenantId,
-            direction: 'out',
-            category: 'Chi phí sửa chữa',
-            description: `Chi sửa chữa ${existing.ticketNumber} — Phòng ${existing.room.code}`,
-            detail: existing.title,
-            amountVnd: new Prisma.Decimal(nextCostVnd),
-            actorId: ctx.user.id,
-            actorName: ctx.user.displayName,
-            channelLabel: 'Chi vận hành',
-            evidenceCode: existing.ticketNumber,
-            sourceTicketId: existing.id,
-          },
+        const alreadyPosted = await tx.cashLedgerEntry.findFirst({
+          where: { tenantId: ctx.tenantId, sourceTicketId: existing.id },
+          select: { id: true },
         });
+        if (!alreadyPosted) {
+          await tx.cashLedgerEntry.create({
+            data: {
+              tenantId: ctx.tenantId,
+              direction: 'out',
+              category: 'Chi phí sửa chữa',
+              description: `Chi sửa chữa ${existing.ticketNumber} — Phòng ${existing.room.code}`,
+              detail: existing.title,
+              amountVnd: new Prisma.Decimal(nextCostVnd),
+              actorId: ctx.user.id,
+              actorName: ctx.user.displayName,
+              channelLabel: 'Chi vận hành',
+              evidenceCode: existing.ticketNumber,
+              sourceTicketId: existing.id,
+            },
+          });
+        }
       }
 
       await audit(tx, ctx, 'tickets.updated', id);

@@ -5,7 +5,6 @@ import { uuid } from '../../portal/validation.js';
 import { buildInvoiceEtag } from '../billing/billing.domain.js';
 import { allocatePayment } from './payments.domain.js';
 import {
-  createCashEntrySchema,
   recordPaymentSchema,
   resolveExcessSchema,
 } from './payments.schemas.js';
@@ -217,84 +216,6 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
       };
     });
     res.json({ data });
-  });
-
-  // Cash Ledger (Admin-only)
-  router.get('/me/cash-ledger', async (req, res) => {
-    const ctx = await context(req, 'ledger.manage');
-    const entries = await db.cashLedgerEntry.findMany({
-      where: { tenantId: ctx.tenantId },
-      orderBy: [{ occurredAt: 'desc' }, { createdAt: 'desc' }],
-    });
-    const totalInVnd = entries
-      .filter((e) => e.direction === 'in')
-      .reduce((sum, e) => sum + Number(e.amountVnd), 0);
-    const totalOutVnd = entries
-      .filter((e) => e.direction === 'out')
-      .reduce((sum, e) => sum + Number(e.amountVnd), 0);
-
-    res.json({
-      data: {
-        summary: {
-          totalInVnd,
-          totalOutVnd,
-          netCashVnd: totalInVnd - totalOutVnd,
-        },
-        entries: entries.map((e) => ({
-          id: e.id,
-          occurredAt: e.occurredAt.toISOString(),
-          direction: e.direction,
-          category: e.category,
-          description: e.description,
-          detail: e.detail,
-          amountVnd: Number(e.amountVnd),
-          actorName: e.actorName,
-          channelLabel: e.channelLabel,
-          evidenceCode: e.evidenceCode,
-          evidenceFileName: e.evidenceFileName,
-          evidencePreviewUrl: e.evidenceDataUrl,
-          sourceInvoiceId: e.sourceInvoiceId,
-          sourcePaymentId: e.sourcePaymentId,
-          sourceTicketId: e.sourceTicketId,
-        })),
-      },
-    });
-  });
-
-  router.post('/me/cash-ledger', async (req, res) => {
-    const input = createCashEntrySchema.parse(req.body);
-    const data = await mutate(req, 'ledger.manage', async (tx, ctx) => {
-      const entry = await tx.cashLedgerEntry.create({
-        data: {
-          tenantId: ctx.tenantId,
-          occurredAt: input.occurredAt ? new Date(input.occurredAt) : new Date(),
-          direction: input.direction,
-          category: input.category,
-          description: input.description,
-          detail: input.detail ?? null,
-          amountVnd: new Prisma.Decimal(input.amountVnd),
-          actorId: ctx.user.id,
-          actorName: ctx.user.displayName,
-          channelLabel: input.channelLabel,
-          evidenceCode: input.evidenceCode,
-          evidenceFileName: input.evidenceFileName ?? null,
-          evidenceDataUrl: input.evidenceDataUrl ?? null,
-        },
-      });
-      await audit(tx, ctx, 'ledger.entry.created', entry.id);
-      return entry;
-    });
-    res.status(201).json({
-      data: {
-        id: data.id,
-        occurredAt: data.occurredAt.toISOString(),
-        direction: data.direction,
-        category: data.category,
-        description: data.description,
-        amountVnd: Number(data.amountVnd),
-        evidenceCode: data.evidenceCode,
-      },
-    });
   });
 
   // Monthly Reports (Admin-only, FR.07.1.1 — owned by Person B per updated TWO_DEVELOPER_PLAN)

@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/ui/native-select';
+import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import {
   EvidenceUploadField,
@@ -28,6 +29,7 @@ import {
   getActorDisplayName,
   useAdminSampleStore,
 } from '@/features/admin/data/admin-sample-store';
+import { createCashLedgerEntryApi } from '@/features/admin/lib/cash-ledger-api';
 import {
   formatVnd,
   formatVndInWords,
@@ -37,7 +39,9 @@ import {
 interface CashEntryDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  liveMode?: boolean | undefined;
   onSaved?: (message: string) => void;
+  onSavedLive?: (message: string) => void;
 }
 
 const INCOME_CATEGORIES = [
@@ -56,7 +60,9 @@ const EXPENSE_CATEGORIES = [
 export function CashEntryDialog({
   open,
   onOpenChange,
+  liveMode = false,
   onSaved,
+  onSavedLive,
 }: CashEntryDialogProps) {
   const { recordCashEntry } = useAdminSampleStore();
 
@@ -67,6 +73,8 @@ export function CashEntryDialog({
   const [note, setNote] = React.useState('');
   const [evidence, setEvidence] = React.useState<EvidenceAttachmentValue | null>(null);
   const [formError, setFormError] = React.useState<string | null>(null);
+  const [submitting, setSubmitting] = React.useState(false);
+  const idempotencyKeyRef = React.useRef<string>('');
 
   React.useEffect(() => {
     if (!open) return;
@@ -77,6 +85,8 @@ export function CashEntryDialog({
     setNote('');
     setEvidence(null);
     setFormError(null);
+    setSubmitting(false);
+    idempotencyKeyRef.current = `cash_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   }, [open]);
 
   const handleDirectionChange = (nextDirection: 'income' | 'expense') => {
@@ -97,7 +107,7 @@ export function CashEntryDialog({
   const categoryOptions =
     direction === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setFormError(null);
 
@@ -106,12 +116,60 @@ export function CashEntryDialog({
       return;
     }
 
+    const trimmedNote = note.trim();
+    if (trimmedNote.length < 3) {
+      setFormError('Vui lòng nhập nội dung / lý do chi tiết (tối thiểu 3 ký tự).');
+      return;
+    }
+
+    if (liveMode) {
+      setSubmitting(true);
+      try {
+        const parsedDate = occurredAt ? new Date(occurredAt) : new Date();
+        const isoOccurredAt = Number.isNaN(parsedDate.getTime())
+          ? new Date().toISOString()
+          : parsedDate.toISOString();
+        const fallbackCode = `${direction === 'income' ? 'PT_QUY' : 'PC_QUY'}_${String(Date.now()).slice(-6)}`;
+        const isAllowedDataUrl =
+          evidence?.previewUrl &&
+          /^data:(image\/(jpeg|png|webp)|application\/pdf);base64,/.test(evidence.previewUrl);
+
+        await createCashLedgerEntryApi(
+          {
+            direction,
+            category,
+            description: trimmedNote.slice(0, 255),
+            detail: category,
+            amountVnd: amountNumber,
+            occurredAt: isoOccurredAt,
+            channelLabel: direction === 'income' ? 'Thu ngoài hóa đơn' : 'Chi vận hành',
+            evidenceCode: evidence?.evidenceCode?.trim() || fallbackCode,
+            ...(evidence?.fileName ? { evidenceFileName: evidence.fileName } : {}),
+            ...(isAllowedDataUrl ? { evidenceDataUrl: evidence.previewUrl } : {}),
+          },
+          idempotencyKeyRef.current,
+        );
+
+        onSavedLive?.(
+          `Đã ghi nhận bút toán ${direction === 'income' ? 'thu' : 'chi'} ${formatVnd(amountNumber)} vào sổ quỹ.`,
+        );
+        onOpenChange(false);
+      } catch (err) {
+        setFormError(
+          err instanceof Error ? err.message : 'Không thể ghi nhận bút toán sổ quỹ.',
+        );
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     const result = recordCashEntry({
       direction,
       category,
       amountVnd: amountNumber,
       occurredAt,
-      note,
+      note: trimmedNote,
       evidenceCode: evidence?.evidenceCode,
       evidenceFileName: evidence?.fileName,
       evidencePreviewUrl: evidence?.previewUrl,
@@ -184,7 +242,7 @@ export function CashEntryDialog({
                   id="ce-amount"
                   type="number"
                   min="1"
-                  step="1000"
+                  step="1"
                   placeholder="1500000"
                   value={amountText}
                   onChange={(e) => setAmountText(e.target.value)}
@@ -256,10 +314,18 @@ export function CashEntryDialog({
         {formError && <FieldError>{formError}</FieldError>}
 
         <DialogFooter className="border-t border-border pt-4">
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+          <Button
+            type="button"
+            variant="outline"
+            isDisabled={submitting}
+            onClick={() => onOpenChange(false)}
+          >
             Hủy
           </Button>
-          <Button type="submit">Xác nhận ghi sổ quỹ</Button>
+          <Button type="submit" isDisabled={submitting}>
+            {submitting && <Spinner data-icon="inline-start" aria-hidden="true" />}
+            Xác nhận ghi sổ quỹ
+          </Button>
         </DialogFooter>
       </form>
     </Dialog>

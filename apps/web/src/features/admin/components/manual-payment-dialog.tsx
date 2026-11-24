@@ -327,7 +327,7 @@ export function ManualPaymentDialog({
                     id="mp-amount"
                     type="number"
                     min="1"
-                    step="1000"
+                    step="1"
                     placeholder="Nhập số tiền cần thu"
                     value={amountText}
                     onChange={(e) => setAmountText(e.target.value)}

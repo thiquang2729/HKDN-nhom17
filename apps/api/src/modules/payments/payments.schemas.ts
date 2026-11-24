@@ -24,22 +24,3 @@ export const resolveExcessSchema = z
     note: z.string().trim().min(3).max(500),
   })
   .strict();
-
-export const createCashEntrySchema = z
-  .object({
-    direction: z.enum(['in', 'out']),
-    category: z.string().trim().min(2).max(80),
-    description: z.string().trim().min(2).max(255),
-    detail: z.string().trim().max(500).optional(),
-    amountVnd: z.number().int().positive().max(1_000_000_000_000),
-    occurredAt: z.string().datetime().optional(),
-    channelLabel: z.string().trim().min(2).max(60),
-    evidenceCode: z.string().trim().min(2).max(64),
-    evidenceFileName: z.string().trim().max(255).optional(),
-    evidenceDataUrl: z
-      .string()
-      .max(1_500_000)
-      .regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/)
-      .optional(),
-  })
-  .strict();
