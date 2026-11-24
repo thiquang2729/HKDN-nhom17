@@ -82,6 +82,7 @@ model Resident {
   invoices Invoice[]
   debtReminders DebtReminder[]
   tickets Ticket[]
+  noticeRecipients NoticeRecipient[]
   @@unique([tenantId,userId])
   @@unique([tenantId,nationalIdHash])
   @@unique([id,tenantId])
@@ -403,18 +404,69 @@ model Notice {
   tenantId String @db.Char(36)
   title String @db.VarChar(200)
   body String @db.Text
+  importance String @default("normal") @db.VarChar(20)
   targetScope String @default("all_residents") @db.VarChar(30)
   targetFilter String? @db.VarChar(500)
-  status String @default("published") @db.VarChar(20)
+  status String @default("draft") @db.VarChar(20)
   revision Int @default(1)
   publishedById String @db.Char(36)
   publishedByName String @db.VarChar(120)
-  publishedAt DateTime @default(now())
+  createdAt DateTime @default(now())
+  publishedAt DateTime?
+  visibleFrom DateTime?
+  expiresAt DateTime?
   updatedAt DateTime @updatedAt
   withdrawnAt DateTime?
+  withdrawnById String? @db.Char(36)
+  withdrawnByName String? @db.VarChar(120)
+  withdrawalReason String? @db.VarChar(500)
   tenant Organization @relation(fields:[tenantId], references:[id])
   reads NoticeRead[]
+  recipients NoticeRecipient[]
+  attachments NoticeAttachment[]
+  revisions NoticeRevision[]
   @@index([tenantId, status, publishedAt])
+  @@index([tenantId, status, expiresAt])
+}
+
+model NoticeRecipient {
+  id String @id @default(uuid()) @db.Char(36)
+  noticeId String @db.Char(36)
+  residentId String @db.Char(36)
+  createdAt DateTime @default(now())
+  notice Notice @relation(fields:[noticeId], references:[id], onDelete: Cascade)
+  resident Resident @relation(fields:[residentId], references:[id], onDelete: Cascade)
+  @@unique([noticeId, residentId])
+  @@index([residentId])
+}
+
+model NoticeAttachment {
+  id String @id @default(uuid()) @db.Char(36)
+  noticeId String @db.Char(36)
+  evidenceCode String @db.VarChar(64)
+  fileName String @db.VarChar(255)
+  dataUrl String? @db.MediumText
+  byteSize Int?
+  createdAt DateTime @default(now())
+  notice Notice @relation(fields:[noticeId], references:[id], onDelete: Cascade)
+  @@index([noticeId])
+}
+
+model NoticeRevision {
+  id String @id @default(uuid()) @db.Char(36)
+  noticeId String @db.Char(36)
+  version Int
+  title String @db.VarChar(200)
+  body String @db.Text
+  importance String @db.VarChar(20)
+  targetScope String @db.VarChar(30)
+  changeNote String @db.VarChar(500)
+  actorId String @db.Char(36)
+  actorName String @db.VarChar(120)
+  occurredAt DateTime @default(now())
+  notice Notice @relation(fields:[noticeId], references:[id], onDelete: Cascade)
+  @@unique([noticeId, version])
+  @@index([noticeId, occurredAt])
 }
 
 model NoticeRead {

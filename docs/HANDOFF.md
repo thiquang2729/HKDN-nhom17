@@ -181,3 +181,45 @@ Tài liệu này ghi nhận các phần đã hoàn thành theo quy tắc bàn gi
 ### 4. Lưu ý tích hợp & Bước tiếp theo
 - Khởi động lại `@hkdn/api` (`npm run dev -w @hkdn/api`) để nạp module `/me/cash-ledger` và `/me/cash-ledger/:id/adjust`.
 - Tiếp theo: nâng cấp & nối UI thật cho **Báo cáo tháng (`/admin/reports`)**, **Đơn giá & Dịch vụ (`/admin/settings`)**, **Ticket (`/admin/tickets`)**, và **Thông báo (`/admin/notices`)**.
+
+---
+
+## 2026-11-24 (Cập nhật 5) — Bên B: Hoàn thiện vertical slice Thông báo & Bảng tin (`FR.06.1.1` + `FR.06.2.1`)
+
+### 1. Database Schema & Migration (`database/schema.prisma`, `database/migrations/202611240002_notices_full_lifecycle/`)
+- Mở rộng bảng `Notice`: bổ sung `importance` (`normal` | `emergency`), `createdAt`, `withdrawnById`, `withdrawnByName`, `withdrawalReason`; đổi `status` mặc định sang `draft` và `publishedAt` cho phép `NULL` khi là bản nháp.
+- Thêm 3 bảng mới chuẩn hóa vòng đời thông báo:
+  - `NoticeRecipient`: gán danh sách cư dân mục tiêu khi `targetScope = 'selected_residents'` (`@@unique([noticeId, residentId])`).
+  - `NoticeAttachment`: lưu tệp đính kèm (`evidenceCode`, `fileName`, `dataUrl`, `byteSize`).
+  - `NoticeRevision`: lưu snapshot từng phiên bản phát hành/chỉnh sửa (`version`, `title`, `body`, `importance`, `targetScope`, `changeNote`, `actorId`, `actorName`, `occurredAt`).
+- Đã chạy `npm run db:validate` (**Pass**) và `npm run db:migrate` áp dụng thành công migration `202611240002_notices_full_lifecycle` và `202611240003_notice_schedule_window` (`visibleFrom`, `expiresAt` + index) vào MySQL `hkdn_db`.
+
+### 2. Backend module Thông báo (`apps/api/src/modules/communications/`)
+- Bổ sung `communications.domain.ts` (pure logic): `matchesNoticeTarget`, các guard vòng đời (`canEditNotice`, `canPublishNotice`, `canWithdrawNotice`, `canDeleteDraftNotice`), kiểm tra khung lịch hiển thị/hết hạn (`isNoticeVisibleToResidentAt`, `isNoticeExpiredAt`), `buildNoticeRecipientsReadList`, `summarizeNotices`, `sortResidentNoticesNewestFirst`.
+- **Hẹn lịch hiển thị & tự động thu hồi:** hỗ trợ `visibleFrom` (ẩn trên bảng tin cư dân cho tới khi đến giờ bắt đầu) và `expiresAt` (tự động chuyển `status = 'withdrawn'`, `withdrawnByName = 'Hệ thống (tự động)'`, ghi audit `notices.auto_withdrawn` khi đến thời điểm hết hạn).
+- Nâng cấp `communications.schemas.ts` & `communications.routes.ts` theo `FR.06.1.1`, `FR.06.2.1` và `docs/ROLES.md` (**Admin & Manager** có `notices.read`/`notices.manage`; **Resident** bị chặn `403` ở API quản trị và chỉ gọi `/me/resident/notices*`):
+  - `GET /api/v1/me/notices`: lọc `status`, `importance`, `search`; trả kèm `summary` và `residentDirectory` (cư dân đang hoạt động + phòng/tầng hiện tại).
+  - `GET /api/v1/me/notices/:id`: chi tiết thông báo kèm tiến độ đọc theo từng cư dân, tệp đính kèm và lịch sử phiên bản.
+  - `POST /api/v1/me/notices`: tạo bản nháp (`publishImmediately: false`) hoặc phát hành ngay (`publishImmediately: true`); kiểm tra danh sách cư dân mục tiêu thuộc đúng cơ sở, ghi `NoticeRevision` v1, tạo `OutboxJob` (`notice_delivery`) và ghi audit.
+  - `POST /api/v1/me/notices/:id/publish`: phát hành bản nháp (chặn `409` nếu không phải `draft`), tạo revision v1 + `OutboxJob` + audit `notices.published`.
+  - `PATCH /api/v1/me/notices/:id`: sửa bản nháp (giữ nguyên version) hoặc chỉnh sửa thông báo đã phát hành (tăng `revision`, lưu snapshot `NoticeRevision` kèm `changeNote`, đẩy `OutboxJob` mới); chặn `409` nếu đã thu hồi.
+  - `POST /api/v1/me/notices/:id/withdraw`: thu hồi thông báo đang phát hành kèm lý do bắt buộc (`reason` >= 3 ký tự), ghi `withdrawnAt`/`withdrawnByName`/`withdrawalReason` + audit `notices.withdrawn`.
+  - `DELETE /api/v1/me/notices/:id`: chỉ cho phép xóa bản nháp chưa có lịch sử phiên bản/lượt đọc (`409` với thông báo đã phát hành/thu hồi).
+  - `GET /api/v1/me/resident/notices`, `GET /api/v1/me/resident/notices/:id`, `POST /api/v1/me/resident/notices/:id/read`: chỉ trả thông báo `published` khớp phạm vi người nhận (ẩn nháp/thu hồi/thông báo của cư dân khác trả `404`), xếp mới nhất, kèm `unreadCount`, giữ nguyên `readAt` lần đọc đầu tiên (idempotent).
+
+### 3. Frontend (`/admin/notices`)
+- Tạo `apps/web/src/features/admin/lib/notices-api.ts` nối toàn bộ thao tác CRUD, phát hành, chỉnh sửa phiên bản, thu hồi, xóa nháp sang `/api/v1/me/notices`.
+- Nâng cấp `apps/web/src/features/admin/components/notice-composer-dialog.tsx`: nhận `residentDirectory` thật từ API (thay `SAMPLE_RESIDENT_DIRECTORY`), thêm công tắc `<Switch />` **Hẹn lịch hiển thị & tự thu hồi** (chọn ngày giờ bắt đầu hiện và ngày giờ hết hạn tự thu hồi), hiển thị `<Spinner />` khi lưu nháp / phát hành / lưu phiên bản mới.
+- Hiển thị badge lịch (`Hẹn ...`, `Hết ...`) trên bảng `notices-page.tsx` và dòng **Lịch hiển thị** trong `notice-detail-sheet.tsx`.
+- Nối `apps/web/src/features/admin/pages/notices-page.tsx` sang API thật: bỏ `<SampleDataNotice />` và `useAdminSampleStore()`, bổ sung `<Skeleton />` lúc tải, trạng thái lỗi kèm nút **Thử lại**, nút **Làm mới**, `<Spinner />` khi thu hồi và phản hồi bằng `toast.add(...)`.
+
+### 4. Kiểm thử đã chạy
+- `npm run db:validate` & `npm run db:migrate`: **Pass**
+- `npm run typecheck -w @hkdn/api` & `npm run build -w @hkdn/api`: **Pass**
+- `npm test -w @hkdn/api` (`vitest run`): **Pass — 13/13 test files, 63/63 tests** (bổ sung `communications.domain.test.ts`, `communications.routes.test.ts` gồm test lịch hiển thị và tự động thu hồi).
+- `npm run typecheck -w @hkdn/web` & `npm run build -w @hkdn/web`: **Pass**
+- `npx eslint` trên toàn bộ 3 file frontend tạo/sửa: **Pass (0 lỗi)**.
+
+### 5. Lưu ý tích hợp & Bước tiếp theo
+- **Khởi động lại server API** (`npm run dev -w @hkdn/api`) để nạp Prisma Client mới (schema đã mở rộng 3 bảng `NoticeRecipient`, `NoticeAttachment`, `NoticeRevision`) và các endpoint mới. Nếu trước đó bị khóa file DLL trên Windows khi chạy `prisma generate`, chạy lại `npm run db:generate` sau khi dừng `npm run dev` rồi khởi động lại.
+- Tiếp theo: nối mục bảng tin ở cổng cư dân (`/resident`) sang `/me/resident/notices`, và tiếp tục các slice còn lại: **Báo cáo tháng (`/admin/reports`)**, **Đơn giá & Dịch vụ (`/admin/settings`)**, **Ticket (`/admin/tickets`)**.

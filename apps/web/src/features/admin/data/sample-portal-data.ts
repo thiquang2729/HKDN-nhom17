@@ -1463,6 +1463,10 @@ export interface NoticeSampleItem {
   createdAt: string;
   updatedAt: string;
   publishedAt: string | null;
+  visibleFrom?: string | null | undefined;
+  expiresAt?: string | null | undefined;
+  visibleFromLabel?: string | null | undefined;
+  expiresAtLabel?: string | null | undefined;
   withdrawnAt: string | null;
   withdrawnBy?: string | undefined;
   withdrawalReason?: string | undefined;

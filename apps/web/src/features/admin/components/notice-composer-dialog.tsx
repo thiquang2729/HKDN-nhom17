@@ -1,6 +1,7 @@
 import * as React from 'react';
-import { Check, Save, Search, Send } from 'lucide-react';
+import { CalendarClock, Check, Save, Search, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { DateTimePicker } from '@/components/ui/date-picker';
 import {
   Dialog,
   DialogDescription,
@@ -13,43 +14,68 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import {
   EvidenceUploadField,
   type EvidenceAttachmentValue,
 } from '@/features/admin/components/evidence-upload-field';
-import {
-  getActorDisplayName,
-  useAdminSampleStore,
-} from '@/features/admin/data/admin-sample-store';
-import {
-  SAMPLE_RESIDENT_DIRECTORY,
-  type NoticeAttachmentItem,
-  type NoticeAudience,
-  type NoticeImportance,
-  type NoticeSampleItem,
+import type {
+  NoticeAudience,
+  NoticeImportance,
+  NoticeResidentDirectoryItem,
+  NoticeSampleItem,
 } from '@/features/admin/data/sample-portal-data';
-import type { AdminPortalRole } from '@/features/admin/navigation/admin-navigation';
+import {
+  createNoticeApi,
+  reviseNoticeApi,
+} from '@/features/admin/lib/notices-api';
 import { cn } from '@/lib/utils';
 
 interface NoticeComposerDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  role: AdminPortalRole;
   editingNotice: NoticeSampleItem | null;
+  residentDirectory: readonly NoticeResidentDirectoryItem[];
   onSaved: (notice: NoticeSampleItem, message: string) => void;
+}
+
+function toDateTimeLocalValue(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
+    date.getHours(),
+  )}:${pad(date.getMinutes())}`;
+}
+
+function defaultScheduleRange(): { start: string; end: string } {
+  const now = new Date();
+  now.setSeconds(0, 0);
+  const end = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+  return {
+    start: toDateTimeLocalValue(now.toISOString()),
+    end: toDateTimeLocalValue(end.toISOString()),
+  };
+}
+
+function fromDateTimeLocalValue(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const date = new Date(trimmed);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString();
 }
 
 export function NoticeComposerDialog({
   open,
   onOpenChange,
-  role,
   editingNotice,
+  residentDirectory,
   onSaved,
 }: NoticeComposerDialogProps) {
-  const { createNotice, reviseNotice } = useAdminSampleStore();
-
   const isEditing = editingNotice !== null;
   const isRevisingPublished = editingNotice?.status === 'published';
 
@@ -61,7 +87,11 @@ export function NoticeComposerDialog({
   const [residentSearch, setResidentSearch] = React.useState('');
   const [attachment, setAttachment] = React.useState<EvidenceAttachmentValue | null>(null);
   const [changeNote, setChangeNote] = React.useState('');
+  const [scheduleEnabled, setScheduleEnabled] = React.useState(false);
+  const [visibleFromLocal, setVisibleFromLocal] = React.useState('');
+  const [expiresAtLocal, setExpiresAtLocal] = React.useState('');
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
+  const [submittingMode, setSubmittingMode] = React.useState<'draft' | 'publish' | null>(null);
 
   React.useEffect(() => {
     if (!open) return;
@@ -88,6 +118,10 @@ export function NoticeComposerDialog({
             }
           : null,
       );
+      const hasSchedule = Boolean(editingNotice.visibleFrom || editingNotice.expiresAt);
+      setScheduleEnabled(hasSchedule);
+      setVisibleFromLocal(toDateTimeLocalValue(editingNotice.visibleFrom));
+      setExpiresAtLocal(toDateTimeLocalValue(editingNotice.expiresAt));
     } else {
       setTitle('');
       setBody('');
@@ -95,19 +129,22 @@ export function NoticeComposerDialog({
       setAudience('all_residents');
       setSelectedResidentIds([]);
       setAttachment(null);
+      setScheduleEnabled(false);
+      setVisibleFromLocal('');
+      setExpiresAtLocal('');
     }
   }, [open, editingNotice]);
 
   const filteredResidents = React.useMemo(() => {
     const query = residentSearch.trim().toLowerCase();
-    if (!query) return SAMPLE_RESIDENT_DIRECTORY;
-    return SAMPLE_RESIDENT_DIRECTORY.filter(
+    if (!query) return residentDirectory;
+    return residentDirectory.filter(
       (item) =>
         item.roomCode.toLowerCase().includes(query) ||
         item.fullName.toLowerCase().includes(query) ||
         item.floorName.toLowerCase().includes(query),
     );
-  }, [residentSearch]);
+  }, [residentSearch, residentDirectory]);
 
   const toggleResident = (residentId: string) => {
     setSelectedResidentIds((prev) =>
@@ -117,75 +154,113 @@ export function NoticeComposerDialog({
     );
   };
 
-  const buildAttachments = (): NoticeAttachmentItem[] => {
+  const buildAttachmentsPayload = () => {
     if (!attachment) return [];
     return [
       {
-        id: editingNotice?.attachments[0]?.id ?? `att-${Date.now()}`,
         evidenceCode: attachment.evidenceCode,
         fileName: attachment.fileName ?? `${attachment.evidenceCode}.pdf`,
-        previewUrl: attachment.previewUrl,
-        byteSize: attachment.byteSize,
+        dataUrl: attachment.previewUrl ?? null,
+        byteSize: attachment.byteSize ?? null,
       },
     ];
   };
 
-  const handleSave = (publishImmediately: boolean) => {
+  const handleSave = async (publishImmediately: boolean) => {
+    if (submittingMode !== null) return;
     setErrorMessage(null);
-    const actorName = getActorDisplayName(role);
-    const attachments = buildAttachments();
 
-    if (editingNotice) {
-      const result = reviseNotice(editingNotice.id, {
-        title,
-        body,
-        importance,
-        audience,
-        residentIds: selectedResidentIds,
-        attachments,
-        changeNote: isRevisingPublished ? changeNote : undefined,
-        actorName,
-      });
-      if (!result.ok) {
-        setErrorMessage(result.error);
+    const trimmedTitle = title.trim();
+    const trimmedBody = body.trim();
+    if (trimmedTitle.length < 3) {
+      setErrorMessage('Tiêu đề cần ít nhất 3 ký tự.');
+      return;
+    }
+    if (trimmedBody.length < 5) {
+      setErrorMessage('Nội dung cần ít nhất 5 ký tự.');
+      return;
+    }
+    if (audience === 'selected_residents' && selectedResidentIds.length === 0) {
+      setErrorMessage('Vui lòng chọn ít nhất một cư dân nhận thông báo.');
+      return;
+    }
+
+    const visibleFrom = scheduleEnabled ? fromDateTimeLocalValue(visibleFromLocal) : null;
+    const expiresAt = scheduleEnabled ? fromDateTimeLocalValue(expiresAtLocal) : null;
+
+    if (scheduleEnabled && !visibleFrom && !expiresAt) {
+      setErrorMessage('Vui lòng chọn ít nhất ngày bắt đầu hiển thị hoặc ngày hết hạn.');
+      return;
+    }
+    if (visibleFrom && expiresAt && Date.parse(expiresAt) <= Date.parse(visibleFrom)) {
+      setErrorMessage('Thời điểm hết hạn phải sau thời điểm bắt đầu hiển thị.');
+      return;
+    }
+    if (
+      (publishImmediately || isRevisingPublished) &&
+      expiresAt &&
+      Date.parse(expiresAt) <= Date.now()
+    ) {
+      setErrorMessage('Thời điểm hết hạn phải ở tương lai.');
+      return;
+    }
+
+    const attachments = buildAttachmentsPayload();
+    setSubmittingMode(publishImmediately ? 'publish' : 'draft');
+
+    try {
+      if (editingNotice) {
+        const updated = await reviseNoticeApi(editingNotice.id, {
+          title: trimmedTitle,
+          body: trimmedBody,
+          importance,
+          targetScope: audience,
+          residentIds: audience === 'selected_residents' ? selectedResidentIds : [],
+          attachments,
+          changeNote: isRevisingPublished ? changeNote.trim() || undefined : undefined,
+          visibleFrom,
+          expiresAt,
+        });
+        onOpenChange(false);
+        onSaved(
+          updated,
+          isRevisingPublished
+            ? `Đã cập nhật "${updated.title}" lên v${updated.version}.`
+            : `Đã lưu bản nháp "${updated.title}".`,
+        );
         return;
       }
+
+      const created = await createNoticeApi({
+        title: trimmedTitle,
+        body: trimmedBody,
+        importance,
+        targetScope: audience,
+        residentIds: audience === 'selected_residents' ? selectedResidentIds : [],
+        attachments,
+        publishImmediately,
+        visibleFrom,
+        expiresAt,
+      });
       onOpenChange(false);
       onSaved(
-        result.data,
-        isRevisingPublished
-          ? `Đã cập nhật "${result.data.title}" lên v${result.data.version}.`
-          : `Đã lưu bản nháp "${result.data.title}".`,
+        created,
+        publishImmediately
+          ? `Đã phát hành "${created.title}" tới ${created.recipients.length} cư dân.`
+          : `Đã lưu bản nháp "${created.title}".`,
       );
-      return;
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Không thể lưu thông báo.',
+      );
+    } finally {
+      setSubmittingMode(null);
     }
-
-    const result = createNotice({
-      title,
-      body,
-      importance,
-      audience,
-      residentIds: selectedResidentIds,
-      attachments,
-      publishImmediately,
-      actorName,
-    });
-    if (!result.ok) {
-      setErrorMessage(result.error);
-      return;
-    }
-    onOpenChange(false);
-    onSaved(
-      result.data,
-      publishImmediately
-        ? `Đã phát hành "${result.data.title}" tới ${result.data.recipients.length} cư dân.`
-        : `Đã lưu bản nháp "${result.data.title}".`,
-    );
   };
 
   const handleFormSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    handleSave(!isEditing);
+    void handleSave(!isEditing);
   };
 
   return (
@@ -243,7 +318,7 @@ export function NoticeComposerDialog({
                 )}
               >
                 <RadioGroupItem id="audience-all" value="all_residents" />
-                <span>Tất cả ({SAMPLE_RESIDENT_DIRECTORY.length})</span>
+                <span>Tất cả ({residentDirectory.length})</span>
               </Label>
 
               <Label
@@ -318,13 +393,13 @@ export function NoticeComposerDialog({
                 size="xs"
                 onClick={() =>
                   setSelectedResidentIds(
-                    selectedResidentIds.length === SAMPLE_RESIDENT_DIRECTORY.length
+                    selectedResidentIds.length === residentDirectory.length
                       ? []
-                      : SAMPLE_RESIDENT_DIRECTORY.map((item) => item.id),
+                      : residentDirectory.map((item) => item.id),
                   )
                 }
               >
-                {selectedResidentIds.length === SAMPLE_RESIDENT_DIRECTORY.length
+                {selectedResidentIds.length === residentDirectory.length
                   ? 'Bỏ chọn'
                   : 'Chọn hết'}
               </Button>
@@ -389,6 +464,63 @@ export function NoticeComposerDialog({
           />
         </Field>
 
+        <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-3">
+          <div className="flex items-center justify-between gap-3">
+            <Label
+              htmlFor="notice-schedule-toggle"
+              className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground"
+            >
+              <CalendarClock className="size-3.5 text-muted-foreground" aria-hidden="true" />
+              <span>Hẹn lịch hiển thị &amp; tự thu hồi</span>
+            </Label>
+            <Switch
+              id="notice-schedule-toggle"
+              size="sm"
+              checked={scheduleEnabled}
+              onCheckedChange={(checked) => {
+                setScheduleEnabled(checked);
+                if (checked) {
+                  if (!visibleFromLocal && !expiresAtLocal) {
+                    const defaults = defaultScheduleRange();
+                    setVisibleFromLocal(defaults.start);
+                    setExpiresAtLocal(defaults.end);
+                  }
+                } else {
+                  setVisibleFromLocal('');
+                  setExpiresAtLocal('');
+                }
+              }}
+            />
+          </div>
+
+          {scheduleEnabled && (
+            <div className="space-y-3 border-t border-border pt-3">
+              <Field>
+                <FieldLabel htmlFor="notice-visible-from" className="text-xs">
+                  Bắt đầu hiện
+                </FieldLabel>
+                <DateTimePicker
+                  id="notice-visible-from"
+                  timeId="notice-visible-from-time"
+                  value={visibleFromLocal}
+                  onChange={setVisibleFromLocal}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="notice-expires-at" className="text-xs">
+                  Hết hạn &amp; tự thu hồi
+                </FieldLabel>
+                <DateTimePicker
+                  id="notice-expires-at"
+                  timeId="notice-expires-at-time"
+                  value={expiresAtLocal}
+                  onChange={setExpiresAtLocal}
+                />
+              </Field>
+            </div>
+          )}
+        </div>
+
         <EvidenceUploadField
           id="notice-attachment"
           label="Tệp đính kèm (tùy chọn)"
@@ -419,6 +551,7 @@ export function NoticeComposerDialog({
             type="button"
             variant="outline"
             size="sm"
+            isDisabled={submittingMode !== null}
             onClick={() => onOpenChange(false)}
           >
             Hủy
@@ -430,19 +563,32 @@ export function NoticeComposerDialog({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => handleSave(false)}
+                isDisabled={submittingMode !== null}
+                onClick={() => void handleSave(false)}
               >
-                <Save data-icon="inline-start" aria-hidden="true" />
+                {submittingMode === 'draft' ? (
+                  <Spinner data-icon="inline-start" aria-hidden="true" />
+                ) : (
+                  <Save data-icon="inline-start" aria-hidden="true" />
+                )}
                 Lưu nháp
               </Button>
-              <Button type="submit" size="sm">
-                <Send data-icon="inline-start" aria-hidden="true" />
+              <Button type="submit" size="sm" isDisabled={submittingMode !== null}>
+                {submittingMode === 'publish' ? (
+                  <Spinner data-icon="inline-start" aria-hidden="true" />
+                ) : (
+                  <Send data-icon="inline-start" aria-hidden="true" />
+                )}
                 Phát hành
               </Button>
             </>
           ) : (
-            <Button type="submit" size="sm">
-              <Save data-icon="inline-start" aria-hidden="true" />
+            <Button type="submit" size="sm" isDisabled={submittingMode !== null}>
+              {submittingMode !== null ? (
+                <Spinner data-icon="inline-start" aria-hidden="true" />
+              ) : (
+                <Save data-icon="inline-start" aria-hidden="true" />
+              )}
               {isRevisingPublished ? `Lưu v${editingNotice.version + 1}` : 'Lưu nháp'}
             </Button>
           )}

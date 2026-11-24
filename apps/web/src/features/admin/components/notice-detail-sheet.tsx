@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {
+  CalendarClock,
   FileText,
   History,
   Paperclip,
@@ -146,13 +147,27 @@ export function NoticeDetailSheet({
               </TabsList>
 
               <TabsContent value="content" className="mt-4 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3 text-xs">
-                  <span className="text-muted-foreground">Phạm vi</span>
-                  <span className="font-medium text-foreground tabular-nums">
-                    {notice.audience === 'all_residents'
-                      ? `Toàn bộ cư dân (${totalRecipients})`
-                      : `${totalRecipients} cư dân được chọn`}
-                  </span>
+                <div className="space-y-2 border-b border-border pb-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-muted-foreground">Phạm vi</span>
+                    <span className="font-medium text-foreground tabular-nums">
+                      {notice.audience === 'all_residents'
+                        ? `Toàn bộ cư dân (${totalRecipients})`
+                        : `${totalRecipients} cư dân được chọn`}
+                    </span>
+                  </div>
+                  {(notice.visibleFromLabel || notice.expiresAtLabel) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                        <CalendarClock className="size-3.5" aria-hidden="true" />
+                        Lịch hiển thị
+                      </span>
+                      <span className="font-medium text-foreground tabular-nums">
+                        {notice.visibleFromLabel ? `Từ ${notice.visibleFromLabel}` : 'Hiện ngay'}
+                        {notice.expiresAtLabel ? ` · Tự thu hồi ${notice.expiresAtLabel}` : ''}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="whitespace-pre-line text-sm leading-relaxed text-foreground">

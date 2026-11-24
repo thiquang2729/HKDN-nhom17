@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {
+  CalendarClock,
   Eye,
   FilePenLine,
   Megaphone,
@@ -7,12 +8,12 @@ import {
   Paperclip,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Send,
   Trash2,
   Undo2,
 } from 'lucide-react';
-import { useOutletContext } from 'react-router-dom';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -49,6 +50,8 @@ import {
 import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Spinner } from '@/components/ui/spinner';
 import {
   Table,
   TableBody,
@@ -61,10 +64,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/toast';
 import { Toggle } from '@/components/ui/toggle';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import type { AdminOutletContext } from '@/features/admin/components/admin-layout';
 import { NoticeComposerDialog } from '@/features/admin/components/notice-composer-dialog';
 import { NoticeDetailSheet } from '@/features/admin/components/notice-detail-sheet';
-import { SampleDataNotice } from '@/features/admin/components/sample-data-notice';
 import {
   StatusIndicator,
   type StatusTone,
@@ -74,14 +75,17 @@ import {
   usePagination,
 } from '@/features/admin/components/table-pagination';
 import {
-  getActorDisplayName,
-  useAdminSampleStore,
-} from '@/features/admin/data/admin-sample-store';
-import {
   FACILITY_SUMMARY,
+  type NoticeResidentDirectoryItem,
   type NoticeSampleItem,
   type NoticeStatus,
 } from '@/features/admin/data/sample-portal-data';
+import {
+  deleteDraftNoticeApi,
+  fetchNotices,
+  publishNoticeApi,
+  withdrawNoticeApi,
+} from '@/features/admin/lib/notices-api';
 import { cn } from '@/lib/utils';
 
 type NoticeFilter = 'all' | NoticeStatus;
@@ -93,9 +97,13 @@ const NOTICE_STATUS_META: Record<NoticeStatus, { label: string; tone: StatusTone
 };
 
 export function NoticesPage() {
-  const { role } = useOutletContext<AdminOutletContext>();
-  const { notices, publishNotice, withdrawNotice, deleteDraftNotice } =
-    useAdminSampleStore();
+  const [notices, setNotices] = React.useState<NoticeSampleItem[]>([]);
+  const [residentDirectory, setResidentDirectory] = React.useState<
+    NoticeResidentDirectoryItem[]
+  >([]);
+  const [isLoading, setIsLoading] = React.useState(true);
+  const [isRefreshing, setIsRefreshing] = React.useState(false);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
 
   const [statusFilter, setStatusFilter] = React.useState<NoticeFilter>('all');
   const [emergencyOnly, setEmergencyOnly] = React.useState(false);
@@ -108,8 +116,31 @@ export function NoticesPage() {
   const [withdrawTarget, setWithdrawTarget] = React.useState<NoticeSampleItem | null>(null);
   const [withdrawReason, setWithdrawReason] = React.useState('');
   const [withdrawError, setWithdrawError] = React.useState<string | null>(null);
+  const [isWithdrawing, setIsWithdrawing] = React.useState(false);
 
   const [deleteTarget, setDeleteTarget] = React.useState<NoticeSampleItem | null>(null);
+  const [isDeleting, setIsDeleting] = React.useState(false);
+
+  const loadNotices = React.useCallback(async (showSpinner = false) => {
+    if (showSpinner) setIsRefreshing(true);
+    setLoadError(null);
+    try {
+      const response = await fetchNotices();
+      setNotices(response.notices);
+      setResidentDirectory(response.residentDirectory);
+    } catch (error) {
+      setLoadError(
+        error instanceof Error ? error.message : 'Không thể tải danh sách thông báo.',
+      );
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void loadNotices(false);
+  }, [loadNotices]);
 
   const publishedNotices = React.useMemo(
     () => notices.filter((item) => item.status === 'published'),
@@ -199,21 +230,22 @@ export function NoticesPage() {
     setComposerOpen(true);
   };
 
-  const handlePublish = (notice: NoticeSampleItem) => {
-    const result = publishNotice(notice.id, getActorDisplayName(role));
-    if (!result.ok) {
+  const handlePublish = async (notice: NoticeSampleItem) => {
+    try {
+      const published = await publishNoticeApi(notice.id);
+      toast.add({
+        type: 'success',
+        title: 'Đã phát hành thông báo',
+        description: `"${published.title}" đã gửi tới ${published.recipients.length} cư dân.`,
+      });
+      await loadNotices(false);
+    } catch (error) {
       toast.add({
         type: 'error',
         title: 'Không thể phát hành',
-        description: result.error,
+        description: error instanceof Error ? error.message : 'Vui lòng thử lại.',
       });
-      return;
     }
-    toast.add({
-      type: 'success',
-      title: 'Đã phát hành thông báo',
-      description: `"${result.data.title}" đã gửi tới ${result.data.recipients.length} cư dân.`,
-    });
   };
 
   const openWithdrawDialog = (notice: NoticeSampleItem) => {
@@ -222,49 +254,63 @@ export function NoticesPage() {
     setWithdrawError(null);
   };
 
-  const handleSubmitWithdraw = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmitWithdraw = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!withdrawTarget) return;
-    const result = withdrawNotice(withdrawTarget.id, {
-      reason: withdrawReason,
-      actorName: getActorDisplayName(role),
-    });
-    if (!result.ok) {
-      setWithdrawError(result.error);
+    if (!withdrawTarget || isWithdrawing) return;
+    const trimmed = withdrawReason.trim();
+    if (trimmed.length < 3) {
+      setWithdrawError('Vui lòng nhập lý do thu hồi (ít nhất 3 ký tự).');
       return;
     }
-    toast.add({
-      type: 'info',
-      title: 'Đã thu hồi thông báo',
-      description: `"${result.data.title}" đã được ẩn khỏi bảng tin cư dân.`,
-    });
-    setWithdrawTarget(null);
-    setWithdrawReason('');
-    setWithdrawError(null);
+
+    setIsWithdrawing(true);
+    try {
+      const updated = await withdrawNoticeApi(withdrawTarget.id, trimmed);
+      toast.add({
+        type: 'info',
+        title: 'Đã thu hồi thông báo',
+        description: `"${updated.title}" đã được ẩn khỏi bảng tin cư dân.`,
+      });
+      setWithdrawTarget(null);
+      setWithdrawReason('');
+      setWithdrawError(null);
+      await loadNotices(false);
+    } catch (error) {
+      setWithdrawError(
+        error instanceof Error ? error.message : 'Không thể thu hồi thông báo.',
+      );
+    } finally {
+      setIsWithdrawing(false);
+    }
   };
 
-  const handleConfirmDeleteDraft = () => {
-    if (!deleteTarget) return;
+  const handleConfirmDeleteDraft = async () => {
+    if (!deleteTarget || isDeleting) return;
+    const targetId = deleteTarget.id;
     const title = deleteTarget.title;
-    const result = deleteDraftNotice(deleteTarget.id);
-    if (!result.ok) {
+    setIsDeleting(true);
+    try {
+      await deleteDraftNoticeApi(targetId);
+      if (detailNoticeId === targetId) {
+        setDetailNoticeId(null);
+      }
+      toast.add({
+        type: 'success',
+        title: 'Đã xóa bản nháp',
+        description: title,
+      });
+      setDeleteTarget(null);
+      await loadNotices(false);
+    } catch (error) {
       toast.add({
         type: 'error',
         title: 'Không thể xóa bản nháp',
-        description: result.error,
+        description: error instanceof Error ? error.message : 'Vui lòng thử lại.',
       });
       setDeleteTarget(null);
-      return;
+    } finally {
+      setIsDeleting(false);
     }
-    if (detailNoticeId === deleteTarget.id) {
-      setDetailNoticeId(null);
-    }
-    toast.add({
-      type: 'success',
-      title: 'Đã xóa bản nháp',
-      description: title,
-    });
-    setDeleteTarget(null);
   };
 
   return (
@@ -279,13 +325,41 @@ export function NoticesPage() {
           </p>
         </div>
 
-        <Button type="button" size="sm" onClick={openCreateComposer}>
-          <Plus data-icon="inline-start" aria-hidden="true" />
-          Soạn thông báo
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            isDisabled={isRefreshing}
+            onClick={() => void loadNotices(true)}
+          >
+            {isRefreshing ? (
+              <Spinner data-icon="inline-start" aria-hidden="true" />
+            ) : (
+              <RefreshCw data-icon="inline-start" aria-hidden="true" />
+            )}
+            Làm mới
+          </Button>
+          <Button type="button" size="sm" onClick={openCreateComposer}>
+            <Plus data-icon="inline-start" aria-hidden="true" />
+            Soạn thông báo
+          </Button>
+        </div>
       </div>
 
-      <SampleDataNotice context="B14 · Thông báo & bảng tin" />
+      {loadError && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+          <span>{loadError}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={() => void loadNotices(true)}
+          >
+            Thử lại
+          </Button>
+        </div>
+      )}
 
       <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
         <button
@@ -492,7 +566,14 @@ export function NoticesPage() {
         </CardHeader>
 
         <CardContent className="p-0">
-          {filteredNotices.length === 0 ? (
+          {isLoading ? (
+            <div className="space-y-3 p-5">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-12 w-full" />
+              <Skeleton className="h-12 w-full" />
+              <Skeleton className="h-12 w-full" />
+            </div>
+          ) : filteredNotices.length === 0 ? (
             <div className="px-6 py-12 text-center">
               <p className="text-sm font-medium text-foreground">
                 Không có thông báo phù hợp
@@ -557,7 +638,7 @@ export function NoticesPage() {
                               <Badge variant="destructive">Khẩn cấp</Badge>
                             )}
                           </div>
-                          <div className="mt-1.5 flex items-center gap-1.5">
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                             <Badge variant="secondary" className="font-mono">
                               v{notice.version}
                             </Badge>
@@ -565,6 +646,20 @@ export function NoticesPage() {
                               <Badge variant="outline" className="tabular-nums">
                                 <Paperclip data-icon="inline-start" aria-hidden="true" />
                                 {notice.attachments.length}
+                              </Badge>
+                            )}
+                            {notice.status === 'published' &&
+                              notice.visibleFrom &&
+                              Date.parse(notice.visibleFrom) > Date.now() && (
+                                <Badge variant="outline" className="tabular-nums">
+                                  <CalendarClock data-icon="inline-start" aria-hidden="true" />
+                                  Hẹn {notice.visibleFromLabel}
+                                </Badge>
+                              )}
+                            {notice.status === 'published' && notice.expiresAtLabel && (
+                              <Badge variant="outline" className="tabular-nums">
+                                <CalendarClock data-icon="inline-start" aria-hidden="true" />
+                                Hết {notice.expiresAtLabel}
                               </Badge>
                             )}
                           </div>
@@ -736,14 +831,15 @@ export function NoticesPage() {
           setComposerOpen(open);
           if (!open) setEditingNoticeId(null);
         }}
-        role={role}
         editingNotice={editingNotice}
-        onSaved={(_saved, message) =>
+        residentDirectory={residentDirectory}
+        onSaved={(_saved, message) => {
           toast.add({
             type: 'success',
             title: message,
-          })
-        }
+          });
+          void loadNotices(false);
+        }}
       />
 
       <NoticeDetailSheet
@@ -756,7 +852,7 @@ export function NoticesPage() {
           setDetailNoticeId(null);
           openEditComposer(notice);
         }}
-        onPublish={(notice) => handlePublish(notice)}
+        onPublish={(notice) => void handlePublish(notice)}
         onRequestWithdraw={(notice) => {
           setDetailNoticeId(null);
           openWithdrawDialog(notice);
@@ -812,12 +908,22 @@ export function NoticesPage() {
                 type="button"
                 variant="outline"
                 size="sm"
+                isDisabled={isWithdrawing}
                 onClick={() => setWithdrawTarget(null)}
               >
                 Hủy
               </Button>
-              <Button type="submit" size="sm" variant="destructive">
-                <Undo2 data-icon="inline-start" aria-hidden="true" />
+              <Button
+                type="submit"
+                size="sm"
+                variant="destructive"
+                isDisabled={isWithdrawing}
+              >
+                {isWithdrawing ? (
+                  <Spinner data-icon="inline-start" aria-hidden="true" />
+                ) : (
+                  <Undo2 data-icon="inline-start" aria-hidden="true" />
+                )}
                 Thu hồi
               </Button>
             </DialogFooter>
@@ -839,12 +945,13 @@ export function NoticesPage() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Hủy</AlertDialogCancel>
+            <AlertDialogCancel disabled={isDeleting}>Hủy</AlertDialogCancel>
             <AlertDialogAction
-              onClick={handleConfirmDeleteDraft}
+              disabled={isDeleting}
+              onClick={() => void handleConfirmDeleteDraft()}
               className="bg-[var(--status-overdue)] text-white hover:bg-[var(--status-overdue)]/90"
             >
-              Xóa
+              {isDeleting ? 'Đang xóa...' : 'Xóa'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
