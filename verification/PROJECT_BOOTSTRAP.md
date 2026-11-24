@@ -10,7 +10,7 @@
 - `npm run build`: Express TS và React/Vite production pass.
 - `docker compose build --quiet`: cả API/web image pass.
 - `docker compose up -d --wait`: PostgreSQL/API/web chạy thành công.
-- HTTP qua Nginx `http://localhost:8180`: `/` 200, `/health/live` 200, `/health/ready` 200, `/api/v2/unknown` 404 với application/problem+json.
+- HTTP qua Nginx `http://localhost:8180`: `/` 200, `/health/live` 200, `/health/ready` 200, `/api/v1/unknown` 404 với application/problem+json.
 - PostgreSQL 16 thật: 45 public base tables; runtime/Identity đều không superuser, không bypass RLS. Bootstrap SQL và grants đã thực thi trên volume mới.
 - `.env`, node_modules và build output được Git ignore.
 - `npm audit --omit=dev`: 0 vulnerabilities.

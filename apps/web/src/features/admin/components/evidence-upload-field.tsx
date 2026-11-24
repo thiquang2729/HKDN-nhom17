@@ -47,7 +47,7 @@ function buildSampleEvidenceSvg(title: string, code: string): string {
     <rect x="20" y="72" width="380" height="92" rx="4" fill="#ffffff" stroke="#e4e8ea"/>
     <text x="34" y="104" fill="#26343d" font-family="monospace" font-size="18" font-weight="700">${safeCode}</text>
     <text x="34" y="132" fill="#55626b" font-family="sans-serif" font-size="12">Ảnh/chứng từ minh họa cho kiểm tra giao diện HKDN</text>
-    <text x="20" y="194" fill="#55626b" font-family="sans-serif" font-size="11">Upload qua /api/v2/files sẽ thay thế khi kết nối backend</text>
+    <text x="20" y="194" fill="#55626b" font-family="sans-serif" font-size="11">Upload qua /api/v1/files sẽ thay thế khi kết nối backend</text>
   </svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }

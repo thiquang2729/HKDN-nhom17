@@ -17,6 +17,7 @@ import {
   type AdminNavItem,
   type AdminPortalRole,
 } from '@/features/admin/navigation/admin-navigation';
+import { useOptionalPortalSession } from '@/ported/admin/components/auth/PortalSessionGate';
 
 export interface AdminOutletContext {
   role: AdminPortalRole;
@@ -28,12 +29,29 @@ const ROLE_OPTIONS: readonly { value: AdminPortalRole; label: string }[] = [
   { value: 'manager', label: 'Manager' },
 ];
 
+function resolveSessionRole(
+  memberships: Array<{ tenantId: string; role: string; status?: string }> | undefined,
+): AdminPortalRole {
+  if (!memberships?.length) return 'admin';
+  const activeTenantId =
+    typeof window !== 'undefined' ? window.localStorage.getItem('hkdn_tenant_id') : null;
+  const active = memberships.filter((m) => m.status === 'active');
+  const current =
+    active.find((m) => activeTenantId && m.tenantId === activeTenantId) ??
+    active.find((m) => m.role === 'landlord') ??
+    active[0];
+  return current?.role === 'landlord' ? 'admin' : 'manager';
+}
+
 export function AdminLayout() {
   const { pathname } = useLocation();
-  // Chưa có phiên đăng nhập từ backend: state này chỉ dùng xem trước cấu trúc điều hướng theo ROLES.md.
+  const sessionUser = useOptionalPortalSession();
   const [previewRole, setPreviewRole] = React.useState<AdminPortalRole>('admin');
+  const role: AdminPortalRole = sessionUser
+    ? resolveSessionRole(sessionUser.memberships)
+    : previewRole;
   const activeItem = findAdminNavItem(pathname);
-  const hasAccess = activeItem ? canAccessAdminItem(activeItem, previewRole) : true;
+  const hasAccess = activeItem ? canAccessAdminItem(activeItem, role) : true;
 
   return (
     <AdminSampleStoreProvider>
@@ -45,7 +63,7 @@ export function AdminLayout() {
           } as React.CSSProperties
         }
       >
-      <AdminSidebar role={previewRole} />
+      <AdminSidebar role={role} user={sessionUser} />
 
       <SidebarInset className="min-w-0 bg-background">
         <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border bg-card px-4">
@@ -68,36 +86,38 @@ export function AdminLayout() {
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <span className="hidden text-xs text-muted-foreground md:inline">
-              Xem trước vai trò:
-            </span>
-            <div
-              role="group"
-              aria-label="Chọn vai trò xem trước giao diện"
-              className="inline-flex items-center rounded-md border border-border bg-background p-0.5"
-            >
-              {ROLE_OPTIONS.map((option) => {
-                const selected = previewRole === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => setPreviewRole(option.value)}
-                    className={cn(
-                      'rounded-[4px] px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                      selected
-                        ? 'bg-primary text-primary-foreground'
-                        : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    {option.label}
-                  </button>
-                );
-              })}
+          {!sessionUser && (
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="hidden text-xs text-muted-foreground md:inline">
+                Xem trước vai trò:
+              </span>
+              <div
+                role="group"
+                aria-label="Chọn vai trò xem trước giao diện"
+                className="inline-flex items-center rounded-md border border-border bg-background p-0.5"
+              >
+                {ROLE_OPTIONS.map((option) => {
+                  const selected = previewRole === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setPreviewRole(option.value)}
+                      className={cn(
+                        'rounded-[4px] px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        selected
+                          ? 'bg-primary text-primary-foreground'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
         </header>
 
         <div className="flex-1 px-6 py-6">
@@ -122,13 +142,13 @@ export function AdminLayout() {
                     <code>docs/ROLES.md</code>. Vai trò <span className="font-medium text-foreground">manager</span> không được xem hoặc thao tác dữ liệu này, và backend vẫn sẽ kiểm tra quyền độc lập khi triển khai API.
                   </p>
                   <Button asChild size="sm">
-                    <Link to="/admin/room-matrix">Về Ma trận phòng</Link>
+                    <Link to="/admin/rooms">Về Phòng &amp; sơ đồ</Link>
                   </Button>
                 </div>
               </div>
             </section>
           ) : activeItem ? (
-            <Outlet context={{ role: previewRole, activeItem } satisfies AdminOutletContext} />
+            <Outlet context={{ role, activeItem } satisfies AdminOutletContext} />
           ) : (
             <Outlet />
           )}

@@ -21,7 +21,7 @@ function portalOrigin(portal: Portal): string {
 
 export function portalDestination(portal: Portal | null): string {
   if (!portal) return '/dang-nhap';
-  const base = portal === 'admin' ? '/admin/dashboard' : '/resident';
+  const base = portal === 'admin' ? '/admin/rooms' : '/resident';
   return `${portalOrigin(portal)}${base}`;
 }
 

@@ -24,12 +24,12 @@ export function createApp({ webOrigin, checkDatabase }: AppOptions) {
   app.use(cors({ origin: webOrigin, credentials: true, exposedHeaders: ['ETag', 'X-Request-Id'] }));
   app.use('/health', healthRoutes(checkDatabase));
   mountOpenApi(app);
-  app.use('/api/v2', rateLimit({
+  app.use('/api/v1', rateLimit({
     windowMs: 60_000, limit: 120, standardHeaders: 'draft-8', legacyHeaders: false,
     handler: (_req, _res, next) => next(new HttpError(429, 'RATE_LIMITED', 'Too many requests')),
   }));
   app.use(express.json({ limit: '1mb' }));
-  // Mount business module routers under /api/v2 after Identity/actor guards exist.
+  // Mount business module routers under /api/v1 after Identity/actor guards exist.
   app.use((_req, _res, next) => next(new HttpError(404, 'NOT_FOUND', 'Resource not found')));
   app.use(errorHandler);
   return app;

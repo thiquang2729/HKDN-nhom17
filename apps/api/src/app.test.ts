@@ -10,7 +10,7 @@ describe('foundation', () => {
     const response = await request(app).get('/api/openapi.json');
     expect(response.status).toBe(200);
     expect(response.body.openapi).toBe('3.1.0');
-    expect(response.body.servers).toEqual([{ url: '/api/v2' }]);
+    expect(response.body.servers).toEqual([{ url: '/api/v1' }]);
     expect(response.body.paths['/auth/sessions'].post.operationId).toBe('createSession');
     expect(Object.keys(response.body.paths).length).toBeGreaterThan(50);
   });
@@ -36,14 +36,14 @@ describe('foundation', () => {
     expect((await request(unavailable).get('/health/ready')).status).toBe(503);
   });
   it('returns contract-shaped errors without internal details', async () => {
-    const response = await request(app).get('/api/v2/unknown');
+    const response = await request(app).get('/api/v1/unknown');
     expect(response.status).toBe(404);
     expect(response.type).toBe('application/problem+json');
     expect(response.body.code).toBe('NOT_FOUND');
     expect(response.body.requestId).toBeTruthy();
   });
   it('rejects malformed JSON', async () => {
-    expect((await request(app).post('/api/v2/unknown').set('Content-Type', 'application/json').send('{')).status).toBe(400);
+    expect((await request(app).post('/api/v1/unknown').set('Content-Type', 'application/json').send('{')).status).toBe(400);
   });
   it('validates DTOs and rejects unexpected fields', () => {
     const schema = z.strictObject({ name: z.string().min(1) });

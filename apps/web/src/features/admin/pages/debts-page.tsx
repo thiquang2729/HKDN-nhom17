@@ -639,7 +639,7 @@ export function DebtsPage() {
               : 'Gửi nhắc nợ công nợ hiện hành'}
           </DialogTitle>
           <DialogDescription>
-            Gửi thông báo nhắc thanh toán gắn về đúng hóa đơn gốc (FR.02.3.1 · POST /api/v2/debts/reminders).
+            Gửi thông báo nhắc thanh toán gắn về đúng hóa đơn gốc (FR.02.3.1 · POST /api/v1/debts/reminders).
           </DialogDescription>
         </DialogHeader>
 

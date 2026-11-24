@@ -13,6 +13,10 @@ export function usePortalSession() {
   return user;
 }
 
+export function useOptionalPortalSession() {
+  return useContext(SessionContext);
+}
+
 type State = { kind: 'loading' } | { kind: 'error'; message: string } |
   { kind: 'allowed' | 'pending' | 'denied'; user: PortalUser };
 const redirectKey = 'hkdn.admin.authRedirect';

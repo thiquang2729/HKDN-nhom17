@@ -9,7 +9,7 @@ info:
   contact:
     name: HKDN project
 servers:
-- url: /api/v2
+- url: /api/v1
 security:
 - BearerAuth: []
 paths:

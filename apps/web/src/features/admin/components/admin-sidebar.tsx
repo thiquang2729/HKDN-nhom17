@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Activity, Building2 } from 'lucide-react';
+import { Building2, LogOut } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   Sidebar,
@@ -23,8 +23,14 @@ import {
   type AdminPortalRole,
 } from '@/features/admin/navigation/admin-navigation';
 
+interface AdminSidebarUser {
+  displayName: string;
+  avatarDataUrl?: string | null;
+}
+
 interface AdminSidebarProps {
   role: AdminPortalRole;
+  user?: AdminSidebarUser | null;
 }
 
 const navButtonClassName = cn(
@@ -35,7 +41,7 @@ const navButtonClassName = cn(
   'group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:before:hidden',
 );
 
-export function AdminSidebar({ role }: AdminSidebarProps) {
+export function AdminSidebar({ role, user }: AdminSidebarProps) {
   const { pathname } = useLocation();
   const visibleGroups = getVisibleAdminNavGroups(role);
   const AccountIcon = ADMIN_ACCOUNT_ITEM.icon;
@@ -51,7 +57,7 @@ export function AdminSidebar({ role }: AdminSidebarProps) {
               tooltip="HKDN — Admin Portal"
               className="gap-2.5 hover:bg-sidebar-accent group-data-[collapsible=icon]:mx-auto"
             >
-              <Link to="/admin/room-matrix">
+              <Link to="/admin/rooms">
                 <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">
                   <Building2 aria-hidden="true" className="size-4" />
                 </div>
@@ -114,35 +120,70 @@ export function AdminSidebar({ role }: AdminSidebarProps) {
       <SidebarFooter className="border-t border-sidebar-border px-2 py-2">
         <SidebarMenu className="gap-1">
           <SidebarMenuItem>
-            <SidebarMenuButton
-              asChild
-              isActive={isAdminNavItemActive(pathname, ADMIN_ACCOUNT_ITEM.path)}
-              tooltip={ADMIN_ACCOUNT_ITEM.label}
-              className={navButtonClassName}
-            >
-              <Link
-                to={ADMIN_ACCOUNT_ITEM.path}
-                aria-current={
-                  isAdminNavItemActive(pathname, ADMIN_ACCOUNT_ITEM.path)
-                    ? 'page'
-                    : undefined
-                }
+            {user ? (
+              <SidebarMenuButton
+                asChild
+                size="lg"
+                isActive={isAdminNavItemActive(pathname, ADMIN_ACCOUNT_ITEM.path)}
+                tooltip={`${user.displayName} (${role === 'admin' ? 'Admin' : 'Quản lý'})`}
+                className="gap-2.5 rounded-md px-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground group-data-[collapsible=icon]:mx-auto"
               >
-                <AccountIcon aria-hidden="true" className="size-4" />
-                <span>{ADMIN_ACCOUNT_ITEM.label}</span>
-              </Link>
-            </SidebarMenuButton>
+                <Link
+                  to="/tai-khoan?portal=admin"
+                  aria-label={`Mở hồ sơ cá nhân của ${user.displayName}`}
+                >
+                  {user.avatarDataUrl ? (
+                    <img
+                      src={user.avatarDataUrl}
+                      alt=""
+                      className="size-7 shrink-0 rounded-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-sidebar-primary text-[11px] font-semibold text-sidebar-primary-foreground">
+                      {user.displayName.slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="grid flex-1 text-left leading-tight group-data-[collapsible=icon]:hidden">
+                    <span className="truncate text-[13px] font-medium text-foreground">
+                      {user.displayName}
+                    </span>
+                    <span className="truncate text-[11px] text-muted-foreground">
+                      {role === 'admin' ? 'Admin' : 'Quản lý'}
+                    </span>
+                  </div>
+                </Link>
+              </SidebarMenuButton>
+            ) : (
+              <SidebarMenuButton
+                asChild
+                isActive={isAdminNavItemActive(pathname, ADMIN_ACCOUNT_ITEM.path)}
+                tooltip={ADMIN_ACCOUNT_ITEM.label}
+                className={navButtonClassName}
+              >
+                <Link
+                  to={ADMIN_ACCOUNT_ITEM.path}
+                  aria-current={
+                    isAdminNavItemActive(pathname, ADMIN_ACCOUNT_ITEM.path)
+                      ? 'page'
+                      : undefined
+                  }
+                >
+                  <AccountIcon aria-hidden="true" className="size-4" />
+                  <span>{ADMIN_ACCOUNT_ITEM.label}</span>
+                </Link>
+              </SidebarMenuButton>
+            )}
           </SidebarMenuItem>
 
           <SidebarMenuItem>
             <SidebarMenuButton
               asChild
-              tooltip="Kiểm tra hệ thống"
+              tooltip="Đăng xuất"
               className={navButtonClassName}
             >
-              <Link to="/">
-                <Activity aria-hidden="true" className="size-4" />
-                <span>Kiểm tra hệ thống</span>
+              <Link to="/dang-xuat?portal=admin">
+                <LogOut aria-hidden="true" className="size-4" />
+                <span>Đăng xuất</span>
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>

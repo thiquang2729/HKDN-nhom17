@@ -399,7 +399,7 @@ export function InvoicesPage() {
                                 textValue="Tải hóa đơn PDF"
                                 onAction={() =>
                                   setFeedbackMessage(
-                                    `Xuất PDF cho ${invoice.invoiceNumber} cần kết nối worker GET /api/v2/invoices/${invoice.id}/pdf.`,
+                                    `Xuất PDF cho ${invoice.invoiceNumber} cần kết nối worker GET /api/v1/invoices/${invoice.id}/pdf.`,
                                   )
                                 }
                               >

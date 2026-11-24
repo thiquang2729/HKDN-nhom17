@@ -99,7 +99,7 @@ export function ReportsPage() {
             size="sm"
             onClick={() =>
               setExportNote(
-                'Xuất Excel báo cáo tháng cần kết nối API /api/v2/export-jobs và worker xử lý file.',
+                'Xuất Excel báo cáo tháng cần kết nối API /api/v1/export-jobs và worker xử lý file.',
               )
             }
           >

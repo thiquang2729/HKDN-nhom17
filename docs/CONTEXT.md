@@ -29,7 +29,7 @@ Chỉ có `admin`, `manager`, `resident` theo [ROLES.md](ROLES.md). Admin toàn 
 
 ## Mô hình kỹ thuật
 
-property_settings singleton, users.role và app.actor_id là nền tảng của mô hình một cơ sở. SQL/Prisma ở database/internal; HTTP /api/v2 theo .spec/api/openapi.yaml. Backend xác minh session, đọc role/status mới từ database và không nhận tenant/role tùy ý từ client.
+property_settings singleton, users.role và app.actor_id là nền tảng của mô hình một cơ sở. SQL/Prisma ở database/internal; HTTP /api/v1 theo .spec/api/openapi.yaml. Backend xác minh session, đọc role/status mới từ database và không nhận tenant/role tùy ý từ client.
 
 ## Toàn vẹn tiền
 

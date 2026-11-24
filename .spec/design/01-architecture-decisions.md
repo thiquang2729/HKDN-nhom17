@@ -30,7 +30,7 @@ Invoice lines phát hành, payment/allocation, sổ quỹ và audit bất biến
 
 ## ADR-012 — Một API contract duy nhất
 
-[.spec/api/openapi.yaml](../api/openapi.yaml) mô tả HTTP /api/v2. Generate client/types từ file này cho cả cổng quản trị và cư dân; không duy trì contract song song. Mọi thay đổi DTO/route/quyền phải cập nhật đồng thời FR/design/test.
+[.spec/api/openapi.yaml](../api/openapi.yaml) mô tả HTTP /api/v1. Generate client/types từ file này cho cả cổng quản trị và cư dân; không duy trì contract song song. Mọi thay đổi DTO/route/quyền phải cập nhật đồng thời FR/design/test.
 
 ## Hợp đồng liên tầng
 

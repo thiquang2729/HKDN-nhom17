@@ -1,7 +1,6 @@
 import {
   BarChart3,
   BookmarkCheck,
-  DoorOpen,
   FileSpreadsheet,
   FileText,
   Gauge,
@@ -45,24 +44,14 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
     label: 'Phòng & cư dân',
     items: [
       {
-        id: 'room-matrix',
-        label: 'Ma trận phòng',
-        path: '/admin/room-matrix',
-        screenCode: 'A02',
+        id: 'rooms',
+        label: 'Phòng & sơ đồ',
+        path: '/admin/rooms',
+        screenCode: 'A02 / A03',
         icon: LayoutGrid,
         roles: ['admin', 'manager'],
         summary:
-          'Hiển thị mặt bằng theo tầng và 5 trạng thái vận hành (trống, đã cọc, đang ở, sắp hết hạn, bảo trì) của cơ sở duy nhất.',
-      },
-      {
-        id: 'rooms',
-        label: 'Phòng & tầng',
-        path: '/admin/rooms',
-        screenCode: 'A03',
-        icon: DoorOpen,
-        roles: ['admin', 'manager'],
-        summary:
-          'Quản lý danh sách tầng, mã phòng, diện tích, sức chứa, giá niêm yết và trạng thái vật lý (sẵn sàng, bảo trì, ngừng dùng).',
+          'Sơ đồ ma trận phòng theo tầng, trạng thái vận hành và chi tiết phòng (diện tích, sức chứa, giá niêm yết, người thuê, hợp đồng).',
       },
       {
         id: 'residents',

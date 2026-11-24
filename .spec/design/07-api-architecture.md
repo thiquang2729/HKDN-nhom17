@@ -1,10 +1,10 @@
 # API Architecture — HKDN internal v2
 
-**Contract:** [openapi.yaml](../api/openapi.yaml), HTTP /api/v2.
+**Contract:** [openapi.yaml](../api/openapi.yaml), HTTP /api/v1.
 
 ## Giao thức
 
-REST /api/v2, JSON camelCase, UUID, VND nguyên, timestamp UTC và business date theo timezone cơ sở. Không X-Tenant-Id, tenantId/facilityId từ client, platform routes, membership discovery hoặc tenant switcher.
+REST /api/v1, JSON camelCase, UUID, VND nguyên, timestamp UTC và business date theo timezone cơ sở. Không X-Tenant-Id, tenantId/facilityId từ client, platform routes, membership discovery hoặc tenant switcher.
 
 API xác minh session, đặt app.actor_id/app.request_id trong transaction; role/status đọc mới. Chỉ admin, manager, resident theo [ROLES.md](../../docs/ROLES.md). Mỗi operation có x-roles và guard resource scope; role alone không đủ cho resident truy cập record.
 

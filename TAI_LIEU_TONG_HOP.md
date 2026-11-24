@@ -307,7 +307,7 @@ Chỉ có `admin`, `manager`, `resident` theo [ROLES.md](docs/ROLES.md). Admin t
 
 ## Mô hình kỹ thuật
 
-property_settings singleton, users.role và app.actor_id là nền tảng của mô hình một cơ sở. SQL/Prisma ở database/internal; HTTP /api/v2 theo .spec/api/openapi.yaml. Backend xác minh session, đọc role/status mới từ database và không nhận tenant/role tùy ý từ client.
+property_settings singleton, users.role và app.actor_id là nền tảng của mô hình một cơ sở. SQL/Prisma ở database/internal; HTTP /api/v1 theo .spec/api/openapi.yaml. Backend xác minh session, đọc role/status mới từ database và không nhận tenant/role tùy ý từ client.
 
 ## Toàn vẹn tiền
 
@@ -1476,7 +1476,7 @@ Invoice lines phát hành, payment/allocation, sổ quỹ và audit bất biến
 
 ## ADR-012 — Một API contract duy nhất
 
-[.spec/api/openapi.yaml](.spec/api/openapi.yaml) mô tả HTTP /api/v2. Generate client/types từ file này cho cả cổng quản trị và cư dân; không duy trì contract song song. Mọi thay đổi DTO/route/quyền phải cập nhật đồng thời FR/design/test.
+[.spec/api/openapi.yaml](.spec/api/openapi.yaml) mô tả HTTP /api/v1. Generate client/types từ file này cho cả cổng quản trị và cư dân; không duy trì contract song song. Mọi thay đổi DTO/route/quyền phải cập nhật đồng thời FR/design/test.
 
 ## Hợp đồng liên tầng
 
@@ -1741,11 +1741,11 @@ Các quy tắc chi tiết theo [cross-layer contract](.spec/design/08-cross-laye
 
 # API Architecture — HKDN internal v2
 
-**Contract:** [openapi.yaml](.spec/api/openapi.yaml), HTTP /api/v2.
+**Contract:** [openapi.yaml](.spec/api/openapi.yaml), HTTP /api/v1.
 
 ## Giao thức
 
-REST /api/v2, JSON camelCase, UUID, VND nguyên, timestamp UTC và business date theo timezone cơ sở. Không X-Tenant-Id, tenantId/facilityId từ client, platform routes, membership discovery hoặc tenant switcher.
+REST /api/v1, JSON camelCase, UUID, VND nguyên, timestamp UTC và business date theo timezone cơ sở. Không X-Tenant-Id, tenantId/facilityId từ client, platform routes, membership discovery hoặc tenant switcher.
 
 API xác minh session, đặt app.actor_id/app.request_id trong transaction; role/status đọc mới. Chỉ admin, manager, resident theo [ROLES.md](docs/ROLES.md). Mỗi operation có x-roles và guard resource scope; role alone không đủ cho resident truy cập record.
 

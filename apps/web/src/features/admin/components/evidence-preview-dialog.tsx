@@ -42,7 +42,7 @@ export function EvidencePreviewDialog({
         <div className="rounded-md border border-border bg-muted/30 p-4 text-xs text-muted-foreground">
           Ảnh / chứng từ mẫu ban đầu chỉ lưu mã định danh{' '}
           <span className="font-mono font-medium text-foreground">{item?.code}</span>; khi tải ảnh mới từ form nhập tay hoặc kết nối{' '}
-          <code>GET /api/v2/files/{'{id}'}/download</code>, ảnh gốc sẽ hiển thị tại đây.
+          <code>GET /api/v1/files/{'{id}'}/download</code>, ảnh gốc sẽ hiển thị tại đây.
         </div>
       )}
     </Dialog>

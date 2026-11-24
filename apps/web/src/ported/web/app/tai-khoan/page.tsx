@@ -67,7 +67,7 @@ export default function ProfilePage() {
   const [passwordSuccess, setPasswordSuccess] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
-  const [returnPath, setReturnPath] = useState('/admin/dashboard');
+  const [returnPath, setReturnPath] = useState('/admin/rooms');
 
   useEffect(() => {
     let alive = true;

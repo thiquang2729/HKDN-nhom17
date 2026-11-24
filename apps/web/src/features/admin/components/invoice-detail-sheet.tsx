@@ -339,7 +339,7 @@ export function InvoiceDetailSheet({
             variant="outline"
             onClick={() =>
               setPdfNotice(
-                `Xuất PDF cho ${invoice.invoiceNumber} sẽ tải từ GET /api/v2/invoices/${invoice.id}/pdf khi kết nối backend.`,
+                `Xuất PDF cho ${invoice.invoiceNumber} sẽ tải từ GET /api/v1/invoices/${invoice.id}/pdf khi kết nối backend.`,
               )
             }
           >

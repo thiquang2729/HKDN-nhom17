@@ -2,7 +2,7 @@
 
 ## Quyết định stack
 
-Theo yêu cầu khởi tạo, dùng **npm workspaces + React TypeScript/Vite + Tailwind v4 + shadcn/ui + Express 5 TypeScript** thay cho pnpm/Turborepo, Next.js và NestJS trong đề xuất ban đầu. Giữ nguyên PostgreSQL, SQL/RLS và OpenAPI `/api/v2`. Modular monolith trước, chỉ tách service khi có nhu cầu thực tế.
+Theo yêu cầu khởi tạo, dùng **npm workspaces + React TypeScript/Vite + Tailwind v4 + shadcn/ui + Express 5 TypeScript** thay cho pnpm/Turborepo, Next.js và NestJS trong đề xuất ban đầu. Mysql OpenAPI `/api/v1`. Modular monolith trước, chỉ tách service khi có nhu cầu thực tế.
 
 ```text
 HKDN/

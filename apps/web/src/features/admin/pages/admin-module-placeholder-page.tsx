@@ -44,7 +44,7 @@ export function AdminModulePlaceholderPage() {
         </h3>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
           Khung điều hướng và định tuyến đã sẵn sàng theo <code>docs/DESIGN.md</code> và{' '}
-          <code>docs/ROLES.md</code>. Các endpoint nghiệp vụ <code>/api/v2</code> và giao diện chi tiết của module này chưa được kích hoạt ở giai đoạn khung nền tảng.
+          <code>docs/ROLES.md</code>. Các endpoint nghiệp vụ <code>/api/v1</code> và giao diện chi tiết của module này chưa được kích hoạt ở giai đoạn khung nền tảng.
         </p>
       </section>
     </div>

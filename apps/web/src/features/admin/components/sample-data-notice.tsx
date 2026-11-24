@@ -9,7 +9,7 @@ export function SampleDataNotice({ context }: { context?: string }) {
         className="size-2 shrink-0 rounded-full bg-[var(--status-neutral)]"
       />
       <span>
-        Dữ liệu mẫu phục vụ kiểm tra giao diện — chưa kết nối API <code>/api/v2</code>
+        Dữ liệu mẫu phục vụ kiểm tra giao diện — chưa kết nối API <code>/api/v1</code>
         {context ? ` (${context})` : ''}.
       </span>
     </div>
