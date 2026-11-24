@@ -71,3 +71,43 @@ Tài liệu này ghi nhận các phần đã hoàn thành theo quy tắc bàn gi
    - Admin UI: **Yêu cầu sửa chữa (Ticket/Kanban)** và **Thông báo tòa nhà (Bảng tin)**.
    - Resident UI: **Hóa đơn/PDF/ảnh minh chứng**, **Yêu cầu sửa chữa & nghiệm thu**, **Bảng tin & thông báo**.
 4. **Worker xử lý `OutboxJob`:** bổ sung runner xử lý nền cho `invoice_pdf`, `debt_reminder`, `notice_delivery` và hỗ trợ `residency_export` cho Bên A.
+
+---
+
+## 2026-11-24 (Cập nhật 2) — Bên B: Hoàn thiện vertical slice Chỉ số điện nước (`FR.01.3.1`) & Hóa đơn thu phí / Gạch nợ (`FR.02.1.1`, `FR.02.4.1`)
+
+### 1. Chỉ số điện nước thủ công (`FR.01.3.1`) — Backend + Tests + Nối UI
+- **Backend (`apps/api/src/modules/utilities/`):**
+  - Tách domain logic vào `utilities.domain.ts` (`computeConsumption`, `validateReadingPurpose`, `validatePreviousReadingLink`, `buildReadingEtag`, `buildUtilityMonthlySeries`).
+  - Bắt buộc `evidenceDataUrl` (JPEG/PNG/WebP base64 `<= 1.5MB`) khi tạo chỉ số; bắt buộc `auditNote` khi sửa chỉ số chưa chốt.
+  - Bổ sung endpoints hỗ trợ vận hành:
+    - `GET /api/v1/me/billing-periods/:id`
+    - `GET /api/v1/me/meter-readings/options` (phòng active, kỳ tính phí, hợp đồng chưa thanh lý)
+    - `GET /api/v1/me/meter-readings/latest?roomId=&utility=` (gợi ý chỉ số liền trước)
+    - `GET /api/v1/me/meter-readings/summary` (chuỗi sản lượng theo tháng + đếm đã chốt/chờ lập hóa đơn)
+    - `GET /api/v1/me/meter-readings/:id` (kèm `ETag`)
+  - `PATCH /api/v1/me/meter-readings/:id`: hỗ trợ `If-Match` (`412`), chặn sửa khi `lockedForBilling` hoặc đã gắn `InvoiceLine` (`409`), chặn đổi `currentValue` nếu đã có bản ghi kỳ sau nối tiếp `previousReadingId` (`409`).
+- **Frontend (`/admin/meter-readings`):**
+  - Tạo `apps/web/src/features/admin/lib/utilities-api.ts`; nối `meter-readings-page.tsx` và `manual-reading-dialog.tsx` sang `/api/v1` khi đăng nhập (giữ fallback preview khi chưa đăng nhập).
+  - Cập nhật `evidence-upload-field.tsx` sinh ảnh PNG hợp lệ cho nút ảnh mẫu; chuyển toàn bộ thông báo sang `toast.add(...)` (`apps/web/src/components/ui/toast.tsx`, vị trí trên-giữa).
+
+### 2. Hóa đơn thu phí (`FR.02.1.1`) & Gạch nợ thanh toán thủ công (`FR.02.4.1`) — Backend + Tests + Nối UI
+- **Backend (`apps/api/src/modules/billing/` & `apps/api/src/modules/payments/`):**
+  - Tách domain logic vào `billing.domain.ts` (`deriveInvoiceStatus` hỗ trợ trạng thái cuối `void`, `canVoidInvoice`, `buildInvoiceEtag`, `buildInvoiceNumber`, `buildReconciliationSeries`).
+  - Nâng cấp `GET /api/v1/me/invoices/preflight` (kiểm tra `tariffsReady`, `missingTariffs`, tính `estimatedTotalVnd`).
+  - Thêm `GET /api/v1/me/invoices/summary`: phân quyền chặt theo `docs/ROLES.md` — **`manager` chỉ nhận `counts`**, tuyệt đối không có `reconciliationSeries` / tổng doanh thu; **`admin` (`landlord`)** nhận đủ số liệu đối soát.
+  - Thêm `POST /api/v1/me/invoices/:id/void`: kiểm tra `If-Match` (`412`), chỉ hủy khi chưa có thanh toán (`409`), mở khóa chỉ số điện/nước nếu không còn hóa đơn hợp lệ khác tham chiếu, ghi audit `billing.invoice.voided`.
+  - Chuẩn hóa `POST /api/v1/me/invoices/:id/payments`: kiểm tra `idempotencyKey` (replay `200` nếu cùng payload, `409` nếu khác payload), chặn thu tiền hóa đơn `void` (`409`), kiểm tra `If-Match` (`412`) + `expectedVersion` (`409`), trả `ETag` phiên bản mới.
+  - Cư dân (`GET /me/resident/invoices`, `GET /me/invoices/:id/pdf`) bị chặn xem hóa đơn `draft` và hóa đơn người khác; loại trừ `void`/`draft` khỏi `priorDebtDisplayVnd` và `getContractOutstandingDebt`.
+- **Frontend (`/admin/invoices`):**
+  - Tạo `apps/web/src/features/admin/lib/billing-api.ts`; nối `invoices-page.tsx`, `invoice-batch-dialog.tsx`, `invoice-detail-sheet.tsx`, `manual-payment-dialog.tsx` sang `/api/v1` (tương thích ngược với `debts-page.tsx`), hỗ trợ In/Tải PDF, Hủy hóa đơn (Void), Xử lý tiền thừa (Admin) và `toast.add(...)`.
+
+### 3. Kiểm thử đã chạy
+- `npm run typecheck -w @hkdn/api` & `npm run build -w @hkdn/api`: **Pass**
+- `npm test -w @hkdn/api` (`vitest run`): **Pass — 7/7 test files, 35/35 tests** (bổ sung `utilities.domain.test.ts`, `utilities.routes.test.ts`, `billing.domain.test.ts`, `billing.routes.test.ts`).
+- `npm run typecheck -w @hkdn/web` & `npm run build -w @hkdn/web`: **Pass**
+- `npx eslint` trên toàn bộ file tạo/sửa: **Pass (0 lỗi)**.
+
+### 4. Lưu ý tích hợp & Bước tiếp theo
+- Khởi động lại `@hkdn/api` (`npm run dev -w @hkdn/api`) để nạp các route mới (`/me/meter-readings/options|latest|summary`, `/me/invoices/summary`, `/me/invoices/:id/void`).
+- Tiếp theo: nâng cấp & nối UI thật cho **Công nợ & Nhắc nợ (`/admin/debts`)**, **Sổ quỹ thu chi (`/admin/cash-ledger`)**, **Báo cáo tháng (`/admin/reports`)**, **Đơn giá & Dịch vụ (`/admin/settings`)**, **Ticket (`/admin/tickets`)**, và **Thông báo (`/admin/notices`)**.

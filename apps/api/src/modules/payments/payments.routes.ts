@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { currentLease, day, fail, iso, type PortalContextHelpers } from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
+import { buildInvoiceEtag } from '../billing/billing.domain.js';
 import { allocatePayment } from './payments.domain.js';
 import {
   createCashEntrySchema,
@@ -17,7 +18,12 @@ export async function getContractOutstandingDebt(
   contractId: string,
 ) {
   const unpaidInvoices = await db.invoice.findMany({
-    where: { tenantId, contractId, outstandingVnd: { gt: 0 } },
+    where: {
+      tenantId,
+      contractId,
+      status: { notIn: ['void', 'draft'] },
+      outstandingVnd: { gt: 0 },
+    },
     select: { id: true, invoiceNumber: true, outstandingVnd: true, dueOn: true },
     orderBy: { dueOn: 'asc' },
   });
@@ -40,9 +46,10 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
   router.post('/me/invoices/:id/payments', async (req, res) => {
     const invoiceId = uuid.parse(req.params.id);
     const input = recordPaymentSchema.parse(req.body);
+    const ifMatch = req.get('if-match')?.trim();
 
     const data = await mutate(req, 'payments.manage', async (tx, ctx) => {
-      // Idempotency check
+      // Idempotency check (FR.02.4.1: same key + same payload replays; different payload -> 409)
       const existingPayment = await tx.payment.findUnique({
         where: {
           tenantId_idempotencyKey: {
@@ -52,6 +59,16 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
         },
       });
       if (existingPayment) {
+        const samePayload =
+          existingPayment.invoiceId === invoiceId &&
+          Number(existingPayment.amountVnd) === input.amountVnd &&
+          existingPayment.channel === input.channel;
+        if (!samePayload) {
+          return fail(
+            409,
+            'Khóa idempotency đã được sử dụng cho một giao dịch khác. Vui lòng tạo yêu cầu mới.',
+          );
+        }
         return {
           idempotentReplay: true,
           payment: {
@@ -72,8 +89,22 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
         include: { room: true },
       });
       if (!invoice) return fail(404, 'Không tìm thấy hóa đơn.');
+      if (invoice.status === 'void') {
+        return fail(409, 'Hóa đơn đã bị hủy, không thể ghi nhận thanh toán.');
+      }
+
+      const currentEtag = buildInvoiceEtag(invoice);
+      if (ifMatch && ifMatch !== '*' && ifMatch !== currentEtag) {
+        return fail(
+          412,
+          'Hóa đơn đã được cập nhật bởi thao tác khác. Vui lòng tải lại trước khi thu tiền.',
+        );
+      }
       if (invoice.version !== input.expectedVersion) {
-        return fail(409, 'Hóa đơn đã được cập nhật bởi thao tác khác. Vui lòng tải lại trước khi thu tiền.');
+        return fail(
+          409,
+          'Hóa đơn đã được cập nhật bởi thao tác khác. Vui lòng tải lại trước khi thu tiền.',
+        );
       }
 
       const currentOutstanding = Number(invoice.outstandingVnd);
@@ -159,6 +190,9 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
       };
     });
 
+    if ('invoice' in data && data.invoice) {
+      res.setHeader('ETag', buildInvoiceEtag(data.invoice));
+    }
     res.status(data.idempotentReplay ? 200 : 201).json({ data });
   });
 

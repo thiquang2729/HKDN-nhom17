@@ -25,6 +25,7 @@ import {
   FieldSet,
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import {
   EvidenceUploadField,
@@ -38,6 +39,7 @@ import type {
   InvoiceSampleItem,
   PaymentChannel,
 } from '@/features/admin/data/sample-portal-data';
+import { recordManualPaymentApi } from '@/features/admin/lib/billing-api';
 import {
   formatVnd,
   formatVndInWords,
@@ -51,7 +53,9 @@ interface ManualPaymentDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   role: AdminPortalRole;
+  liveMode?: boolean;
   onRecorded?: (updatedInvoice: InvoiceSampleItem, message: string) => void;
+  onRecordedLive?: (message: string) => void;
 }
 
 const CHANNEL_OPTIONS: readonly {
@@ -71,12 +75,19 @@ const CHANNEL_OPTIONS: readonly {
   },
 ];
 
+function localDateTimeToIso(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString();
+}
+
 export function ManualPaymentDialog({
   invoice,
   open,
   onOpenChange,
   role,
+  liveMode = false,
   onRecorded,
+  onRecordedLive,
 }: ManualPaymentDialogProps) {
   const { recordManualPayment } = useAdminSampleStore();
 
@@ -87,6 +98,8 @@ export function ManualPaymentDialog({
   const [reason, setReason] = React.useState('');
   const [evidence, setEvidence] = React.useState<EvidenceAttachmentValue | null>(null);
   const [formError, setFormError] = React.useState<string | null>(null);
+  const [saving, setSaving] = React.useState(false);
+  const idempotencyKeyRef = React.useRef<string>('');
 
   React.useEffect(() => {
     if (!open || !invoice) return;
@@ -97,6 +110,8 @@ export function ManualPaymentDialog({
     setReason(`Thu tiền hóa đơn ${invoice.invoiceNumber} (${invoice.roomCode})`);
     setEvidence(null);
     setFormError(null);
+    setSaving(false);
+    idempotencyKeyRef.current = `pay_${invoice.id.slice(0, 8)}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   }, [open, invoice]);
 
   if (!invoice) {
@@ -122,7 +137,7 @@ export function ManualPaymentDialog({
     ? Math.max(0, parsedAmount - invoice.outstandingVnd)
     : 0;
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setFormError(null);
 
@@ -138,6 +153,38 @@ export function ManualPaymentDialog({
 
     if (!evidence?.evidenceCode) {
       setFormError('Bắt buộc đính kèm ảnh biên lai hoặc chứng từ giao dịch.');
+      return;
+    }
+
+    if (liveMode) {
+      setSaving(true);
+      try {
+        const res = await recordManualPaymentApi(invoice.id, {
+          idempotencyKey: idempotencyKeyRef.current,
+          expectedVersion: invoice.version,
+          channel,
+          amountVnd: parsedAmount,
+          receivedAt: localDateTimeToIso(receivedAt),
+          reason: reason.trim(),
+          externalReference: externalReference.trim() || undefined,
+          evidenceCode: evidence.evidenceCode,
+          evidenceFileName: evidence.fileName,
+          evidenceDataUrl: evidence.previewUrl?.startsWith('data:image/')
+            ? evidence.previewUrl
+            : undefined,
+        });
+        const newOutstanding = res.invoice?.outstandingVnd ?? remainingPreview;
+        const summaryText =
+          newOutstanding === 0
+            ? `Đã thu đủ hóa đơn ${invoice.invoiceNumber} (${invoice.roomCode})${excessPreview > 0 ? `, phát sinh khoản thu thừa ${formatVnd(excessPreview)} chờ Admin xử lý` : ''}.`
+            : `Đã thu ${formatVnd(parsedAmount)} cho ${invoice.invoiceNumber} (${invoice.roomCode}), còn nợ ${formatVnd(newOutstanding)}.`;
+        onRecordedLive?.(summaryText);
+        onOpenChange(false);
+      } catch (err) {
+        setFormError(err instanceof Error ? err.message : 'Không thể ghi nhận thanh toán.');
+      } finally {
+        setSaving(false);
+      }
       return;
     }
 
@@ -179,7 +226,7 @@ export function ManualPaymentDialog({
           </div>
           <div className="min-w-0 space-y-0.5">
             <DialogTitle className="text-base sm:text-lg">
-              Ghi nhận thanh toán & Gạch nợ thủ công
+              Ghi nhận thanh toán &amp; Gạch nợ thủ công
             </DialogTitle>
             <DialogDescription>
               Đối soát hóa đơn trực tiếp · Ghi nhận thực thu vào Sổ quỹ (FR.02.4.1)
@@ -359,6 +406,7 @@ export function ManualPaymentDialog({
             <EvidenceUploadField
               id="mp-evidence-file"
               variant="preview-card"
+              accept="image/png,image/jpeg,image/webp"
               label={
                 channel === 'bank_manual'
                   ? '5. Chứng từ / Biên lai chuyển khoản'
@@ -396,16 +444,25 @@ export function ManualPaymentDialog({
         <DialogFooter className="border-t border-border pt-4 sm:items-center sm:justify-between">
           <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
-            <span>Tự động phân bổ gạch nợ hóa đơn & ghi vào Sổ quỹ thu chi</span>
+            <span>Tự động phân bổ gạch nợ hóa đơn &amp; ghi vào Sổ quỹ thu chi</span>
           </span>
 
           <div className="flex flex-col-reverse gap-2 sm:flex-row">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              isDisabled={saving}
+              onClick={() => onOpenChange(false)}
+            >
               Hủy bỏ
             </Button>
-            <Button type="submit">
-              <ShieldCheck data-icon="inline-start" aria-hidden="true" />
-              Xác nhận gạch nợ & Ghi nhận thu
+            <Button type="submit" isDisabled={saving}>
+              {saving ? (
+                <Spinner data-icon="inline-start" aria-hidden="true" />
+              ) : (
+                <ShieldCheck data-icon="inline-start" aria-hidden="true" />
+              )}
+              Xác nhận gạch nợ &amp; Ghi nhận thu
             </Button>
           </div>
         </DialogFooter>

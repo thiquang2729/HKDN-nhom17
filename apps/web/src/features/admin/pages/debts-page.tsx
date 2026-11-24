@@ -72,6 +72,7 @@ const STATUS_PRIORITY: Record<InvoiceSampleItem['status'], number> = {
   partially_paid: 1,
   issued: 2,
   paid: 3,
+  void: 4,
 };
 
 export function DebtsPage() {

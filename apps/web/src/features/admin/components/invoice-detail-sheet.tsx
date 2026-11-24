@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Camera, Download, HandCoins } from 'lucide-react';
+import { Ban, Camera, Download, HandCoins } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -11,6 +11,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
+import { Spinner } from '@/components/ui/spinner';
 import {
   Table,
   TableBody,
@@ -19,12 +20,18 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { toast } from '@/components/ui/toast';
 import { StatusIndicator, type StatusTone } from '@/features/admin/components/status-indicator';
 import {
   getActorDisplayName,
   useAdminSampleStore,
 } from '@/features/admin/data/admin-sample-store';
 import type { InvoiceSampleItem } from '@/features/admin/data/sample-portal-data';
+import {
+  fetchInvoicePdfPayloadApi,
+  resolvePaymentExcessApi,
+  voidInvoiceApi,
+} from '@/features/admin/lib/billing-api';
 import { formatNumber, formatVnd } from '@/features/admin/lib/format';
 import type { AdminPortalRole } from '@/features/admin/navigation/admin-navigation';
 
@@ -33,7 +40,9 @@ interface InvoiceDetailSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   role: AdminPortalRole;
+  liveMode?: boolean;
   onRequestPayment: (invoice: InvoiceSampleItem) => void;
+  onInvoiceUpdated?: (message?: string) => void;
 }
 
 const STATUS_META: Record<
@@ -44,6 +53,7 @@ const STATUS_META: Record<
   partially_paid: { label: 'Thanh toán một phần', tone: 'expiring' },
   issued: { label: 'Chờ thu tiền', tone: 'neutral' },
   overdue: { label: 'Quá hạn', tone: 'overdue' },
+  void: { label: 'Đã hủy (Void)', tone: 'neutral' },
 };
 
 export function InvoiceDetailSheet({
@@ -51,22 +61,31 @@ export function InvoiceDetailSheet({
   open,
   onOpenChange,
   role,
+  liveMode = false,
   onRequestPayment,
+  onInvoiceUpdated,
 }: InvoiceDetailSheetProps) {
   const { resolvePaymentExcess } = useAdminSampleStore();
   const [expandedEvidenceLineId, setExpandedEvidenceLineId] = React.useState<
     string | null
   >(null);
-  const [pdfNotice, setPdfNotice] = React.useState<string | null>(null);
-  React.useEffect(() => { if (!pdfNotice) return; const timer = window.setTimeout(() => setPdfNotice(null), 3000); return () => window.clearTimeout(timer); }, [pdfNotice]);
   const [resolutionNotes, setResolutionNotes] = React.useState<Record<string, string>>({});
+  const [resolvingId, setResolvingId] = React.useState<string | null>(null);
   const [excessError, setExcessError] = React.useState<string | null>(null);
+  const [downloadingPdf, setDownloadingPdf] = React.useState(false);
+
+  const [voidingOpen, setVoidingOpen] = React.useState(false);
+  const [voidReason, setVoidReason] = React.useState('');
+  const [voiding, setVoiding] = React.useState(false);
+  const [voidError, setVoidError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     if (!open) {
       setExpandedEvidenceLineId(null);
-      setPdfNotice(null);
       setExcessError(null);
+      setVoidingOpen(false);
+      setVoidReason('');
+      setVoidError(null);
     }
   }, [open, invoice?.id]);
 
@@ -75,10 +94,33 @@ export function InvoiceDetailSheet({
   }
 
   const statusMeta = STATUS_META[invoice.status];
+  const canVoid =
+    liveMode &&
+    invoice.status !== 'void' &&
+    invoice.paidVnd === 0 &&
+    invoice.payments.length === 0;
 
-  const handleResolveExcess = (paymentId: string) => {
+  const handleResolveExcess = async (paymentId: string) => {
     setExcessError(null);
-    const note = resolutionNotes[paymentId] ?? '';
+    const note = (resolutionNotes[paymentId] ?? '').trim();
+    if (note.length < 3) {
+      setExcessError('Vui lòng nhập ghi chú xử lý tiền thừa (tối thiểu 3 ký tự).');
+      return;
+    }
+
+    if (liveMode) {
+      setResolvingId(paymentId);
+      try {
+        await resolvePaymentExcessApi(paymentId, note);
+        onInvoiceUpdated?.('Đã xác nhận xử lý khoản tiền thừa.');
+      } catch (err) {
+        setExcessError(err instanceof Error ? err.message : 'Không thể xử lý tiền thừa.');
+      } finally {
+        setResolvingId(null);
+      }
+      return;
+    }
+
     const result = resolvePaymentExcess({
       invoiceId: invoice.id,
       paymentId,
@@ -87,6 +129,66 @@ export function InvoiceDetailSheet({
     });
     if (!result.ok) {
       setExcessError(result.error);
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    if (!liveMode) {
+      toast.add({
+        type: 'info',
+        title: 'Chế độ dữ liệu mẫu',
+        description: `Đăng nhập hệ thống để xuất hóa đơn ${invoice.invoiceNumber} từ API.`,
+      });
+      return;
+    }
+    setDownloadingPdf(true);
+    try {
+      const payload = await fetchInvoicePdfPayloadApi(invoice.id);
+      const win = window.open('', '_blank', 'noopener,noreferrer');
+      if (win) {
+        const linesHtml = payload.invoice.lines
+          .map(
+            (l) =>
+              `<tr><td style="padding:6px;border-bottom:1px solid #ddd">${l.description}</td><td style="padding:6px;border-bottom:1px solid #ddd;text-align:right">${l.quantity} ${l.unitLabel}</td><td style="padding:6px;border-bottom:1px solid #ddd;text-align:right">${formatVnd(l.unitPriceVnd)}</td><td style="padding:6px;border-bottom:1px solid #ddd;text-align:right"><strong>${formatVnd(l.amountVnd)}</strong></td></tr>`,
+          )
+          .join('');
+        win.document.write(`<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${payload.invoice.invoiceNumber}</title></head><body style="font-family:sans-serif;max-width:720px;margin:24px auto;color:#111"><h2>${payload.organizationName}</h2><p style="color:#555;margin-top:-8px">${payload.organizationAddress}</p><hr/><h3>HÓA ĐƠN THU PHÍ · ${payload.invoice.invoiceNumber}</h3><p>Phòng: <strong>${payload.invoice.roomCode}</strong> · Cư dân: <strong>${payload.invoice.primaryPayer}</strong> · Hạn thu: <strong>${payload.invoice.dueOn}</strong></p><table style="width:100%;border-collapse:collapse;margin-top:12px"><thead><tr style="background:#f5f5f5"><th style="padding:6px;text-align:left">Khoản mục</th><th style="padding:6px;text-align:right">SL</th><th style="padding:6px;text-align:right">Đơn giá</th><th style="padding:6px;text-align:right">Thành tiền</th></tr></thead><tbody>${linesHtml}</tbody></table><p style="text-align:right;font-size:16px;margin-top:16px"><strong>Tổng nghĩa vụ kỳ mới: ${formatVnd(payload.invoice.currentTotalVnd)}</strong></p><p style="text-align:right;color:#555">Đã thu: ${formatVnd(payload.invoice.paidVnd)} · Còn nợ: <strong>${formatVnd(payload.invoice.outstandingVnd)}</strong></p><script>window.print()</script></body></html>`);
+        win.document.close();
+      } else {
+        toast.add({
+          type: 'success',
+          title: 'Đã tải dữ liệu bản in',
+          description: `Hóa đơn ${payload.invoice.invoiceNumber} sẵn sàng in.`,
+        });
+      }
+    } catch (err) {
+      toast.add({
+        type: 'error',
+        title: 'Không tải được bản in hóa đơn',
+        description: err instanceof Error ? err.message : 'Vui lòng thử lại.',
+      });
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  const handleConfirmVoid = async () => {
+    setVoidError(null);
+    if (voidReason.trim().length < 3) {
+      setVoidError('Vui lòng nhập lý do hủy hóa đơn (tối thiểu 3 ký tự).');
+      return;
+    }
+    setVoiding(true);
+    try {
+      await voidInvoiceApi(invoice.id, voidReason.trim(), invoice.version);
+      setVoidingOpen(false);
+      setVoidReason('');
+      onInvoiceUpdated?.(`Đã hủy hóa đơn ${invoice.invoiceNumber} và mở khóa chỉ số liên quan.`);
+      onOpenChange(false);
+    } catch (err) {
+      setVoidError(err instanceof Error ? err.message : 'Không thể hủy hóa đơn.');
+    } finally {
+      setVoiding(false);
     }
   };
 
@@ -110,7 +212,7 @@ export function InvoiceDetailSheet({
         <div className="space-y-6 px-4 pb-4">
           <div className="space-y-2">
             <h3 className="text-sm font-semibold text-foreground">
-              Bảng kê chi tiết & ảnh đồng hồ đối chứng (B08)
+              Bảng kê chi tiết &amp; ảnh đồng hồ đối chứng
             </h3>
             <Table aria-label="Bảng kê các dòng hóa đơn">
               <TableHeader>
@@ -229,7 +331,7 @@ export function InvoiceDetailSheet({
 
           <div className="space-y-2 border-t border-border pt-4">
             <h3 className="text-sm font-semibold text-foreground">
-              Lịch sử thu tiền & đối soát ({invoice.payments.length})
+              Lịch sử thu tiền &amp; đối soát ({invoice.payments.length})
             </h3>
             {invoice.payments.length === 0 ? (
               <p className="text-sm text-muted-foreground">
@@ -308,8 +410,12 @@ export function InvoiceDetailSheet({
                               type="button"
                               size="sm"
                               variant="outline"
-                              onClick={() => handleResolveExcess(payment.id)}
+                              isDisabled={resolvingId === payment.id}
+                              onClick={() => void handleResolveExcess(payment.id)}
                             >
+                              {resolvingId === payment.id && (
+                                <Spinner data-icon="inline-start" aria-hidden="true" />
+                              )}
                               Xác nhận xử lý thừa
                             </Button>
                           </Field>
@@ -323,30 +429,75 @@ export function InvoiceDetailSheet({
             {excessError && <FieldError>{excessError}</FieldError>}
           </div>
 
-          {pdfNotice && (
-            <p
-              role="status"
-              className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-foreground"
-            >
-              {pdfNotice}
-            </p>
+          {canVoid && voidingOpen && (
+            <div className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+              <Field>
+                <FieldLabel htmlFor="void-invoice-reason">
+                  Lý do hủy hóa đơn (trạng thái cuối, không thể mở lại)
+                </FieldLabel>
+                <Input
+                  id="void-invoice-reason"
+                  placeholder="Ví dụ: Chốt nhầm chỉ số nước cần nhập lại"
+                  value={voidReason}
+                  onChange={(e) => setVoidReason(e.target.value)}
+                />
+              </Field>
+              {voidError && <FieldError>{voidError}</FieldError>}
+              <div className="flex items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  isDisabled={voiding}
+                  onClick={() => {
+                    setVoidingOpen(false);
+                    setVoidError(null);
+                  }}
+                >
+                  Đóng
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  isDisabled={voiding}
+                  onClick={() => void handleConfirmVoid()}
+                >
+                  {voiding && <Spinner data-icon="inline-start" aria-hidden="true" />}
+                  Xác nhận hủy hóa đơn
+                </Button>
+              </div>
+            </div>
           )}
         </div>
 
         <SheetFooter className="border-t border-border bg-card px-4 py-3 sm:flex-row sm:justify-between">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() =>
-              setPdfNotice(
-                `Xuất PDF cho ${invoice.invoiceNumber} sẽ tải từ GET /api/v1/invoices/${invoice.id}/pdf khi kết nối backend.`,
-              )
-            }
-          >
-            <Download data-icon="inline-start" aria-hidden="true" />
-            Tải hóa đơn PDF
-          </Button>
-          {invoice.outstandingVnd > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              isDisabled={downloadingPdf}
+              onClick={() => void handleDownloadPdf()}
+            >
+              {downloadingPdf ? (
+                <Spinner data-icon="inline-start" aria-hidden="true" />
+              ) : (
+                <Download data-icon="inline-start" aria-hidden="true" />
+              )}
+              In / Tải PDF
+            </Button>
+            {canVoid && !voidingOpen && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setVoidingOpen(true)}
+              >
+                <Ban data-icon="inline-start" aria-hidden="true" />
+                Hủy hóa đơn
+              </Button>
+            )}
+          </div>
+          {invoice.status !== 'void' && invoice.outstandingVnd > 0 && (
             <Button
               type="button"
               onClick={() => {
@@ -363,4 +514,3 @@ export function InvoiceDetailSheet({
     </Sheet>
   );
 }
-

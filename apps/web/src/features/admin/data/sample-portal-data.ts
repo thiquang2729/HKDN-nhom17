@@ -156,7 +156,7 @@ export interface InvoiceSampleItem {
   dueOn: string;
   overdueDays: number;
   version: number;
-  status: 'paid' | 'partially_paid' | 'issued' | 'overdue';
+  status: 'paid' | 'partially_paid' | 'issued' | 'overdue' | 'void';
   lines: InvoiceLineItem[];
   payments: ManualPaymentRecord[];
 }

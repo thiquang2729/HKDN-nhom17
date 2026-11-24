@@ -3,24 +3,19 @@ import { Prisma } from '@prisma/client';
 import { day, fail, iso, type PortalContextHelpers, type Tx } from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
 import { calculateUtilityCharge, roundVnd } from '../pricing/index.js';
-import { batchInvoiceSchema } from './billing.schemas.js';
-
-function computeOverdueDays(dueOn: Date, outstandingVnd: number): number {
-  if (outstandingVnd <= 0) return 0;
-  const diffMs = day().getTime() - dueOn.getTime();
-  return diffMs > 0 ? Math.floor(diffMs / 86_400_000) : 0;
-}
-
-function deriveInvoiceStatus(
-  paidVnd: number,
-  outstandingVnd: number,
-  dueOn: Date,
-): 'paid' | 'partially_paid' | 'issued' | 'overdue' {
-  if (outstandingVnd <= 0) return 'paid';
-  if (computeOverdueDays(dueOn, outstandingVnd) > 0) return 'overdue';
-  if (paidVnd > 0) return 'partially_paid';
-  return 'issued';
-}
+import {
+  buildInvoiceEtag,
+  buildInvoiceNumber,
+  buildReconciliationSeries,
+  canVoidInvoice,
+  computeOverdueDays,
+  deriveInvoiceStatus,
+} from './billing.domain.js';
+import {
+  batchInvoiceSchema,
+  listInvoicesQuerySchema,
+  voidInvoiceSchema,
+} from './billing.schemas.js';
 
 const invoiceInclude = {
   room: true,
@@ -34,8 +29,10 @@ type FullInvoice = Prisma.InvoiceGetPayload<{ include: typeof invoiceInclude }>;
 
 export function serializeInvoice(inv: FullInvoice) {
   const paidVnd = Number(inv.paidVnd);
-  const outstandingVnd = Number(inv.outstandingVnd);
-  const overdueDays = computeOverdueDays(inv.dueOn, outstandingVnd);
+  const outstandingVnd = inv.status === 'void' ? 0 : Number(inv.outstandingVnd);
+  const today = day();
+  const overdueDays =
+    inv.status === 'void' ? 0 : computeOverdueDays(inv.dueOn, outstandingVnd, today);
   return {
     id: inv.id,
     invoiceNumber: inv.invoiceNumber,
@@ -55,7 +52,7 @@ export function serializeInvoice(inv: FullInvoice) {
     dueOn: iso(inv.dueOn),
     overdueDays,
     version: inv.version,
-    status: deriveInvoiceStatus(paidVnd, outstandingVnd, inv.dueOn),
+    status: deriveInvoiceStatus(inv.status, paidVnd, outstandingVnd, inv.dueOn, today),
     lines: inv.lines.map((l) => ({
       id: l.id,
       kind: l.kind,
@@ -97,7 +94,12 @@ export function serializeInvoice(inv: FullInvoice) {
   };
 }
 
-async function findActiveTariff(tx: Tx, tenantId: string, utility: 'electricity' | 'water', atDate: Date) {
+async function findActiveTariff(
+  tx: Tx,
+  tenantId: string,
+  utility: 'electricity' | 'water',
+  atDate: Date,
+) {
   return tx.tariffPlan.findFirst({
     where: {
       tenantId,
@@ -122,39 +124,65 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
     });
     if (!period) return fail(404, 'Không tìm thấy kỳ hóa đơn.');
 
-    const [contracts, existingInvoices, readings] = await Promise.all([
-      db.contract.findMany({
-        where: {
-          tenantId: ctx.tenantId,
-          status: 'active',
-          startsOn: { lte: period.endsOn },
-          endsOn: { gte: period.startsOn },
-        },
-        include: { room: true, resident: { include: { user: true } } },
-        orderBy: [{ room: { floor: 'asc' } }, { room: { code: 'asc' } }],
-      }),
-      db.invoice.findMany({
-        where: { tenantId: ctx.tenantId, billingPeriodId },
-        select: { contractId: true, invoiceNumber: true },
-      }),
-      db.meterReading.findMany({
-        where: { tenantId: ctx.tenantId, billingPeriodId },
-      }),
-    ]);
+    const [contracts, existingInvoices, readings, elecTariff, waterTariff, activeServices] =
+      await Promise.all([
+        db.contract.findMany({
+          where: {
+            tenantId: ctx.tenantId,
+            status: 'active',
+            startsOn: { lte: period.endsOn },
+            endsOn: { gte: period.startsOn },
+          },
+          include: { room: true, resident: { include: { user: true } } },
+          orderBy: [{ room: { floor: 'asc' } }, { room: { code: 'asc' } }],
+        }),
+        db.invoice.findMany({
+          where: { tenantId: ctx.tenantId, billingPeriodId },
+          select: { contractId: true, invoiceNumber: true, status: true },
+        }),
+        db.meterReading.findMany({
+          where: { tenantId: ctx.tenantId, billingPeriodId },
+        }),
+        findActiveTariff(db, ctx.tenantId, 'electricity', period.endsOn),
+        findActiveTariff(db, ctx.tenantId, 'water', period.endsOn),
+        db.serviceItem.findMany({
+          where: { tenantId: ctx.tenantId, active: true },
+          include: {
+            rates: {
+              where: {
+                validFrom: { lte: period.endsOn },
+                OR: [{ validTo: null }, { validTo: { gte: period.endsOn } }],
+              },
+              orderBy: { validFrom: 'desc' },
+              take: 1,
+            },
+          },
+        }),
+      ]);
 
-    const issuedMap = new Map(existingInvoices.map((i) => [i.contractId, i.invoiceNumber]));
+    const missingTariffs: string[] = [];
+    if (!elecTariff) missingTariffs.push('electricity');
+    if (!waterTariff) missingTariffs.push('water');
+
+    const serviceTotalVnd = activeServices.reduce(
+      (sum, svc) => sum + (svc.rates[0] ? roundVnd(Number(svc.rates[0].amountVnd)) : 0),
+      0,
+    );
+
+    const issuedMap = new Map(existingInvoices.map((i) => [i.contractId, i]));
     const ready: Array<Record<string, unknown>> = [];
     const pendingMeter: Array<Record<string, unknown>> = [];
     const alreadyIssued: Array<Record<string, unknown>> = [];
 
     for (const c of contracts) {
-      const existingNo = issuedMap.get(c.id);
-      if (existingNo) {
+      const existing = issuedMap.get(c.id);
+      if (existing) {
         alreadyIssued.push({
           contractId: c.id,
           roomCode: c.room.code,
           primaryPayer: c.resident.user.displayName,
-          invoiceNumber: existingNo,
+          invoiceNumber: existing.invoiceNumber,
+          status: existing.status,
         });
         continue;
       }
@@ -169,28 +197,121 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           contractId: c.id,
           roomId: c.roomId,
           roomCode: c.room.code,
+          contractCode: 'HD-' + c.id.slice(0, 8).toUpperCase(),
           primaryPayer: c.resident.user.displayName,
           missingUtilities: missing,
         });
       } else {
+        const rentVnd = roundVnd(Number(c.rentAmountVnd));
+        const elecCost = elecTariff
+          ? calculateUtilityCharge(
+              Number(elec!.consumption),
+              elecTariff.pricingMethod as 'fixed' | 'tiered',
+              elecTariff.tiers.map((t) => ({
+                position: t.position,
+                fromQuantity: Number(t.fromQuantity),
+                toQuantity: t.toQuantity === null ? null : Number(t.toQuantity),
+                unitPriceVnd: Number(t.unitPriceVnd),
+              })),
+            ).totalVnd
+          : 0;
+        const waterCost = waterTariff
+          ? calculateUtilityCharge(
+              Number(water!.consumption),
+              waterTariff.pricingMethod as 'fixed' | 'tiered',
+              waterTariff.tiers.map((t) => ({
+                position: t.position,
+                fromQuantity: Number(t.fromQuantity),
+                toQuantity: t.toQuantity === null ? null : Number(t.toQuantity),
+                unitPriceVnd: Number(t.unitPriceVnd),
+              })),
+            ).totalVnd
+          : 0;
+
         ready.push({
           contractId: c.id,
+          contractCode: 'HD-' + c.id.slice(0, 8).toUpperCase(),
           roomId: c.roomId,
           roomCode: c.room.code,
           primaryPayer: c.resident.user.displayName,
-          rentAmountVnd: Number(c.rentAmountVnd),
+          rentAmountVnd: rentVnd,
           electricityConsumption: Number(elec!.consumption),
           waterConsumption: Number(water!.consumption),
+          estimatedTotalVnd: rentVnd + elecCost + waterCost + serviceTotalVnd,
         });
       }
     }
 
     res.json({
       data: {
-        billingPeriod: { id: period.id, code: period.code, label: period.label, dueOn: iso(period.dueOn) },
+        billingPeriod: {
+          id: period.id,
+          code: period.code,
+          label: period.label,
+          dueOn: iso(period.dueOn),
+        },
+        tariffsReady: missingTariffs.length === 0,
+        missingTariffs,
         ready,
         pendingMeter,
         alreadyIssued,
+      },
+    });
+  });
+
+  // Summary endpoint with strict RBAC separation (docs/ROLES.md section 4):
+  // Manager receives operational status counts ONLY; Admin (landlord) also receives financial reconciliation series & totals.
+  router.get('/me/invoices/summary', async (req, res) => {
+    const ctx = await context(req, 'billing.read');
+    const invoices = await db.invoice.findMany({
+      where: { tenantId: ctx.tenantId },
+      include: { billingPeriod: true },
+      orderBy: [{ issuedAt: 'desc' }],
+    });
+
+    const today = day();
+    const counts = {
+      total: invoices.length,
+      paid: 0,
+      partially_paid: 0,
+      issued: 0,
+      overdue: 0,
+      void: 0,
+    };
+
+    for (const inv of invoices) {
+      const paidVnd = Number(inv.paidVnd);
+      const outstandingVnd = inv.status === 'void' ? 0 : Number(inv.outstandingVnd);
+      const st = deriveInvoiceStatus(inv.status, paidVnd, outstandingVnd, inv.dueOn, today);
+      counts[st] += 1;
+    }
+
+    if (ctx.member.role !== 'landlord') {
+      res.json({ data: { counts } });
+      return;
+    }
+
+    const reconciliationSeries = buildReconciliationSeries(
+      invoices.map((inv) => ({
+        status: inv.status,
+        periodCode: inv.billingPeriod.code,
+        periodStartsOn: inv.billingPeriod.startsOn,
+        currentTotalVnd: Number(inv.currentTotalVnd),
+        paidVnd: Number(inv.paidVnd),
+      })),
+    );
+    const activeInvoices = invoices.filter((i) => i.status !== 'void' && i.status !== 'draft');
+    const totalIssuedVnd = activeInvoices.reduce((s, i) => s + Number(i.currentTotalVnd), 0);
+    const totalCollectedVnd = activeInvoices.reduce((s, i) => s + Number(i.paidVnd), 0);
+    const totalOutstandingVnd = activeInvoices.reduce((s, i) => s + Number(i.outstandingVnd), 0);
+
+    res.json({
+      data: {
+        counts,
+        reconciliationSeries,
+        totalIssuedVnd,
+        totalCollectedVnd,
+        totalOutstandingVnd,
       },
     });
   });
@@ -237,21 +358,44 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
       });
 
       const createdInvoices: FullInvoice[] = [];
-      const skippedPendingMeter: Array<{ contractId: string; roomCode: string; reason: string }> = [];
+      const skippedPendingMeter: Array<{ contractId: string; roomCode: string; reason: string }> =
+        [];
+      const skippedAlreadyIssued: Array<{
+        contractId: string;
+        roomCode: string;
+        invoiceNumber: string;
+      }> = [];
 
       for (const c of contracts) {
         const exists = await tx.invoice.findFirst({
           where: { tenantId: ctx.tenantId, billingPeriodId: period.id, contractId: c.id },
         });
-        if (exists) continue;
+        if (exists) {
+          skippedAlreadyIssued.push({
+            contractId: c.id,
+            roomCode: c.room.code,
+            invoiceNumber: exists.invoiceNumber,
+          });
+          continue;
+        }
 
         const [elecReading, waterReading] = await Promise.all([
           tx.meterReading.findFirst({
-            where: { tenantId: ctx.tenantId, billingPeriodId: period.id, roomId: c.roomId, utility: 'electricity' },
+            where: {
+              tenantId: ctx.tenantId,
+              billingPeriodId: period.id,
+              roomId: c.roomId,
+              utility: 'electricity',
+            },
             orderBy: { readAt: 'desc' },
           }),
           tx.meterReading.findFirst({
-            where: { tenantId: ctx.tenantId, billingPeriodId: period.id, roomId: c.roomId, utility: 'water' },
+            where: {
+              tenantId: ctx.tenantId,
+              billingPeriodId: period.id,
+              roomId: c.roomId,
+              utility: 'water',
+            },
             orderBy: { readAt: 'desc' },
           }),
         ]);
@@ -343,18 +487,19 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
 
         const currentTotalVnd = linesData.reduce((sum, l) => sum + Number(l.amountVnd), 0);
 
-        // Prior debt is DISPLAY-ONLY from earlier unpaid invoices; never added to currentTotalVnd!
+        // Prior debt is DISPLAY-ONLY from earlier unpaid non-void invoices; never added to currentTotalVnd!
         const priorUnpaid = await tx.invoice.aggregate({
           where: {
             tenantId: ctx.tenantId,
             contractId: c.id,
+            status: { notIn: ['void', 'draft'] },
             outstandingVnd: { gt: 0 },
           },
           _sum: { outstandingVnd: true },
         });
         const priorDebtDisplayVnd = Number(priorUnpaid._sum.outstandingVnd ?? 0);
 
-        const invoiceNumber = `INV-${period.code.replace(/[^A-Z0-9]/gi, '')}-${c.room.code.replace(/[^A-Z0-9]/gi, '')}`;
+        const invoiceNumber = buildInvoiceNumber(period.code, c.room.code);
 
         const created = await tx.invoice.create({
           data: {
@@ -403,7 +548,10 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
             tenantId: ctx.tenantId,
             jobType: 'invoice_pdf',
             idempotencyKey: `invoice_pdf:${created.id}`,
-            payloadJson: JSON.stringify({ invoiceId: created.id, invoiceNumber: created.invoiceNumber }),
+            payloadJson: JSON.stringify({
+              invoiceId: created.id,
+              invoiceNumber: created.invoiceNumber,
+            }),
             createdById: ctx.user.id,
           },
           update: {},
@@ -416,6 +564,7 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
       return {
         issued: createdInvoices.map(serializeInvoice),
         skippedPendingMeter,
+        skippedAlreadyIssued,
       };
     });
 
@@ -424,19 +573,34 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
 
   router.get('/me/invoices', async (req, res) => {
     const ctx = await context(req, 'billing.read');
-    const billingPeriodId =
-      typeof req.query.billingPeriodId === 'string' && req.query.billingPeriodId
-        ? uuid.parse(req.query.billingPeriodId)
-        : undefined;
+    const query = listInvoicesQuerySchema.parse(req.query);
     const invoices = await db.invoice.findMany({
       where: {
         tenantId: ctx.tenantId,
-        ...(billingPeriodId ? { billingPeriodId } : {}),
+        ...(query.billingPeriodId ? { billingPeriodId: query.billingPeriodId } : {}),
+        ...(query.roomId ? { roomId: query.roomId } : {}),
+        ...(query.contractId ? { contractId: query.contractId } : {}),
       },
       include: invoiceInclude,
       orderBy: [{ issuedAt: 'desc' }],
     });
-    res.json({ data: invoices.map(serializeInvoice) });
+
+    let serialized = invoices.map(serializeInvoice);
+    if (query.status) {
+      serialized = serialized.filter((item) => item.status === query.status);
+    }
+    if (query.search) {
+      const q = query.search.toLowerCase();
+      serialized = serialized.filter(
+        (item) =>
+          item.invoiceNumber.toLowerCase().includes(q) ||
+          item.roomCode.toLowerCase().includes(q) ||
+          item.primaryPayer.toLowerCase().includes(q) ||
+          item.periodLabel.toLowerCase().includes(q),
+      );
+    }
+
+    res.json({ data: serialized });
   });
 
   router.get('/me/invoices/:id', async (req, res) => {
@@ -447,10 +611,76 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
       include: invoiceInclude,
     });
     if (!inv) return fail(404, 'Không tìm thấy hóa đơn.');
+    res.setHeader('ETag', buildInvoiceEtag(inv));
     res.json({ data: serializeInvoice(inv) });
   });
 
-  // Resident view: only own issued invoices + meter evidence
+  // Void an unpaid issued invoice (FR.02.1.1 & 08-cross-layer-contract: terminal state)
+  router.post('/me/invoices/:id/void', async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    const input = voidInvoiceSchema.parse(req.body);
+    const ifMatch = req.get('if-match')?.trim();
+
+    const updated = await mutate(req, 'billing.manage', async (tx, ctx) => {
+      const inv = await tx.invoice.findFirst({
+        where: { id, tenantId: ctx.tenantId },
+        include: invoiceInclude,
+      });
+      if (!inv) return fail(404, 'Không tìm thấy hóa đơn.');
+
+      const currentEtag = buildInvoiceEtag(inv);
+      if (ifMatch && ifMatch !== '*' && ifMatch !== currentEtag) {
+        return fail(412, 'Hóa đơn đã thay đổi phiên bản. Vui lòng tải lại trước khi hủy.');
+      }
+
+      const check = canVoidInvoice({
+        status: inv.status,
+        paidVnd: Number(inv.paidVnd),
+        paymentCount: inv.payments.length,
+      });
+      if (!check.ok) {
+        return fail(409, check.reason);
+      }
+
+      const voided = await tx.invoice.update({
+        where: { id: inv.id },
+        data: {
+          status: 'void',
+          outstandingVnd: new Prisma.Decimal(0),
+          version: { increment: 1 },
+        },
+        include: invoiceInclude,
+      });
+
+      // Unlock meter readings linked to this invoice if no other non-void invoice references them
+      const readingIds = inv.lines
+        .map((l) => l.meterReadingId)
+        .filter((rid): rid is string => Boolean(rid));
+      for (const readingId of readingIds) {
+        const otherRefs = await tx.invoiceLine.count({
+          where: {
+            meterReadingId: readingId,
+            invoiceId: { not: inv.id },
+            invoice: { status: { not: 'void' } },
+          },
+        });
+        if (otherRefs === 0) {
+          await tx.meterReading.updateMany({
+            where: { id: readingId, tenantId: ctx.tenantId },
+            data: { lockedForBilling: false },
+          });
+        }
+      }
+
+      await audit(tx, ctx, 'billing.invoice.voided', `${inv.id}:${input.reason.slice(0, 120)}`);
+      return voided;
+    });
+
+    res.setHeader('ETag', buildInvoiceEtag(updated));
+    res.json({ data: serializeInvoice(updated) });
+  });
+
+  // Resident view: only own non-draft invoices + meter evidence
   router.get('/me/resident/invoices', async (req, res) => {
     const ctx = await context(req, 'resident.invoices.read');
     const resident = await db.resident.findFirst({
@@ -458,7 +688,11 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
     });
     if (!resident) return fail(404, 'Chưa có hồ sơ cư dân.');
     const invoices = await db.invoice.findMany({
-      where: { tenantId: ctx.tenantId, residentId: resident.id },
+      where: {
+        tenantId: ctx.tenantId,
+        residentId: resident.id,
+        status: { not: 'draft' },
+      },
       include: invoiceInclude,
       orderBy: [{ issuedAt: 'desc' }],
     });
@@ -475,6 +709,9 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
     });
     if (!inv) return fail(404, 'Không tìm thấy hóa đơn.');
     if (ctx.member.role === 'resident') {
+      if (inv.status === 'draft') {
+        return fail(403, 'Cư dân không được xem hóa đơn nháp.');
+      }
       const resident = await db.resident.findFirst({
         where: { tenantId: ctx.tenantId, userId: ctx.user.id },
       });
