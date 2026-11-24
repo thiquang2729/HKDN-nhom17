@@ -37,6 +37,35 @@ interface EvidenceUploadFieldProps {
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
+function buildSampleEvidencePng(title: string, code: string): string {
+  const fallback1x1 =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  if (typeof document === 'undefined') return fallback1x1;
+  const canvas = document.createElement('canvas');
+  canvas.width = 420;
+  canvas.height = 220;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return fallback1x1;
+  ctx.fillStyle = '#f6f7f8';
+  ctx.fillRect(0, 0, 420, 220);
+  ctx.fillStyle = '#18364c';
+  ctx.fillRect(20, 20, 380, 36);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '600 14px sans-serif';
+  ctx.fillText(title.slice(0, 42), 34, 43);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(20, 72, 380, 96);
+  ctx.strokeStyle = '#cfd6da';
+  ctx.strokeRect(20, 72, 380, 96);
+  ctx.fillStyle = '#26343d';
+  ctx.font = '700 18px monospace';
+  ctx.fillText(code.slice(0, 28), 34, 110);
+  ctx.fillStyle = '#55626b';
+  ctx.font = '12px sans-serif';
+  ctx.fillText('Ảnh đồng hồ mẫu phục vụ kiểm tra HKDN', 34, 140);
+  return canvas.toDataURL('image/png');
+}
+
 function buildSampleEvidenceSvg(title: string, code: string): string {
   const safeTitle = title.replace(/[<>&'"]/g, '');
   const safeCode = code.replace(/[<>&'"]/g, '');
@@ -123,11 +152,14 @@ export function EvidenceUploadField({
   const handleUseSampleAttachment = () => {
     setFileError(null);
     const code = `${sampleCodePrefix}_MAU_${String(Date.now()).slice(-4)}`;
+    const isImageOnly = !accept.includes('pdf');
     onChange({
       evidenceCode: code,
-      fileName: `${code.toLowerCase()}.svg`,
+      fileName: `${code.toLowerCase()}.${isImageOnly ? 'png' : 'svg'}`,
       byteSize: 48_200,
-      previewUrl: buildSampleEvidenceSvg(sampleTitle, code),
+      previewUrl: isImageOnly
+        ? buildSampleEvidencePng(sampleTitle, code)
+        : buildSampleEvidenceSvg(sampleTitle, code),
     });
   };
 

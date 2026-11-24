@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+import {
+  calculateProratedAmount,
+  calculateUtilityCharge,
+  validateTierContinuity,
+} from './pricing.domain.js';
+
+describe('pricing.domain', () => {
+  it('calculates fixed tariff accurately with VND rounding', () => {
+    const result = calculateUtilityCharge(123.5, 'fixed', [
+      { position: 1, fromQuantity: 0, toQuantity: null, unitPriceVnd: 3500 },
+    ]);
+    expect(result.totalVnd).toBe(432250);
+    expect(result.effectiveUnitPriceVnd).toBe(3500);
+    expect(result.breakdown).toHaveLength(1);
+  });
+
+  it('calculates progressive tiered tariff across exact tier boundaries', () => {
+    const tiers = [
+      { position: 1, fromQuantity: 0, toQuantity: 50, unitPriceVnd: 2000 },
+      { position: 2, fromQuantity: 50, toQuantity: 100, unitPriceVnd: 2500 },
+      { position: 3, fromQuantity: 100, toQuantity: null, unitPriceVnd: 3500 },
+    ];
+    expect(validateTierContinuity(tiers)).toBeNull();
+
+    // Exact boundary 50
+    expect(calculateUtilityCharge(50, 'tiered', tiers).totalVnd).toBe(100000);
+    // Boundary + 1 = 51
+    expect(calculateUtilityCharge(51, 'tiered', tiers).totalVnd).toBe(102500);
+    // Across all 3 tiers: 50*2000 + 50*2500 + 20*3500 = 100000 + 125000 + 70000 = 295000
+    const res = calculateUtilityCharge(120, 'tiered', tiers);
+    expect(res.totalVnd).toBe(295000);
+    expect(res.breakdown).toHaveLength(3);
+  });
+
+  it('rejects discontinuous or invalid tiers', () => {
+    expect(
+      validateTierContinuity([
+        { position: 1, fromQuantity: 0, toQuantity: 50, unitPriceVnd: 2000 },
+        { position: 2, fromQuantity: 60, toQuantity: null, unitPriceVnd: 3000 },
+      ]),
+    ).not.toBeNull();
+  });
+
+  it('calculates prorated monthly amount for partial period', () => {
+    expect(calculateProratedAmount(6_000_000, 15, 30)).toBe(3_000_000);
+    expect(calculateProratedAmount(5_000_000, 10, 30)).toBe(1_666_667);
+    expect(calculateProratedAmount(5_000_000, 31, 30)).toBe(5_000_000);
+  });
+});

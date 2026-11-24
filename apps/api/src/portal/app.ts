@@ -8,8 +8,14 @@ import { randomInt } from 'node:crypto';
 import { z } from 'zod';
 import { digest, token, hashPassword, verifyPassword, sealIdentity, otpDigest } from './security.js';
 import { email, name, password, phone, roles, uuid, residentInput, roomInput, leaseInput, newRenterInput, contractInput } from './validation.js';
+import { Problem, createPortalContext, fail, permissions as allPermissions, type Tx } from './context.js';
+import { createPricingRouter } from '../modules/pricing/index.js';
+import { createUtilitiesRouter } from '../modules/utilities/index.js';
+import { createBillingRouter } from '../modules/billing/index.js';
+import { createPaymentsRouter } from '../modules/payments/index.js';
+import { createTicketsRouter } from '../modules/tickets/index.js';
+import { createCommunicationsRouter } from '../modules/communications/index.js';
 
-type Tx = Prisma.TransactionClient;
 export interface PortalOptions {
   origin: string;
   development?: boolean;
@@ -18,21 +24,12 @@ export interface PortalOptions {
   localMail: boolean;
   sendCode: (email:string,code:string)=>Promise<void>;
 }
-class Problem extends Error { constructor(public status:number,message:string){super(message);} }
-const fail=(status:number,message:string):never=>{throw new Problem(status,message);};
 const userInclude = {memberships:{include:{tenant:true}}} as const;
 const publicUser=(u:Prisma.UserGetPayload<{include:typeof userInclude}>)=>({id:u.id,email:u.email,displayName:u.displayName,phone:u.phone,avatarDataUrl:u.avatarDataUrl,status:u.status,createdAt:u.createdAt,emailVerifiedAt:u.emailVerifiedAt,memberships:u.memberships.map(m=>({id:m.id,tenantId:m.tenantId,tenantName:m.tenant.name,role:m.role,status:m.status}))});
 const day=()=>new Date(new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())+'T00:00:00Z');
 const currentLease=()=>({status:'active',startsOn:{lte:day()},endsOn:{gt:day()}});
 const iso=(d:Date|null|undefined)=>d?.toISOString().slice(0,10)??null;
-const permissions=(role:string)=>[
-  ...(['landlord','manager','resident'].includes(role)?['organization.read']:[]),
-  ...(['landlord','manager'].includes(role)?['room.manage']:[]),
-  ...(['landlord','manager'].includes(role)?['membership.read']:[]),
-  ...(['landlord','manager'].includes(role)?['contract.read','contract.create']:[]),
-  ...(role==='landlord'?['membership.manage']:[]),
-  ...(role==='landlord'?['contract.manage']:[]),
-];
+const permissions=allPermissions;
 const staffRoles=['landlord',...roles] as const;
 const staffNames:Record<string,string>={landlord:'Admin',manager:'Manager'};
 
@@ -50,7 +47,7 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
   }
   const isAllowedOrigin=(origin:string|undefined)=>!!origin&&allowedOrigins.has(origin);
   app.disable('x-powered-by');app.use(helmet());app.use(cors({origin:(origin,callback)=>callback(null,isAllowedOrigin(origin)),credentials:true,exposedHeaders:['Retry-After']}));
-  app.use(cookieParser());app.use(express.json({limit:'128kb'}));
+  app.use(cookieParser());app.use(express.json({limit:'2mb'}));
   app.use((_req,res,next)=>{res.setHeader('Cache-Control','no-store');next();});
   app.get('/health/live',(_req,res)=>res.json({status:'ok'}));
   app.get('/health/ready',async(_req,res)=>{await db.$queryRaw`SELECT 1`;res.json({status:'ok',database:'mysql'});});
@@ -285,6 +282,14 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
       }:{}),
     }});
   });
+  const portalCtx = createPortalContext(db);
+  router.use(createPricingRouter(portalCtx));
+  router.use(createUtilitiesRouter(portalCtx));
+  router.use(createBillingRouter(portalCtx));
+  router.use(createPaymentsRouter(portalCtx));
+  router.use(createTicketsRouter(portalCtx));
+  router.use(createCommunicationsRouter(portalCtx));
+
   app.use((_req,res)=>res.status(404).json({detail:'Không tìm thấy tài nguyên.'}));
   const errorHandler:ErrorRequestHandler=(error,_req,res,_next)=>{
     if(error instanceof z.ZodError){res.status(422).json({detail:error.issues[0]?.message??'Dữ liệu không hợp lệ.',errors:error.issues.map(i=>({field:i.path.join('.'),message:i.message}))});return;}

@@ -1,0 +1,418 @@
+import express, { type ErrorRequestHandler } from 'express';
+import request from 'supertest';
+import { describe, expect, it } from 'vitest';
+import { ZodError } from 'zod';
+import { Prisma } from '@prisma/client';
+import { permissions, Problem, type PortalContextHelpers } from '../../portal/context.js';
+import { createUtilitiesRouter } from './utilities.routes.js';
+
+const TENANT_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const ROOM_ID = '11111111-1111-4111-8111-111111111111';
+const PERIOD_1_ID = '22222222-2222-4222-8222-222222222221';
+const PERIOD_2_ID = '22222222-2222-4222-8222-222222222222';
+const CONTRACT_ID = '33333333-3333-4333-8333-333333333333';
+const VALID_PNG =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+interface StoredReading {
+  id: string;
+  tenantId: string;
+  roomId: string;
+  billingPeriodId: string | null;
+  contractId: string | null;
+  utility: string;
+  purpose: string;
+  previousReadingId: string | null;
+  previousValue: Prisma.Decimal;
+  currentValue: Prisma.Decimal;
+  consumption: Prisma.Decimal;
+  unit: string;
+  readAt: Date;
+  evidenceCode: string;
+  evidenceFileName: string | null;
+  evidenceDataUrl: string | null;
+  lockedForBilling: boolean;
+  actorId: string;
+  actorName: string;
+  auditNote: string | null;
+  createdAt: Date;
+}
+
+function createTestHarness() {
+  const rooms = [
+    { id: ROOM_ID, tenantId: TENANT_ID, code: 'P.101', floor: 1, operationalStatus: 'available' },
+  ];
+  const billingPeriods = [
+    {
+      id: PERIOD_1_ID,
+      tenantId: TENANT_ID,
+      code: '2026-10',
+      label: 'Tháng 10/2026',
+      startsOn: new Date('2026-10-01T00:00:00Z'),
+      endsOn: new Date('2026-10-31T00:00:00Z'),
+      dueOn: new Date('2026-11-05T00:00:00Z'),
+      status: 'open',
+      createdAt: new Date('2026-10-01T00:00:00Z'),
+    },
+    {
+      id: PERIOD_2_ID,
+      tenantId: TENANT_ID,
+      code: '2026-11',
+      label: 'Tháng 11/2026',
+      startsOn: new Date('2026-11-01T00:00:00Z'),
+      endsOn: new Date('2026-11-30T00:00:00Z'),
+      dueOn: new Date('2026-12-05T00:00:00Z'),
+      status: 'open',
+      createdAt: new Date('2026-11-01T00:00:00Z'),
+    },
+  ];
+  const contracts = [
+    {
+      id: CONTRACT_ID,
+      tenantId: TENANT_ID,
+      roomId: ROOM_ID,
+      residentId: '44444444-4444-4444-8444-444444444444',
+      startsOn: new Date('2026-01-01T00:00:00Z'),
+      endsOn: new Date('2026-12-31T00:00:00Z'),
+      status: 'active',
+      room: rooms[0],
+      resident: { user: { displayName: 'Nguyễn Văn A' } },
+    },
+  ];
+  const readings: StoredReading[] = [];
+  const invoicedReadingIds = new Set<string>();
+  const auditLogs: Array<{ action: string; targetId: string }> = [];
+  let seq = 1;
+
+  const attachRelations = (r: StoredReading) => ({
+    ...r,
+    room: rooms.find((rm) => rm.id === r.roomId)!,
+    billingPeriod: billingPeriods.find((bp) => bp.id === r.billingPeriodId) ?? null,
+    contract: contracts.find((c) => c.id === r.contractId) ?? null,
+  });
+
+  const filterReadings = (where: Record<string, unknown> = {}) =>
+    readings.filter((r) => {
+      if (where.id && r.id !== where.id) return false;
+      if (where.tenantId && r.tenantId !== where.tenantId) return false;
+      if (where.roomId && r.roomId !== where.roomId) return false;
+      if (where.billingPeriodId && r.billingPeriodId !== where.billingPeriodId) return false;
+      if (where.contractId && r.contractId !== where.contractId) return false;
+      if (where.utility && r.utility !== where.utility) return false;
+      if (where.purpose && r.purpose !== where.purpose) return false;
+      if (where.previousReadingId && r.previousReadingId !== where.previousReadingId) return false;
+      if (where.lockedForBilling !== undefined && r.lockedForBilling !== where.lockedForBilling)
+        return false;
+      return true;
+    });
+
+  const fakeDb = {
+    room: {
+      findMany: async () => rooms,
+      findFirst: async ({ where }: { where: { id: string; tenantId: string } }) =>
+        rooms.find((r) => r.id === where.id && r.tenantId === where.tenantId) ?? null,
+    },
+    billingPeriod: {
+      findMany: async () => billingPeriods,
+      findFirst: async ({ where }: { where: { id?: string; code?: string; tenantId: string } }) =>
+        billingPeriods.find(
+          (bp) =>
+            bp.tenantId === where.tenantId &&
+            (where.id ? bp.id === where.id : true) &&
+            (where.code ? bp.code === where.code : true),
+        ) ?? null,
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        const created = {
+          id: `22222222-2222-4222-8222-00000000000${seq++}`,
+          status: 'open',
+          createdAt: new Date(),
+          ...(data as Omit<(typeof billingPeriods)[number], 'id' | 'status' | 'createdAt'>),
+        };
+        billingPeriods.push(created);
+        return created;
+      },
+    },
+    contract: {
+      findMany: async () => contracts,
+      findFirst: async ({ where }: { where: { id: string; tenantId: string; roomId?: string } }) =>
+        contracts.find(
+          (c) =>
+            c.id === where.id &&
+            c.tenantId === where.tenantId &&
+            (!where.roomId || c.roomId === where.roomId),
+        ) ?? null,
+    },
+    invoiceLine: {
+      count: async ({ where }: { where: { meterReadingId: string } }) =>
+        invoicedReadingIds.has(where.meterReadingId) ? 1 : 0,
+    },
+    meterReading: {
+      findMany: async ({ where }: { where?: Record<string, unknown> }) =>
+        filterReadings(where)
+          .sort((a, b) => b.readAt.getTime() - a.readAt.getTime())
+          .map(attachRelations),
+      findFirst: async ({ where }: { where?: Record<string, unknown> }) => {
+        const list = filterReadings(where).sort(
+          (a, b) => b.readAt.getTime() - a.readAt.getTime(),
+        );
+        return list[0] ? attachRelations(list[0]) : null;
+      },
+      create: async ({ data }: { data: Omit<StoredReading, 'id' | 'lockedForBilling' | 'createdAt'> }) => {
+        const created: StoredReading = {
+          ...data,
+          id: `55555555-5555-4555-8555-00000000000${seq++}`,
+          lockedForBilling: false,
+          createdAt: new Date(),
+        };
+        readings.push(created);
+        return attachRelations(created);
+      },
+      update: async ({ where, data }: { where: { id: string }; data: Partial<StoredReading> }) => {
+        const idx = readings.findIndex((r) => r.id === where.id);
+        readings[idx] = { ...readings[idx]!, ...data };
+        return attachRelations(readings[idx]!);
+      },
+    },
+  };
+
+  const portal: PortalContextHelpers = {
+    db: fakeDb as unknown as PortalContextHelpers['db'],
+    actor: async () => {
+      throw new Error('not used');
+    },
+    context: async (req, permission = 'organization.read') => {
+      const role = req.get('x-test-role') ?? 'landlord';
+      if (!permissions(role).includes(permission)) {
+        throw new Problem(403, 'Bạn không có quyền thực hiện thao tác này.');
+      }
+      return {
+        tenantId: TENANT_ID,
+        user: {
+          id: '99999999-9999-4999-8999-999999999999',
+          displayName: role === 'manager' ? 'Quản lý ca' : 'Chủ cơ sở',
+        } as unknown as Awaited<ReturnType<PortalContextHelpers['context']>>['user'],
+        member: { role } as unknown as Awaited<ReturnType<PortalContextHelpers['context']>>['member'],
+      };
+    },
+    mutate: async (req, permission, fn) => {
+      const ctx = await portal.context(req, permission);
+      return fn(fakeDb as unknown as Parameters<typeof fn>[0], ctx);
+    },
+    audit: async (_tx, _ctx, action, targetId) => {
+      auditLogs.push({ action, targetId });
+    },
+  };
+
+  const app = express();
+  app.use(express.json({ limit: '2mb' }));
+  app.use('/api/v1', createUtilitiesRouter(portal));
+  const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
+    if (err instanceof Problem) {
+      res.status(err.status).json({ detail: err.message });
+      return;
+    }
+    if (err instanceof ZodError) {
+      res.status(422).json({ detail: err.issues[0]?.message ?? 'Dữ liệu không hợp lệ.' });
+      return;
+    }
+    res.status(500).json({ detail: 'Internal error' });
+  };
+  app.use(errorHandler);
+
+  return { app, readings, invoicedReadingIds, auditLogs };
+}
+
+describe('utilities.routes (FR.01.3.1)', () => {
+  it('blocks resident from accessing operational meter reading endpoints', async () => {
+    const { app } = createTestHarness();
+    const res = await request(app)
+      .get('/api/v1/me/meter-readings')
+      .set('x-test-role', 'resident');
+    expect(res.status).toBe(403);
+  });
+
+  it('allows manager to record, fetch latest suggestion, and update unused reading with audit & ETag', async () => {
+    const { app, auditLogs } = createTestHarness();
+
+    // 1. Create reading for Period 1
+    const createRes = await request(app)
+      .post('/api/v1/me/meter-readings')
+      .set('x-test-role', 'manager')
+      .send({
+        roomId: ROOM_ID,
+        billingPeriodId: PERIOD_1_ID,
+        utility: 'electricity',
+        purpose: 'period_close',
+        previousValue: 1000,
+        currentValue: 1125.5,
+        readAt: '2026-10-31T08:00:00.000Z',
+        evidenceCode: 'IMG_P101_E10',
+        evidenceDataUrl: VALID_PNG,
+      });
+
+    expect(createRes.status).toBe(201);
+    expect(createRes.headers.etag).toMatch(/^W\/"mr-/);
+    expect(createRes.body.data.consumption).toBe(125.5);
+    expect(createRes.body.data.unit).toBe('kWh');
+    const readingId = createRes.body.data.id as string;
+    const etag = createRes.headers.etag as string;
+
+    // 2. Latest suggestion returns currentValue of reading 1
+    const latestRes = await request(app)
+      .get(`/api/v1/me/meter-readings/latest?roomId=${ROOM_ID}&utility=electricity`)
+      .set('x-test-role', 'manager');
+    expect(latestRes.status).toBe(200);
+    expect(latestRes.body.data.previousReadingId).toBe(readingId);
+    expect(latestRes.body.data.previousValue).toBe(1125.5);
+
+    // 3. Stale If-Match returns 412
+    const staleRes = await request(app)
+      .patch(`/api/v1/me/meter-readings/${readingId}`)
+      .set('x-test-role', 'manager')
+      .set('If-Match', 'W/"mr-stale"')
+      .send({
+        currentValue: 1130,
+        auditNote: 'Điều chỉnh số đọc lại',
+      });
+    expect(staleRes.status).toBe(412);
+
+    // 4. Valid If-Match updates reading & records audit
+    const patchRes = await request(app)
+      .patch(`/api/v1/me/meter-readings/${readingId}`)
+      .set('x-test-role', 'manager')
+      .set('If-Match', etag)
+      .send({
+        currentValue: 1130,
+        auditNote: 'Đọc lại rõ số công tơ trên ảnh',
+      });
+    expect(patchRes.status).toBe(200);
+    expect(patchRes.body.data.consumption).toBe(130);
+    expect(auditLogs.map((a) => a.action)).toEqual([
+      'utilities.reading.recorded',
+      'utilities.reading.updated',
+    ]);
+  });
+
+  it('prevents editing locked or invoiced reading and prevents breaking linked chain', async () => {
+    const { app, readings, invoicedReadingIds } = createTestHarness();
+
+    const r1 = await request(app)
+      .post('/api/v1/me/meter-readings')
+      .set('x-test-role', 'landlord')
+      .send({
+        roomId: ROOM_ID,
+        billingPeriodId: PERIOD_1_ID,
+        utility: 'electricity',
+        purpose: 'period_close',
+        previousValue: 500,
+        currentValue: 600,
+        readAt: '2026-10-31T08:00:00.000Z',
+        evidenceCode: 'IMG_P101_E10',
+        evidenceDataUrl: VALID_PNG,
+      });
+    expect(r1.status).toBe(201);
+    const id1 = r1.body.data.id as string;
+
+    // Duplicate period_close for same room/period/utility -> 409
+    const dup = await request(app)
+      .post('/api/v1/me/meter-readings')
+      .set('x-test-role', 'landlord')
+      .send({
+        roomId: ROOM_ID,
+        billingPeriodId: PERIOD_1_ID,
+        utility: 'electricity',
+        purpose: 'period_close',
+        previousValue: 600,
+        currentValue: 620,
+        readAt: '2026-10-31T09:00:00.000Z',
+        evidenceCode: 'IMG_P101_E10_DUP',
+        evidenceDataUrl: VALID_PNG,
+      });
+    expect(dup.status).toBe(409);
+
+    // Next period reading links to r1
+    const r2 = await request(app)
+      .post('/api/v1/me/meter-readings')
+      .set('x-test-role', 'landlord')
+      .send({
+        roomId: ROOM_ID,
+        billingPeriodId: PERIOD_2_ID,
+        utility: 'electricity',
+        purpose: 'period_close',
+        previousReadingId: id1,
+        previousValue: 600,
+        currentValue: 720,
+        readAt: '2026-11-30T08:00:00.000Z',
+        evidenceCode: 'IMG_P101_E11',
+        evidenceDataUrl: VALID_PNG,
+      });
+    expect(r2.status).toBe(201);
+    const id2 = r2.body.data.id as string;
+
+    // Cannot edit r1 currentValue because r2 depends on it
+    const breakChain = await request(app)
+      .patch(`/api/v1/me/meter-readings/${id1}`)
+      .set('x-test-role', 'landlord')
+      .send({
+        currentValue: 605,
+        auditNote: 'Thử sửa số đã có kỳ sau',
+      });
+    expect(breakChain.status).toBe(409);
+
+    // Mark r2 as referenced by invoice line -> immutable (409)
+    invoicedReadingIds.add(id2);
+    const editInvoiced = await request(app)
+      .patch(`/api/v1/me/meter-readings/${id2}`)
+      .set('x-test-role', 'landlord')
+      .send({
+        currentValue: 730,
+        auditNote: 'Thử sửa số đã lên hóa đơn',
+      });
+    expect(editInvoiced.status).toBe(409);
+
+    // Summary aggregates both readings
+    const summary = await request(app)
+      .get('/api/v1/me/meter-readings/summary')
+      .set('x-test-role', 'landlord');
+    expect(summary.status).toBe(200);
+    expect(summary.body.data.counts.total).toBe(2);
+    expect(summary.body.data.series).toHaveLength(2);
+    expect(readings).toHaveLength(2);
+  });
+
+  it('rejects move_out reading without valid contract and rejects negative consumption', async () => {
+    const { app } = createTestHarness();
+
+    const moveOut = await request(app)
+      .post('/api/v1/me/meter-readings')
+      .set('x-test-role', 'landlord')
+      .send({
+        roomId: ROOM_ID,
+        contractId: CONTRACT_ID,
+        utility: 'water',
+        purpose: 'move_out',
+        previousValue: 50,
+        currentValue: 40,
+        evidenceCode: 'IMG_P101_W_OUT',
+        evidenceDataUrl: VALID_PNG,
+      });
+    expect(moveOut.status).toBe(422);
+
+    const moveOutOk = await request(app)
+      .post('/api/v1/me/meter-readings')
+      .set('x-test-role', 'landlord')
+      .send({
+        roomId: ROOM_ID,
+        contractId: CONTRACT_ID,
+        utility: 'water',
+        purpose: 'move_out',
+        previousValue: 50,
+        currentValue: 58.5,
+        evidenceCode: 'IMG_P101_W_OUT',
+        evidenceDataUrl: VALID_PNG,
+      });
+    expect(moveOutOk.status).toBe(201);
+    expect(moveOutOk.body.data.consumption).toBe(8.5);
+    expect(moveOutOk.body.data.unit).toBe('m³');
+  });
+});
