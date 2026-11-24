@@ -13,6 +13,7 @@ import { createPricingRouter } from '../modules/pricing/index.js';
 import { createUtilitiesRouter } from '../modules/utilities/index.js';
 import { createBillingRouter } from '../modules/billing/index.js';
 import { createPaymentsRouter } from '../modules/payments/index.js';
+import { createDebtsRouter } from '../modules/debts/index.js';
 import { createTicketsRouter } from '../modules/tickets/index.js';
 import { createCommunicationsRouter } from '../modules/communications/index.js';
 
@@ -287,6 +288,7 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
   router.use(createUtilitiesRouter(portalCtx));
   router.use(createBillingRouter(portalCtx));
   router.use(createPaymentsRouter(portalCtx));
+  router.use(createDebtsRouter(portalCtx));
   router.use(createTicketsRouter(portalCtx));
   router.use(createCommunicationsRouter(portalCtx));
 

@@ -3,7 +3,9 @@ import {
   Bell,
   Eye,
   HandCoins,
+  Mail,
   MoreHorizontal,
+  RefreshCw,
   Search,
 } from 'lucide-react';
 import { useOutletContext } from 'react-router-dom';
@@ -38,6 +40,8 @@ import {
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Spinner } from '@/components/ui/spinner';
 import {
   Table,
   TableBody,
@@ -47,8 +51,8 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
+import { toast } from '@/components/ui/toast';
 import type { AdminOutletContext } from '@/features/admin/components/admin-layout';
-import { InlineActionFeedback } from '@/features/admin/components/inline-action-feedback';
 import { InvoiceDetailSheet } from '@/features/admin/components/invoice-detail-sheet';
 import { ManualPaymentDialog } from '@/features/admin/components/manual-payment-dialog';
 import { SampleDataNotice } from '@/features/admin/components/sample-data-notice';
@@ -62,8 +66,22 @@ import {
   FACILITY_SUMMARY,
   type InvoiceSampleItem,
 } from '@/features/admin/data/sample-portal-data';
+import {
+  fetchInvoiceByIdApi,
+  mapApiInvoiceToUi,
+} from '@/features/admin/lib/billing-api';
+import {
+  fetchDebtsApi,
+  formatReminderDateTime,
+  mapApiDebtToInvoiceItem,
+  sendDebtRemindersApi,
+  type ApiDebtItem,
+  type ApiDebtSummary,
+  type DebtReminderChannel,
+} from '@/features/admin/lib/debts-api';
 import { formatVnd } from '@/features/admin/lib/format';
 import { cn } from '@/lib/utils';
+import { useOptionalPortalSession } from '@/ported/admin/components/auth/PortalSessionGate';
 
 type DebtFilter = 'all' | 'overdue' | 'partially_paid' | 'issued';
 
@@ -77,35 +95,95 @@ const STATUS_PRIORITY: Record<InvoiceSampleItem['status'], number> = {
 
 export function DebtsPage() {
   const { role } = useOutletContext<AdminOutletContext>();
-  const { invoices, totalOutstandingVnd } = useAdminSampleStore();
+  const sessionUser = useOptionalPortalSession();
+  const liveMode = Boolean(sessionUser);
+
+  const { invoices: sampleInvoices, totalOutstandingVnd: sampleTotalOutstandingVnd } =
+    useAdminSampleStore();
+
+  const [apiDebts, setApiDebts] = React.useState<ApiDebtItem[]>([]);
+  const [apiSummary, setApiSummary] = React.useState<ApiDebtSummary | null>(null);
+  const [loading, setLoading] = React.useState(liveMode);
 
   const [filter, setFilter] = React.useState<DebtFilter>('all');
   const [searchQuery, setSearchQuery] = React.useState('');
+
   const [detailInvoiceId, setDetailInvoiceId] = React.useState<string | null>(null);
+  const [liveDetailInvoice, setLiveDetailInvoice] = React.useState<InvoiceSampleItem | null>(null);
   const [paymentInvoiceId, setPaymentInvoiceId] = React.useState<string | null>(null);
+
   const [reminderTargetInvoice, setReminderTargetInvoice] =
     React.useState<InvoiceSampleItem | null>(null);
   const [reminderDialogOpen, setReminderDialogOpen] = React.useState(false);
+  const [reminderChannel, setReminderChannel] = React.useState<DebtReminderChannel>('in_app');
   const [reminderReason, setReminderReason] = React.useState('');
   const [reminderError, setReminderError] = React.useState<string | null>(null);
-  const [feedbackMessage, setFeedbackMessage] = React.useState<string | null>(null);
+  const [sendingReminder, setSendingReminder] = React.useState(false);
+  const reminderIdempotencyRef = React.useRef<string>('');
 
-  const debtItems = React.useMemo(
-    () =>
-      invoices
-        .filter((invoice) => invoice.outstandingVnd > 0)
-        .sort((a, b) => {
-          const priorityDiff =
-            STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status];
-          if (priorityDiff !== 0) {
-            return priorityDiff;
-          }
-          if (a.overdueDays !== b.overdueDays) {
-            return b.overdueDays - a.overdueDays;
-          }
-          return b.outstandingVnd - a.outstandingVnd;
-        }),
-    [invoices],
+  const loadLiveDebts = React.useCallback(async () => {
+    if (!liveMode) return;
+    setLoading(true);
+    try {
+      const res = await fetchDebtsApi();
+      setApiDebts(res.items);
+      setApiSummary(res.summary);
+    } catch (err) {
+      toast.add({
+        type: 'error',
+        title: 'Không tải được dữ liệu công nợ',
+        description:
+          err instanceof Error ? err.message : 'Vui lòng kiểm tra kết nối máy chủ API.',
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [liveMode]);
+
+  React.useEffect(() => {
+    void loadLiveDebts();
+  }, [loadLiveDebts]);
+
+  const openLiveInvoiceDetail = React.useCallback(
+    async (invoiceId: string) => {
+      if (!liveMode) {
+        setDetailInvoiceId(invoiceId);
+        return;
+      }
+      setDetailInvoiceId(invoiceId);
+      try {
+        const full = await fetchInvoiceByIdApi(invoiceId);
+        setLiveDetailInvoice(mapApiInvoiceToUi(full));
+      } catch (err) {
+        setDetailInvoiceId(null);
+        setLiveDetailInvoice(null);
+        toast.add({
+          type: 'error',
+          title: 'Không tải được chi tiết hóa đơn gốc',
+          description: err instanceof Error ? err.message : 'Vui lòng thử lại.',
+        });
+      }
+    },
+    [liveMode],
+  );
+
+  const debtItems = React.useMemo(() => {
+    if (liveMode) {
+      return apiDebts.map(mapApiDebtToInvoiceItem);
+    }
+    return sampleInvoices
+      .filter((invoice) => invoice.status !== 'void' && invoice.outstandingVnd > 0)
+      .sort((a, b) => {
+        const priorityDiff = STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status];
+        if (priorityDiff !== 0) return priorityDiff;
+        if (a.overdueDays !== b.overdueDays) return b.overdueDays - a.overdueDays;
+        return b.outstandingVnd - a.outstandingVnd;
+      });
+  }, [liveMode, apiDebts, sampleInvoices]);
+
+  const apiDebtById = React.useMemo(
+    () => new Map(apiDebts.map((item) => [item.invoiceId, item])),
+    [apiDebts],
   );
 
   const overdueItems = React.useMemo(
@@ -121,36 +199,31 @@ export function DebtsPage() {
     [debtItems],
   );
 
-  const overdueTotalVnd = React.useMemo(
-    () => overdueItems.reduce((sum, item) => sum + item.outstandingVnd, 0),
-    [overdueItems],
-  );
-  const partialRemainingVnd = React.useMemo(
-    () => partialItems.reduce((sum, item) => sum + item.outstandingVnd, 0),
-    [partialItems],
-  );
-  const pendingExcessCount = React.useMemo(
-    () =>
-      invoices.reduce(
+  const totalOutstandingVnd = liveMode
+    ? apiSummary?.totalOutstandingVnd ?? 0
+    : sampleTotalOutstandingVnd;
+  const overdueTotalVnd = liveMode
+    ? apiSummary?.totalOverdueVnd ?? 0
+    : overdueItems.reduce((sum, item) => sum + item.outstandingVnd, 0);
+  const partialRemainingVnd = liveMode
+    ? apiSummary?.partialRemainingVnd ?? 0
+    : partialItems.reduce((sum, item) => sum + item.outstandingVnd, 0);
+  const pendingExcessCount = liveMode
+    ? apiSummary?.pendingExcessCount ?? 0
+    : sampleInvoices.reduce(
         (count, invoice) =>
           count +
           invoice.payments.filter(
             (payment) => payment.excessVnd > 0 && !payment.excessResolved,
           ).length,
         0,
-      ),
-    [invoices],
-  );
+      );
 
   const filteredItems = React.useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return debtItems.filter((item) => {
-      if (filter !== 'all' && item.status !== filter) {
-        return false;
-      }
-      if (!query) {
-        return true;
-      }
+      if (filter !== 'all' && item.status !== filter) return false;
+      if (!query) return true;
       return (
         item.invoiceNumber.toLowerCase().includes(query) ||
         item.roomCode.toLowerCase().includes(query) ||
@@ -159,13 +232,15 @@ export function DebtsPage() {
     });
   }, [debtItems, filter, searchQuery]);
 
-  const detailInvoice = React.useMemo(
-    () => invoices.find((item) => item.id === detailInvoiceId) ?? null,
-    [invoices, detailInvoiceId],
-  );
+  const detailInvoice = React.useMemo(() => {
+    if (!detailInvoiceId) return null;
+    if (liveMode) return liveDetailInvoice;
+    return sampleInvoices.find((item) => item.id === detailInvoiceId) ?? null;
+  }, [liveMode, liveDetailInvoice, sampleInvoices, detailInvoiceId]);
+
   const paymentInvoice = React.useMemo(
-    () => invoices.find((item) => item.id === paymentInvoiceId) ?? null,
-    [invoices, paymentInvoiceId],
+    () => debtItems.find((item) => item.id === paymentInvoiceId) ?? null,
+    [debtItems, paymentInvoiceId],
   );
 
   const {
@@ -187,24 +262,62 @@ export function DebtsPage() {
 
   const openReminderDialog = (targetInvoice: InvoiceSampleItem | null) => {
     setReminderTargetInvoice(targetInvoice);
+    setReminderChannel('in_app');
     setReminderError(null);
+    reminderIdempotencyRef.current = `rem_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     setReminderReason(
       targetInvoice
         ? targetInvoice.status === 'overdue'
           ? `Nhắc thanh toán hóa đơn ${targetInvoice.invoiceNumber} (${targetInvoice.roomCode}) đã quá hạn ${targetInvoice.overdueDays} ngày.`
           : `Nhắc lịch thanh toán hóa đơn ${targetInvoice.invoiceNumber} (${targetInvoice.roomCode}), hạn ${targetInvoice.dueOn}.`
         : overdueItems.length > 0
-          ? `Nhắc nợ ${overdueItems.length} hóa đơn quá hạn trong ${FACILITY_SUMMARY.periodLabel}.`
-          : `Nhắc thanh toán ${debtItems.length} hóa đơn còn nợ trong ${FACILITY_SUMMARY.periodLabel}.`,
+          ? `Nhắc thanh toán ${overdueItems.length} hóa đơn quá hạn chưa hoàn tất.`
+          : `Nhắc lịch thanh toán ${debtItems.length} hóa đơn còn công nợ hiện hành.`,
     );
     setReminderDialogOpen(true);
   };
 
-  const handleSubmitReminder = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmitReminder = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmed = reminderReason.trim();
-    if (trimmed.length < 5) {
-      setReminderError('Lý do gửi nhắc nợ cần tối thiểu 5 ký tự.');
+    if (trimmed.length < 3) {
+      setReminderError('Lý do gửi nhắc nợ cần tối thiểu 3 ký tự.');
+      return;
+    }
+
+    if (liveMode) {
+      setSendingReminder(true);
+      setReminderError(null);
+      try {
+        const res = await sendDebtRemindersApi(
+          reminderTargetInvoice
+            ? {
+                invoiceId: reminderTargetInvoice.id,
+                channel: reminderChannel,
+                reason: trimmed,
+              }
+            : {
+                scope: overdueItems.length > 0 ? 'overdue' : 'all_unpaid',
+                channel: reminderChannel,
+                reason: trimmed,
+              },
+          reminderIdempotencyRef.current,
+        );
+        toast.add({
+          type: 'success',
+          title: 'Đã gửi nhắc nợ',
+          description: reminderTargetInvoice
+            ? `Đã tạo tác vụ nhắc nợ cho ${reminderTargetInvoice.invoiceNumber} (${reminderTargetInvoice.roomCode}).`
+            : `Đã tạo ${res.sentCount} tác vụ gửi nhắc nợ gắn về đúng hóa đơn gốc.`,
+        });
+        setReminderDialogOpen(false);
+        setReminderTargetInvoice(null);
+        void loadLiveDebts();
+      } catch (err) {
+        setReminderError(err instanceof Error ? err.message : 'Không thể gửi nhắc nợ.');
+      } finally {
+        setSendingReminder(false);
+      }
       return;
     }
 
@@ -212,9 +325,11 @@ export function DebtsPage() {
       ? `${reminderTargetInvoice.invoiceNumber} (${reminderTargetInvoice.roomCode} · ${reminderTargetInvoice.primaryPayer})`
       : `${overdueItems.length > 0 ? overdueItems.length : debtItems.length} hóa đơn đang cần nhắc nợ`;
 
-    setFeedbackMessage(
-      `Đã tạo tác vụ gửi nhắc nợ cho ${targetLabel} (gắn về hóa đơn gốc): "${trimmed}".`,
-    );
+    toast.add({
+      type: 'success',
+      title: 'Đã gửi nhắc nợ (mẫu)',
+      description: `Đã tạo tác vụ gửi nhắc nợ cho ${targetLabel}: "${trimmed}".`,
+    });
     setReminderDialogOpen(false);
     setReminderTargetInvoice(null);
   };
@@ -224,47 +339,65 @@ export function DebtsPage() {
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-foreground">
-            Công nợ & theo dõi quá hạn · {FACILITY_SUMMARY.periodLabel}
+            Công nợ &amp; theo dõi quá hạn
+            {!liveMode && ` · ${FACILITY_SUMMARY.periodLabel}`}
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Ưu tiên theo dõi hóa đơn quá hạn, đối soát phân bổ thanh toán về đúng hóa đơn gốc và gửi nhắc nợ.
           </p>
         </div>
 
-        <Button
-          type="button"
-          size="sm"
-          isDisabled={debtItems.length === 0}
-          onClick={() => openReminderDialog(null)}
-        >
-          <Bell data-icon="inline-start" aria-hidden="true" />
-          {overdueItems.length > 0
-            ? `Nhắc nợ quá hạn (${overdueItems.length})`
-            : 'Gửi nhắc nợ'}
-        </Button>
+        <div className="flex items-center gap-2">
+          {liveMode && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              isDisabled={loading}
+              onClick={() => void loadLiveDebts()}
+            >
+              <RefreshCw
+                data-icon="inline-start"
+                aria-hidden="true"
+                className={cn(loading && 'animate-spin')}
+              />
+              Tải lại
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            isDisabled={loading || debtItems.length === 0}
+            onClick={() => openReminderDialog(null)}
+          >
+            <Bell data-icon="inline-start" aria-hidden="true" />
+            {overdueItems.length > 0
+              ? `Nhắc nợ quá hạn (${overdueItems.length})`
+              : 'Gửi nhắc nợ'}
+          </Button>
+        </div>
       </div>
 
-      <SampleDataNotice context="B09 / FR.02.3.1 · Công nợ & nhắc nợ" />
-
-      <InlineActionFeedback
-        message={feedbackMessage}
-        onDismiss={() => setFeedbackMessage(null)}
-      />
+      {!liveMode && <SampleDataNotice context="B09 / FR.02.3.1 · Công nợ & nhắc nợ" />}
 
       {role === 'admin' ? (
         <div className="grid divide-y divide-border rounded-xl border border-border bg-card sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
           <div className="px-5 py-3.5">
             <div className="text-xs text-muted-foreground">Tổng công nợ tồn đọng</div>
-            <div
-              className={cn(
-                'mt-1 text-xl font-semibold tabular-nums',
-                totalOutstandingVnd > 0
-                  ? 'text-[var(--status-overdue)]'
-                  : 'text-foreground',
-              )}
-            >
-              {formatVnd(totalOutstandingVnd)}
-            </div>
+            {loading ? (
+              <Skeleton className="mt-2 h-6 w-32" />
+            ) : (
+              <div
+                className={cn(
+                  'mt-1 text-xl font-semibold tabular-nums',
+                  totalOutstandingVnd > 0
+                    ? 'text-[var(--status-overdue)]'
+                    : 'text-foreground',
+                )}
+              >
+                {formatVnd(totalOutstandingVnd)}
+              </div>
+            )}
             <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">
               {debtItems.length} hóa đơn chưa thu đủ
             </div>
@@ -272,16 +405,20 @@ export function DebtsPage() {
 
           <div className="px-5 py-3.5">
             <div className="text-xs text-muted-foreground">Nợ quá hạn thanh toán</div>
-            <div
-              className={cn(
-                'mt-1 text-xl font-semibold tabular-nums',
-                overdueItems.length > 0
-                  ? 'text-[var(--status-overdue)]'
-                  : 'text-foreground',
-              )}
-            >
-              {formatVnd(overdueTotalVnd)}
-            </div>
+            {loading ? (
+              <Skeleton className="mt-2 h-6 w-32" />
+            ) : (
+              <div
+                className={cn(
+                  'mt-1 text-xl font-semibold tabular-nums',
+                  overdueItems.length > 0
+                    ? 'text-[var(--status-overdue)]'
+                    : 'text-foreground',
+                )}
+              >
+                {formatVnd(overdueTotalVnd)}
+              </div>
+            )}
             <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">
               {overdueItems.length} hóa đơn cần ưu tiên xử lý
             </div>
@@ -289,9 +426,13 @@ export function DebtsPage() {
 
           <div className="px-5 py-3.5">
             <div className="text-xs text-muted-foreground">Đã thu một phần</div>
-            <div className="mt-1 text-xl font-semibold text-foreground tabular-nums">
-              {partialItems.length} hóa đơn
-            </div>
+            {loading ? (
+              <Skeleton className="mt-2 h-6 w-24" />
+            ) : (
+              <div className="mt-1 text-xl font-semibold text-foreground tabular-nums">
+                {partialItems.length} hóa đơn
+              </div>
+            )}
             <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">
               Còn phải thu {formatVnd(partialRemainingVnd)}
             </div>
@@ -299,9 +440,13 @@ export function DebtsPage() {
 
           <div className="px-5 py-3.5">
             <div className="text-xs text-muted-foreground">Thu thừa chờ xử lý</div>
-            <div className="mt-1 text-xl font-semibold text-foreground tabular-nums">
-              {pendingExcessCount} giao dịch
-            </div>
+            {loading ? (
+              <Skeleton className="mt-2 h-6 w-24" />
+            ) : (
+              <div className="mt-1 text-xl font-semibold text-foreground tabular-nums">
+                {pendingExcessCount} giao dịch
+              </div>
+            )}
             <div className="mt-0.5 text-xs text-muted-foreground">
               {pendingExcessCount > 0
                 ? 'Cần Admin đối soát xử lý thủ công'
@@ -313,9 +458,13 @@ export function DebtsPage() {
         <div className="grid divide-y divide-border rounded-xl border border-border bg-card sm:grid-cols-3 sm:divide-x sm:divide-y-0">
           <div className="px-5 py-3.5">
             <div className="text-xs text-muted-foreground">Hóa đơn còn nợ</div>
-            <div className="mt-1 text-xl font-semibold text-foreground tabular-nums">
-              {debtItems.length} hóa đơn
-            </div>
+            {loading ? (
+              <Skeleton className="mt-2 h-6 w-24" />
+            ) : (
+              <div className="mt-1 text-xl font-semibold text-foreground tabular-nums">
+                {debtItems.length} hóa đơn
+              </div>
+            )}
             <div className="mt-0.5 text-xs text-muted-foreground">
               Theo dõi phân bổ thu tiền về từng hóa đơn gốc
             </div>
@@ -323,16 +472,20 @@ export function DebtsPage() {
 
           <div className="px-5 py-3.5">
             <div className="text-xs text-muted-foreground">Hóa đơn quá hạn</div>
-            <div
-              className={cn(
-                'mt-1 text-xl font-semibold tabular-nums',
-                overdueItems.length > 0
-                  ? 'text-[var(--status-overdue)]'
-                  : 'text-foreground',
-              )}
-            >
-              {overdueItems.length} hóa đơn
-            </div>
+            {loading ? (
+              <Skeleton className="mt-2 h-6 w-24" />
+            ) : (
+              <div
+                className={cn(
+                  'mt-1 text-xl font-semibold tabular-nums',
+                  overdueItems.length > 0
+                    ? 'text-[var(--status-overdue)]'
+                    : 'text-foreground',
+                )}
+              >
+                {overdueItems.length} hóa đơn
+              </div>
+            )}
             <div className="mt-0.5 text-xs text-muted-foreground">
               Ưu tiên nhắc nợ và kiểm tra biên lai thu
             </div>
@@ -340,9 +493,13 @@ export function DebtsPage() {
 
           <div className="px-5 py-3.5">
             <div className="text-xs text-muted-foreground">Thanh toán một phần</div>
-            <div className="mt-1 text-xl font-semibold text-foreground tabular-nums">
-              {partialItems.length} hóa đơn
-            </div>
+            {loading ? (
+              <Skeleton className="mt-2 h-6 w-24" />
+            ) : (
+              <div className="mt-1 text-xl font-semibold text-foreground tabular-nums">
+                {partialItems.length} hóa đơn
+              </div>
+            )}
             <div className="mt-0.5 text-xs text-muted-foreground">
               Đang chờ ghi nhận thêm phần tiền còn thiếu
             </div>
@@ -420,7 +577,13 @@ export function DebtsPage() {
         </CardHeader>
 
         <CardContent className="px-0 pt-0">
-          {filteredItems.length === 0 ? (
+          {loading ? (
+            <div className="space-y-3 p-5">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+            </div>
+          ) : filteredItems.length === 0 ? (
             <div className="px-5 py-10 text-center text-sm text-muted-foreground">
               {debtItems.length === 0
                 ? 'Không còn hóa đơn nào có công nợ tồn đọng.'
@@ -432,7 +595,7 @@ export function DebtsPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead className="px-5">Hóa đơn gốc</TableHead>
-                    <TableHead>Phòng & Người trả</TableHead>
+                    <TableHead>Phòng &amp; Người trả</TableHead>
                     <TableHead>Hạn thanh toán</TableHead>
                     <TableHead>Tình trạng</TableHead>
                     <TableHead>Tiến độ phân bổ</TableHead>
@@ -442,6 +605,7 @@ export function DebtsPage() {
                 </TableHeader>
                 <TableBody>
                   {pagedDebtItems.map((item) => {
+                    const apiMeta = liveMode ? apiDebtById.get(item.id) : undefined;
                     const tone: StatusTone =
                       item.status === 'overdue'
                         ? 'overdue'
@@ -470,7 +634,7 @@ export function DebtsPage() {
                         <TableCell className="px-5 py-3.5 align-top">
                           <button
                             type="button"
-                            onClick={() => setDetailInvoiceId(item.id)}
+                            onClick={() => void openLiveInvoiceDetail(item.id)}
                             className="font-mono text-xs font-semibold text-primary hover:underline focus-visible:underline focus-visible:outline-none"
                           >
                             {item.invoiceNumber}
@@ -492,6 +656,12 @@ export function DebtsPage() {
                         </TableCell>
                         <TableCell className="py-3.5 align-top">
                           <StatusIndicator label={statusLabel} tone={tone} />
+                          {apiMeta && apiMeta.reminderCount > 0 && apiMeta.lastRemindedAt && (
+                            <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                              Đã nhắc {apiMeta.reminderCount} lần ·{' '}
+                              {formatReminderDateTime(apiMeta.lastRemindedAt)}
+                            </div>
+                          )}
                           {hasPendingExcess && (
                             <div className="mt-0.5 text-xs text-[var(--status-attention)]">
                               Có thu thừa chờ xử lý
@@ -556,7 +726,7 @@ export function DebtsPage() {
                                   </DropdownMenuLabel>
                                   <DropdownMenuItem
                                     textValue="Xem hóa đơn gốc"
-                                    onAction={() => setDetailInvoiceId(item.id)}
+                                    onAction={() => void openLiveInvoiceDetail(item.id)}
                                   >
                                     <Eye />
                                     Xem hóa đơn gốc
@@ -609,10 +779,26 @@ export function DebtsPage() {
         invoice={detailInvoice}
         open={detailInvoice !== null}
         onOpenChange={(open) => {
-          if (!open) setDetailInvoiceId(null);
+          if (!open) {
+            setDetailInvoiceId(null);
+            setLiveDetailInvoice(null);
+          }
         }}
         role={role}
+        liveMode={liveMode}
         onRequestPayment={(inv) => setPaymentInvoiceId(inv.id)}
+        onInvoiceUpdated={(msg) => {
+          if (msg) {
+            toast.add({
+              type: 'success',
+              title: 'Đã cập nhật hóa đơn',
+              description: msg,
+            });
+          }
+          if (liveMode) {
+            void loadLiveDebts();
+          }
+        }}
       />
 
       <ManualPaymentDialog
@@ -622,7 +808,22 @@ export function DebtsPage() {
           if (!open) setPaymentInvoiceId(null);
         }}
         role={role}
-        onRecorded={(_updated, msg) => setFeedbackMessage(msg)}
+        liveMode={liveMode}
+        onRecorded={(_updated, msg) =>
+          toast.add({
+            type: 'success',
+            title: 'Đã ghi nhận thanh toán',
+            description: msg,
+          })
+        }
+        onRecordedLive={(msg) => {
+          toast.add({
+            type: 'success',
+            title: 'Đã ghi nhận thanh toán',
+            description: msg,
+          });
+          void loadLiveDebts();
+        }}
       />
 
       <Dialog
@@ -640,7 +841,7 @@ export function DebtsPage() {
               : 'Gửi nhắc nợ công nợ hiện hành'}
           </DialogTitle>
           <DialogDescription>
-            Gửi thông báo nhắc thanh toán gắn về đúng hóa đơn gốc (FR.02.3.1 · POST /api/v1/debts/reminders).
+            Thông báo nhắc thanh toán gắn về đúng hóa đơn gốc, không thay đổi gốc phải thu.
           </DialogDescription>
         </DialogHeader>
 
@@ -675,6 +876,42 @@ export function DebtsPage() {
           </div>
 
           <Field>
+            <FieldLabel>Kênh gửi nhắc nợ</FieldLabel>
+            <div
+              role="group"
+              aria-label="Chọn kênh gửi nhắc nợ"
+              className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted/60 p-1"
+            >
+              {(
+                [
+                  { value: 'in_app', label: 'Trong ứng dụng', icon: Bell },
+                  { value: 'email', label: 'Email cư dân', icon: Mail },
+                ] as const
+              ).map((opt) => {
+                const Icon = opt.icon;
+                const selected = reminderChannel === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setReminderChannel(opt.value)}
+                    className={cn(
+                      'inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      selected
+                        ? 'border border-border/80 bg-card text-foreground shadow-xs'
+                        : 'border border-transparent text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </Field>
+
+          <Field>
             <FieldLabel htmlFor="debt-reminder-reason">
               Nội dung / lý do nhắc nợ *
             </FieldLabel>
@@ -690,7 +927,7 @@ export function DebtsPage() {
               required
             />
             <FieldDescription>
-              Thông báo chỉ gửi tới cư dân của hợp đồng liên quan, không thay đổi gốc phải thu.
+              Ghi nhận lịch sử nhắc nợ và đẩy hàng đợi gửi thông báo tự động.
             </FieldDescription>
             {reminderError && <FieldError>{reminderError}</FieldError>}
           </Field>
@@ -699,12 +936,17 @@ export function DebtsPage() {
             <Button
               type="button"
               variant="outline"
+              isDisabled={sendingReminder}
               onClick={() => setReminderDialogOpen(false)}
             >
               Hủy
             </Button>
-            <Button type="submit">
-              <Bell data-icon="inline-start" aria-hidden="true" />
+            <Button type="submit" isDisabled={sendingReminder}>
+              {sendingReminder ? (
+                <Spinner data-icon="inline-start" aria-hidden="true" />
+              ) : (
+                <Bell data-icon="inline-start" aria-hidden="true" />
+              )}
               Xác nhận gửi nhắc nợ
             </Button>
           </DialogFooter>

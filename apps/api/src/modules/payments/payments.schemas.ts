@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { uuid } from '../../portal/validation.js';
 
 export const recordPaymentSchema = z
   .object({
@@ -23,14 +22,6 @@ export const recordPaymentSchema = z
 export const resolveExcessSchema = z
   .object({
     note: z.string().trim().min(3).max(500),
-  })
-  .strict();
-
-export const createDebtReminderSchema = z
-  .object({
-    invoiceId: uuid,
-    channel: z.enum(['in_app', 'email']).default('in_app'),
-    reason: z.string().trim().min(3).max(500),
   })
   .strict();
 

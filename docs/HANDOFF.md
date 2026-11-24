@@ -111,3 +111,38 @@ Tài liệu này ghi nhận các phần đã hoàn thành theo quy tắc bàn gi
 ### 4. Lưu ý tích hợp & Bước tiếp theo
 - Khởi động lại `@hkdn/api` (`npm run dev -w @hkdn/api`) để nạp các route mới (`/me/meter-readings/options|latest|summary`, `/me/invoices/summary`, `/me/invoices/:id/void`).
 - Tiếp theo: nâng cấp & nối UI thật cho **Công nợ & Nhắc nợ (`/admin/debts`)**, **Sổ quỹ thu chi (`/admin/cash-ledger`)**, **Báo cáo tháng (`/admin/reports`)**, **Đơn giá & Dịch vụ (`/admin/settings`)**, **Ticket (`/admin/tickets`)**, và **Thông báo (`/admin/notices`)**.
+
+---
+
+## 2026-11-24 (Cập nhật 3) — Bên B: Hoàn thiện vertical slice Công nợ & Nhắc nợ (`FR.02.3.1`)
+
+### 1. Backend module Công nợ (`apps/api/src/modules/debts/`)
+- Tách riêng khỏi `payments.routes.ts` thành module độc lập `apps/api/src/modules/debts/` và mount vào `apps/api/src/portal/app.ts`.
+- **Domain logic (`debts.domain.ts`):**
+  - `deriveDebtStatus` (`overdue` | `partially_paid` | `issued`) & `sortDebtItems` (ưu tiên quá hạn → số ngày quá hạn giảm dần → số tiền nợ giảm dần).
+  - `buildDebtSummary`: phân quyền chặt theo `docs/ROLES.md` mục 4 — **`manager` chỉ nhận số đếm vận hành** (`unpaidCount`, `overdueCount`, `partialCount`, `issuedCount`), **không trả tổng tiền nợ toàn cơ sở**; **`admin` (`landlord`)** nhận đủ `totalOutstandingVnd`, `totalOverdueVnd`, `partialRemainingVnd`, `pendingExcessCount`.
+  - `canRemindInvoice`: chặn gửi nhắc nợ cho hóa đơn `void`, `draft` hoặc đã thanh toán đủ (`outstandingVnd <= 0`).
+- **API Endpoints (`debts.routes.ts` & `debts.schemas.ts`):**
+  - `GET /api/v1/me/debts` (`debts.read`): loại trừ hóa đơn `void`/`draft`, hỗ trợ lọc `status`, `overdueOnly`, `roomId`, `search`, trả kèm `reminderCount`, `lastRemindedAt`, `hasPendingExcess`, `pendingExcessVnd`.
+  - `GET /api/v1/me/resident/debts` (`resident.invoices.read`): cư dân chỉ xem công nợ của chính mình gắn về hóa đơn gốc.
+  - `GET /api/v1/me/debts/reminders` (`debts.read`): lịch sử gửi nhắc nợ (lọc theo `invoiceId`, `limit`).
+  - `POST /api/v1/me/debts/reminders` (`debts.remind`): hỗ trợ nhắc nợ **đơn lẻ** (`invoiceId`), **danh sách chọn** (`invoiceIds`) và **nhắc nợ hàng loạt theo phạm vi** (`scope: 'overdue' | 'all_unpaid'`); hỗ trợ `Idempotency-Key` (replay `200` không nhân bản), ghi `DebtReminder`, đẩy `OutboxJob` (`debt_reminder`) và ghi audit `debts.reminder.sent`.
+  - `GET /api/v1/me/payment-exceptions` (`payments.excess.resolve` — **Admin only**, chặn `manager`/`resident` `403`): danh sách khoản thu thừa chờ Admin xử lý (`resolved=false|true|all`).
+
+### 2. Frontend (`/admin/debts`)
+- Tạo `apps/web/src/features/admin/lib/debts-api.ts` và bổ sung `fetchInvoiceByIdApi` vào `apps/web/src/features/admin/lib/billing-api.ts`.
+- Nối `apps/web/src/features/admin/pages/debts-page.tsx` sang `/api/v1/me/debts` & `/api/v1/me/debts/reminders` khi đã đăng nhập (giữ fallback preview khi chưa đăng nhập):
+  - Hiển thị `<Skeleton />` lúc tải, nút **Tải lại**, hiển thị số lần & thời điểm nhắc nợ gần nhất trên từng dòng.
+  - Hộp thoại gửi nhắc nợ hỗ trợ chọn kênh (`Trong ứng dụng` / `Email cư dân`), gửi đơn lẻ hoặc theo lô quá hạn kèm `Idempotency-Key` và `<Spinner />`.
+  - Bấm xem hóa đơn gốc tải trực tiếp `GET /me/invoices/:id` vào `InvoiceDetailSheet` (hỗ trợ In/PDF, Void, Xử lý tiền thừa); bấm **Thu tiền** gọi `ManualPaymentDialog` ở `liveMode`.
+  - Chuyển toàn bộ thông báo trang sang `toast.add(...)` (bỏ `InlineActionFeedback`).
+
+### 3. Kiểm thử đã chạy
+- `npm run typecheck -w @hkdn/api` & `npm run build -w @hkdn/api`: **Pass**
+- `npm test -w @hkdn/api` (`vitest run`): **Pass — 9/9 test files, 43/43 tests** (bổ sung `debts.domain.test.ts`, `debts.routes.test.ts`).
+- `npm run typecheck -w @hkdn/web` & `npm run build -w @hkdn/web`: **Pass**
+- `npx eslint` trên toàn bộ 11 file tạo/sửa: **Pass (0 lỗi)**.
+
+### 4. Lưu ý tích hợp & Bước tiếp theo
+- Khởi động lại `@hkdn/api` (`npm run dev -w @hkdn/api`) để nạp các endpoint mới (`/me/debts`, `/me/resident/debts`, `/me/debts/reminders`, `/me/payment-exceptions`).
+- Tiếp theo: nâng cấp & nối UI thật cho **Sổ quỹ thu chi (`/admin/cash-ledger`)**, **Báo cáo tháng (`/admin/reports`)**, **Đơn giá & Dịch vụ (`/admin/settings`)**, **Ticket (`/admin/tickets`)**, và **Thông báo (`/admin/notices`)**.

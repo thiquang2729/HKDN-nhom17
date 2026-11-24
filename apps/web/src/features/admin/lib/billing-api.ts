@@ -302,6 +302,10 @@ export async function fetchInvoicesApi(params?: {
   return apiRequest<ApiInvoiceItem[]>(`/me/invoices${suffix}`);
 }
 
+export async function fetchInvoiceByIdApi(invoiceId: string): Promise<ApiInvoiceItem> {
+  return apiRequest<ApiInvoiceItem>(`/me/invoices/${invoiceId}`);
+}
+
 export async function fetchInvoiceSummaryApi(): Promise<ApiInvoiceSummary> {
   return apiRequest<ApiInvoiceSummary>('/me/invoices/summary');
 }

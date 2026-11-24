@@ -1,12 +1,11 @@
 import { Router } from 'express';
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { currentLease, day, fail, iso, type PortalContextHelpers } from '../../portal/context.js';
+import { currentLease, fail, iso, type PortalContextHelpers } from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
 import { buildInvoiceEtag } from '../billing/billing.domain.js';
 import { allocatePayment } from './payments.domain.js';
 import {
   createCashEntrySchema,
-  createDebtReminderSchema,
   recordPaymentSchema,
   resolveExcessSchema,
 } from './payments.schemas.js';
@@ -218,116 +217,6 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
       };
     });
     res.json({ data });
-  });
-
-  // Debts & Reminders
-  router.get('/me/debts', async (req, res) => {
-    const ctx = await context(req, 'debts.read');
-    const unpaid = await db.invoice.findMany({
-      where: { tenantId: ctx.tenantId, outstandingVnd: { gt: 0 } },
-      include: {
-        room: true,
-        billingPeriod: true,
-        reminders: { orderBy: { sentAt: 'desc' }, take: 5 },
-      },
-      orderBy: [{ dueOn: 'asc' }],
-    });
-
-    const today = day();
-    const items = unpaid.map((inv) => {
-      const outstandingVnd = Number(inv.outstandingVnd);
-      const diffMs = today.getTime() - inv.dueOn.getTime();
-      const overdueDays = diffMs > 0 ? Math.floor(diffMs / 86_400_000) : 0;
-      return {
-        invoiceId: inv.id,
-        invoiceNumber: inv.invoiceNumber,
-        roomId: inv.roomId,
-        roomCode: inv.room.code,
-        residentId: inv.residentId,
-        primaryPayer: inv.primaryPayerName,
-        periodLabel: inv.billingPeriod.code,
-        dueOn: iso(inv.dueOn),
-        currentTotalVnd: Number(inv.currentTotalVnd),
-        paidVnd: Number(inv.paidVnd),
-        outstandingVnd,
-        overdueDays,
-        version: inv.version,
-        reminders: inv.reminders.map((r) => ({
-          id: r.id,
-          channel: r.channel,
-          reason: r.reason,
-          sentByName: r.sentByName,
-          sentAt: r.sentAt.toISOString(),
-        })),
-      };
-    });
-
-    const totalOutstandingVnd = items.reduce((sum, i) => sum + i.outstandingVnd, 0);
-    const totalOverdueVnd = items
-      .filter((i) => i.overdueDays > 0)
-      .reduce((sum, i) => sum + i.outstandingVnd, 0);
-
-    res.json({
-      data: {
-        summary: {
-          unpaidCount: items.length,
-          overdueCount: items.filter((i) => i.overdueDays > 0).length,
-          totalOutstandingVnd,
-          totalOverdueVnd,
-        },
-        items,
-      },
-    });
-  });
-
-  router.post('/me/debts/reminders', async (req, res) => {
-    const input = createDebtReminderSchema.parse(req.body);
-    const data = await mutate(req, 'debts.remind', async (tx, ctx) => {
-      const invoice = await tx.invoice.findFirst({
-        where: { id: input.invoiceId, tenantId: ctx.tenantId },
-      });
-      if (!invoice) return fail(404, 'Không tìm thấy hóa đơn.');
-      if (Number(invoice.outstandingVnd) <= 0) {
-        return fail(409, 'Hóa đơn đã thanh toán đủ, không cần nhắc nợ.');
-      }
-      const reminder = await tx.debtReminder.create({
-        data: {
-          tenantId: ctx.tenantId,
-          invoiceId: invoice.id,
-          residentId: invoice.residentId,
-          channel: input.channel,
-          reason: input.reason,
-          sentById: ctx.user.id,
-          sentByName: ctx.user.displayName,
-        },
-      });
-      await tx.outboxJob.create({
-        data: {
-          tenantId: ctx.tenantId,
-          jobType: 'debt_reminder',
-          idempotencyKey: `debt_reminder:${reminder.id}`,
-          payloadJson: JSON.stringify({
-            reminderId: reminder.id,
-            invoiceId: invoice.id,
-            residentId: invoice.residentId,
-            channel: input.channel,
-          }),
-          createdById: ctx.user.id,
-        },
-      });
-      await audit(tx, ctx, 'debts.reminder.sent', reminder.id);
-      return reminder;
-    });
-    res.status(201).json({
-      data: {
-        id: data.id,
-        invoiceId: data.invoiceId,
-        channel: data.channel,
-        reason: data.reason,
-        sentByName: data.sentByName,
-        sentAt: data.sentAt.toISOString(),
-      },
-    });
   });
 
   // Cash Ledger (Admin-only)
