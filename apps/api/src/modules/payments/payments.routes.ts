@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { currentLease, fail, iso, type PortalContextHelpers } from '../../portal/context.js';
+import { fail, iso, type PortalContextHelpers } from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
 import { buildInvoiceEtag } from '../billing/billing.domain.js';
 import { allocatePayment } from './payments.domain.js';
@@ -39,7 +39,7 @@ export async function getContractOutstandingDebt(
 
 export function createPaymentsRouter(portal: PortalContextHelpers): Router {
   const router = Router();
-  const { db, context, mutate, audit } = portal;
+  const { mutate, audit } = portal;
 
   router.post('/me/invoices/:id/payments', async (req, res) => {
     const invoiceId = uuid.parse(req.params.id);
@@ -216,107 +216,6 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
       };
     });
     res.json({ data });
-  });
-
-  // Monthly Reports (Admin-only, FR.07.1.1 — owned by Person B per updated TWO_DEVELOPER_PLAN)
-  router.get('/me/reports/monthly', async (req, res) => {
-    const ctx = await context(req, 'reports.read');
-
-    const [rooms, invoices, ledgerEntries] = await Promise.all([
-      db.room.findMany({
-        where: { tenantId: ctx.tenantId, operationalStatus: { not: 'inactive' } },
-        include: { contracts: { where: currentLease(), select: { id: true } } },
-      }),
-      db.invoice.findMany({
-        where: { tenantId: ctx.tenantId },
-        include: { billingPeriod: true, lines: true },
-        orderBy: { issuedAt: 'asc' },
-      }),
-      db.cashLedgerEntry.findMany({
-        where: { tenantId: ctx.tenantId },
-        orderBy: { occurredAt: 'asc' },
-      }),
-    ]);
-
-    const totalRooms = rooms.length;
-    const occupiedRooms = rooms.filter((r) => r.contracts.length > 0).length;
-    const maintenanceRooms = rooms.filter((r) => r.operationalStatus !== 'available').length;
-    const occupancyRatePct = totalRooms > 0 ? Math.round((occupiedRooms / totalRooms) * 100) : 0;
-
-    // Revenue breakdown by invoice line kind
-    const breakdownMap: Record<string, number> = { rent: 0, electricity: 0, water: 0, service: 0, surcharge: 0 };
-    const reconciliationByPeriod = new Map<string, { issuedVnd: number; collectedVnd: number }>();
-
-    for (const inv of invoices) {
-      for (const line of inv.lines) {
-        breakdownMap[line.kind] = (breakdownMap[line.kind] ?? 0) + Number(line.amountVnd);
-      }
-      const key = inv.billingPeriod.code;
-      const cur = reconciliationByPeriod.get(key) ?? { issuedVnd: 0, collectedVnd: 0 };
-      cur.issuedVnd += Number(inv.currentTotalVnd);
-      cur.collectedVnd += Number(inv.paidVnd);
-      reconciliationByPeriod.set(key, cur);
-    }
-
-    const cashFlowByMonth = new Map<string, { inflowVnd: number; outflowVnd: number }>();
-    for (const entry of ledgerEntries) {
-      const monthKey = entry.occurredAt.toISOString().slice(0, 7);
-      const cur = cashFlowByMonth.get(monthKey) ?? { inflowVnd: 0, outflowVnd: 0 };
-      if (entry.direction === 'in') cur.inflowVnd += Number(entry.amountVnd);
-      else cur.outflowVnd += Number(entry.amountVnd);
-      cashFlowByMonth.set(monthKey, cur);
-    }
-
-    const totalIssuedVnd = invoices.reduce((s, i) => s + Number(i.currentTotalVnd), 0);
-    const totalCollectedVnd = invoices.reduce((s, i) => s + Number(i.paidVnd), 0);
-    const totalOutstandingVnd = invoices.reduce((s, i) => s + Number(i.outstandingVnd), 0);
-    const totalInflowVnd = ledgerEntries
-      .filter((e) => e.direction === 'in')
-      .reduce((s, e) => s + Number(e.amountVnd), 0);
-    const totalOutflowVnd = ledgerEntries
-      .filter((e) => e.direction === 'out')
-      .reduce((s, e) => s + Number(e.amountVnd), 0);
-
-    res.json({
-      data: {
-        occupancy: {
-          totalRooms,
-          occupiedRooms,
-          availableRooms: Math.max(0, totalRooms - occupiedRooms - maintenanceRooms),
-          maintenanceRooms,
-          occupancyRatePct,
-        },
-        financials: {
-          totalIssuedVnd,
-          totalCollectedVnd,
-          totalOutstandingVnd,
-          collectionRatePct: totalIssuedVnd > 0 ? Math.round((totalCollectedVnd / totalIssuedVnd) * 100) : 0,
-          totalInflowVnd,
-          totalOutflowVnd,
-          netCashVnd: totalInflowVnd - totalOutflowVnd,
-        },
-        revenueBreakdown: [
-          { key: 'rent', label: 'Tiền phòng', amountVnd: breakdownMap.rent ?? 0 },
-          { key: 'electricity', label: 'Tiền điện', amountVnd: breakdownMap.electricity ?? 0 },
-          { key: 'water', label: 'Tiền nước', amountVnd: breakdownMap.water ?? 0 },
-          {
-            key: 'services',
-            label: 'Dịch vụ & phụ thu',
-            amountVnd: (breakdownMap.service ?? 0) + (breakdownMap.surcharge ?? 0),
-          },
-        ],
-        billingReconciliation: Array.from(reconciliationByPeriod.entries()).map(([month, v]) => ({
-          month,
-          issuedVnd: v.issuedVnd,
-          collectedVnd: v.collectedVnd,
-        })),
-        cashFlow: Array.from(cashFlowByMonth.entries()).map(([month, v]) => ({
-          month,
-          inflowVnd: v.inflowVnd,
-          outflowVnd: v.outflowVnd,
-        })),
-      },
-    });
   });
 
   return router;

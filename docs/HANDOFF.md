@@ -304,3 +304,40 @@ Tài liệu này ghi nhận các phần đã hoàn thành theo quy tắc bàn gi
 - Khởi động lại `@hkdn/api` (`npm run dev -w @hkdn/api`) để nạp giới hạn JSON `10mb` và Prisma Client mới nhất.
 - Cổng cư dân (`/resident`) chưa nối phần Ticket trong đợt này theo yêu cầu — sẽ triển khai ở bước tiếp theo cùng các mục khác của Cổng cư dân (`/me/resident/tickets*`, `/me/resident/notices*`, `/me/resident/invoices`).
 - Các trang Admin Bên B tiếp theo cần nối API thật: **Báo cáo tháng (`/admin/reports`)** và **Đơn giá & Dịch vụ (`/admin/settings`)**.
+
+
+---
+
+## 2026-11-25 (Cập nhật 2) — Bên B: Hoàn thiện Backend & nối Frontend Báo cáo quản trị (`/admin/reports`, `FR.07.1.1` / `A11`)
+
+### 1. Backend module Báo cáo quản trị (`apps/api/src/modules/reports/`)
+- Tách riêng khỏi `apps/api/src/modules/payments/payments.routes.ts` thành module độc lập `apps/api/src/modules/reports/` (`reports.schemas.ts`, `reports.domain.ts`, `reports.routes.ts`, `index.ts`) và mount vào `apps/api/src/portal/app.ts` (bổ sung `Content-Disposition` vào CORS `exposedHeaders`).
+- **Phân quyền chặt theo `docs/ROLES.md` & `FR.07.1.1`:** toàn bộ endpoint yêu cầu `reports.read` (**chỉ `admin` / `landlord`**; `manager` và `resident` bị chặn `403` trên tất cả route tổng hợp và xuất file).
+- **Domain logic thuần (`reports.domain.ts`):**
+  - `buildOccupancyReport`: tính `totalRooms`, `occupiedRooms`, `availableRooms`, `maintenanceRooms`, `occupancyRate` (`0..1`), `occupancyRatePct` (loại trừ phòng `inactive`).
+  - `buildFinancialSummary`: loại trừ hóa đơn `draft`/`void`; tách rõ `invoicedVnd`, `allocatedCollectionsVnd`, `receivedVnd`, `pendingExcessVnd`/`pendingExcessCount`, `outstandingVnd`, `overdueVnd`/`overdueInvoiceCount`, `collectionRatePct`; loại trừ bút toán tiền cọc (`isDepositLedgerEntry`) khỏi doanh thu/thu sổ quỹ thông thường (`depositExcludedVnd`); tách riêng `repairExpenseVnd`.
+  - `buildRevenueBreakdown`, `buildBillingReconciliationSeries`, `buildCashFlowSeries`, `buildUtilityConsumptionSeries` (điện/nước từ chỉ số nhập tay kèm đánh dấu `isPeak` động), `buildRoomPerformanceBreakdown`, và `buildReportCsv` (UTF-8 BOM mở chuẩn trên Excel).
+- **API Endpoints (`reports.routes.ts`):**
+  - `GET /api/v1/me/reports/monthly`: báo cáo tổng hợp đầy đủ, hỗ trợ lọc `from`, `to` (kiểm tra `from <= to` trả `422`), `floor`, `roomId` (`404` nếu phòng không thuộc cơ sở).
+  - `GET /api/v1/me/reports/occupancy`: báo cáo lấp đầy theo chuẩn OpenAPI `/reports/occupancy`.
+  - `GET /api/v1/me/reports/export?format=csv|pdf`: xuất file CSV (`text/csv; charset=utf-8` kèm UTF-8 BOM) hoặc payload in PDF báo cáo, ghi audit `reports.exported.csv` / `reports.exported.pdf` vào `AuditEvent`.
+
+### 2. Frontend Admin (`/admin/reports`)
+- Tạo `apps/web/src/features/admin/lib/reports-api.ts` (kèm `ReportsApiError`, `fetchMonthlyReportApi`, `downloadReportCsvApi`, `fetchReportPdfPayloadApi`, `openPrintableReportPdf`).
+- Nâng cấp `apps/web/src/features/admin/components/utility-consumption-chart.tsx`: hiển thị mốc đỉnh tiêu thụ điện động theo `isPeak` từ dữ liệu API thay vì hardcode `T7/26`.
+- Nối `apps/web/src/features/admin/pages/reports-page.tsx` hoàn toàn sang `/api/v1/me/reports/*`:
+  - Gỡ bỏ `SampleDataNotice` và toàn bộ dữ liệu mẫu (`sample-portal-data.ts`).
+  - Bổ sung thanh lọc **Từ ngày**, **Đến ngày**, **Tầng**, **Phòng** và nút đặt lại; xử lý rõ trạng thái `403`, `<Skeleton />` lúc tải, lỗi kèm nút **Thử lại**, `<Spinner />` khi làm mới/xuất file và `toast.add(...)`.
+  - Hiển thị đủ 2 tầng chỉ số (Lấp đầy, Lập hóa đơn, Đã phân bổ / Thực thu / Tiền thừa chờ xử lý, Công nợ & Quá hạn; Thu sổ quỹ không tính cọc, Chi vận hành & sửa chữa, Dòng tiền ròng, Điện/Nước thủ công), 4 biểu đồ (Đối soát Phát hành vs Đã phân bổ, Cơ cấu loại phí, Dòng tiền Thu–Chi sổ quỹ, Tiêu thụ Điện & Nước thủ công) và bảng **Tổng hợp theo phòng** có phân trang (`TablePagination`).
+  - Nối thật 2 nút **Xuất Excel (CSV)** và **Tải báo cáo PDF**.
+
+### 3. Kiểm thử đã chạy
+- `npm run typecheck -w @hkdn/api` & `npm run build -w @hkdn/api`: **Pass**
+- `npm test -w @hkdn/api` (`vitest run`): **Pass — 17/17 test files, 79/79 tests** (bổ sung `reports.domain.test.ts` và `reports.routes.test.ts`, kiểm chứng chặn `403` với `manager`/`resident`, lọc tầng/ngày/phòng, loại trừ `void`/`draft`/tiền cọc và xuất CSV/PDF có ghi audit).
+- `npm run typecheck -w @hkdn/web` & `npm run build -w @hkdn/web`: **Pass**
+- `npx eslint` trên toàn bộ 11 file backend & frontend tạo/sửa: **Pass (0 lỗi)**.
+
+### 4. Lưu ý tích hợp & Bước tiếp theo
+- Khởi động lại `@hkdn/api` (`npm run dev -w @hkdn/api`) để nạp module `reports` mới (`/me/reports/monthly`, `/me/reports/occupancy`, `/me/reports/export`).
+- Các trang Admin Bên B còn lại cần nối API thật: **Đơn giá & Dịch vụ (`/admin/settings`)**.
+- Cổng cư dân (`/resident`): Hóa đơn (`/me/resident/invoices`), Sự cố sửa chữa (`/me/resident/tickets*`), Bảng tin (`/me/resident/notices*`).

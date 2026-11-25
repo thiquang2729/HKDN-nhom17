@@ -79,12 +79,19 @@ export function UtilityConsumptionChart({ data }: UtilityConsumptionChartProps) 
 
   const showElectricity = filter === 'both' || filter === 'electricity';
   const showWater = filter === 'both' || filter === 'water';
+  const peakMonth = visibleData.find((item) => item.isPeak)?.month ?? null;
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground">
-          Mốc <span className="font-medium text-foreground">T7/26</span> là đỉnh tiêu thụ mùa hè.
+          {peakMonth ? (
+            <>
+              Mốc <span className="font-medium text-foreground">{peakMonth}</span> là đỉnh tiêu thụ điện trong giai đoạn này.
+            </>
+          ) : (
+            'Tổng hợp sản lượng điện và nước từ chỉ số nhập tay.'
+          )}
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <MonthWindowNav
@@ -130,7 +137,9 @@ export function UtilityConsumptionChart({ data }: UtilityConsumptionChartProps) 
             tickLine={false}
             tickMargin={10}
             axisLine={false}
-            tickFormatter={(value: string) => (value === 'T7/26' ? 'T7/26 (Đỉnh)' : value)}
+            tickFormatter={(value: string) =>
+              peakMonth && value === peakMonth ? `${value} (Đỉnh)` : value
+            }
           />
           <YAxis
             yAxisId="left"

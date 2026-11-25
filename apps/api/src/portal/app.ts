@@ -15,6 +15,7 @@ import { createBillingRouter } from '../modules/billing/index.js';
 import { createPaymentsRouter } from '../modules/payments/index.js';
 import { createDebtsRouter } from '../modules/debts/index.js';
 import { createCashLedgerRouter } from '../modules/cash-ledger/index.js';
+import { createReportsRouter } from '../modules/reports/index.js';
 import { createTicketsRouter } from '../modules/tickets/index.js';
 import { createCommunicationsRouter } from '../modules/communications/index.js';
 
@@ -48,7 +49,7 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
     }
   }
   const isAllowedOrigin=(origin:string|undefined)=>!!origin&&allowedOrigins.has(origin);
-  app.disable('x-powered-by');app.use(helmet());app.use(cors({origin:(origin,callback)=>callback(null,isAllowedOrigin(origin)),credentials:true,exposedHeaders:['Retry-After','ETag']}));
+  app.disable('x-powered-by');app.use(helmet());app.use(cors({origin:(origin,callback)=>callback(null,isAllowedOrigin(origin)),credentials:true,exposedHeaders:['Retry-After','ETag','Content-Disposition']}));
   app.use(cookieParser());app.use(express.json({limit:'10mb'}));
   app.use((_req,res,next)=>{res.setHeader('Cache-Control','no-store');next();});
   app.get('/health/live',(_req,res)=>res.json({status:'ok'}));
@@ -291,6 +292,7 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
   router.use(createPaymentsRouter(portalCtx));
   router.use(createDebtsRouter(portalCtx));
   router.use(createCashLedgerRouter(portalCtx));
+  router.use(createReportsRouter(portalCtx));
   router.use(createTicketsRouter(portalCtx));
   router.use(createCommunicationsRouter(portalCtx));
 
