@@ -711,4 +711,71 @@ describe('communications.routes (FR.06.1.1 + FR.06.2.1)', () => {
     expect(expiredNotice.withdrawalReason).toContain('Tự động thu hồi');
     expect(auditLogs.some((a) => a.action === 'notices.auto_withdrawn')).toBe(true);
   });
+
+  it('rejects malicious or external attachment dataUrl while accepting valid PDF/image base64 up to 5 MB (C9)', async () => {
+    const { app } = createCommunicationsTestHarness();
+
+    const xssRes = await request(app)
+      .post('/api/v1/me/notices')
+      .set('X-Test-Role', 'landlord')
+      .send({
+        title: 'Thông báo kiểm tra tệp',
+        body: 'Nội dung kiểm tra bảo mật đính kèm.',
+        targetScope: 'all_residents',
+        attachments: [
+          {
+            evidenceCode: 'TB-XSS',
+            fileName: 'payload.html',
+            dataUrl: 'javascript:alert(1)',
+          },
+        ],
+      });
+    expect(xssRes.status).toBe(422);
+
+    const externalTrackingRes = await request(app)
+      .post('/api/v1/me/notices')
+      .set('X-Test-Role', 'manager')
+      .send({
+        title: 'Thông báo tracking pixel',
+        body: 'Nội dung kiểm tra URL ngoài.',
+        targetScope: 'all_residents',
+        attachments: [
+          {
+            evidenceCode: 'TB-EXT',
+            fileName: 'pixel.png',
+            dataUrl: 'https://attacker.example/pixel.png',
+          },
+        ],
+      });
+    expect(externalTrackingRes.status).toBe(422);
+
+    const validPdfRes = await request(app)
+      .post('/api/v1/me/notices')
+      .set('X-Test-Role', 'landlord')
+      .send({
+        title: 'Nội quy PCCC 2026',
+        body: 'Đính kèm văn bản PDF hướng dẫn an toàn phòng cháy chữa cháy.',
+        targetScope: 'all_residents',
+        attachments: [
+          {
+            evidenceCode: 'TB-PDF-01',
+            fileName: 'noi-quy-pccc.pdf',
+            dataUrl: 'data:application/pdf;base64,JVBERi0xLjQK',
+            byteSize: 1024,
+          },
+          {
+            evidenceCode: 'TB-IMG-02',
+            fileName: 'so-do-thoat-hiem.png',
+            dataUrl:
+              'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+            byteSize: 512,
+          },
+        ],
+      });
+    expect(validPdfRes.status).toBe(201);
+    expect(validPdfRes.body.data.attachments).toHaveLength(2);
+    expect(validPdfRes.body.data.attachments[0].dataUrl).toBe(
+      'data:application/pdf;base64,JVBERi0xLjQK',
+    );
+  });
 });

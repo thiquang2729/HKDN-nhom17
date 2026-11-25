@@ -29,6 +29,7 @@ interface EvidenceUploadFieldProps {
   hint?: string;
   accept?: string;
   variant?: 'compact' | 'preview-card' | undefined;
+  allowSample?: boolean | undefined;
   value: EvidenceAttachmentValue | null;
   sampleCodePrefix?: string;
   sampleTitle?: string;
@@ -36,6 +37,12 @@ interface EvidenceUploadFieldProps {
 }
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'application/pdf',
+]);
 
 function buildSampleEvidencePng(title: string, code: string): string {
   const fallback1x1 =
@@ -62,26 +69,11 @@ function buildSampleEvidencePng(title: string, code: string): string {
   ctx.fillText(code.slice(0, 28), 34, 110);
   ctx.fillStyle = '#55626b';
   ctx.font = '12px sans-serif';
-  ctx.fillText('Ảnh đồng hồ mẫu phục vụ kiểm tra HKDN', 34, 140);
+  ctx.fillText('Chứng từ mẫu kiểm tra HKDN', 34, 140);
   return canvas.toDataURL('image/png');
 }
 
-function buildSampleEvidenceSvg(title: string, code: string): string {
-  const safeTitle = title.replace(/[<>&'"]/g, '');
-  const safeCode = code.replace(/[<>&'"]/g, '');
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="220" viewBox="0 0 420 220">
-    <rect width="420" height="220" rx="8" fill="#f6f7f8" stroke="#cfd6da" stroke-width="2"/>
-    <rect x="20" y="20" width="380" height="36" rx="4" fill="#18364c"/>
-    <text x="34" y="43" fill="#ffffff" font-family="sans-serif" font-size="14" font-weight="600">${safeTitle}</text>
-    <rect x="20" y="72" width="380" height="92" rx="4" fill="#ffffff" stroke="#e4e8ea"/>
-    <text x="34" y="104" fill="#26343d" font-family="monospace" font-size="18" font-weight="700">${safeCode}</text>
-    <text x="34" y="132" fill="#55626b" font-family="sans-serif" font-size="12">Ảnh/chứng từ minh họa cho kiểm tra giao diện HKDN</text>
-    <text x="20" y="194" fill="#55626b" font-family="sans-serif" font-size="11">Upload qua /api/v1/files sẽ thay thế khi kết nối backend</text>
-  </svg>`;
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-}
-
-function buildCodeFromFileName(fileName: string, prefix: string): string {
+export function buildCodeFromFileName(fileName: string, prefix: string): string {
   const stem = fileName
     .replace(/\.[^/.]+$/, '')
     .toUpperCase()
@@ -92,6 +84,13 @@ function buildCodeFromFileName(fileName: string, prefix: string): string {
   return `${prefix}_${stem || 'FILE'}_${suffix}`;
 }
 
+function isPdfValue(value: EvidenceAttachmentValue): boolean {
+  return Boolean(
+    value.previewUrl?.startsWith('data:application/pdf') ||
+      value.fileName?.toLowerCase().endsWith('.pdf'),
+  );
+}
+
 export function EvidenceUploadField({
   id,
   label,
@@ -99,6 +98,7 @@ export function EvidenceUploadField({
   hint,
   accept = 'image/png,image/jpeg,image/webp,application/pdf',
   variant = 'compact',
+  allowSample = false,
   value,
   sampleCodePrefix = 'IMG',
   sampleTitle = 'Chứng từ đối soát HKDN',
@@ -106,6 +106,8 @@ export function EvidenceUploadField({
 }: EvidenceUploadFieldProps) {
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [fileError, setFileError] = React.useState<string | null>(null);
+
+  const acceptsPdf = accept.includes('application/pdf');
 
   const handleFileSelected = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -117,10 +119,16 @@ export function EvidenceUploadField({
       return;
     }
 
-    const allowed =
-      file.type.startsWith('image/') || file.type === 'application/pdf';
-    if (!allowed) {
-      setFileError('Chỉ hỗ trợ ảnh (PNG, JPG, WebP) hoặc tệp PDF.');
+    const isAllowedMime =
+      ALLOWED_MIME_TYPES.has(file.type) &&
+      (acceptsPdf || file.type !== 'application/pdf');
+
+    if (!isAllowedMime) {
+      setFileError(
+        acceptsPdf
+          ? 'Chỉ hỗ trợ ảnh (PNG, JPG, WebP) hoặc tệp PDF.'
+          : 'Chỉ hỗ trợ ảnh (PNG, JPG, WebP).',
+      );
       event.target.value = '';
       return;
     }
@@ -128,38 +136,29 @@ export function EvidenceUploadField({
     setFileError(null);
     const code = buildCodeFromFileName(file.name, sampleCodePrefix);
 
-    if (file.type.startsWith('image/')) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        onChange({
-          evidenceCode: code,
-          fileName: file.name,
-          byteSize: file.size,
-          previewUrl: typeof reader.result === 'string' ? reader.result : undefined,
-        });
-      };
-      reader.readAsDataURL(file);
-    } else {
+    const reader = new FileReader();
+    reader.onload = () => {
       onChange({
         evidenceCode: code,
         fileName: file.name,
         byteSize: file.size,
-        previewUrl: undefined,
+        previewUrl: typeof reader.result === 'string' ? reader.result : undefined,
       });
-    }
+    };
+    reader.onerror = () => {
+      setFileError('Không thể đọc nội dung tệp đã chọn. Vui lòng thử lại.');
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleUseSampleAttachment = () => {
     setFileError(null);
     const code = `${sampleCodePrefix}_MAU_${String(Date.now()).slice(-4)}`;
-    const isImageOnly = !accept.includes('pdf');
     onChange({
       evidenceCode: code,
-      fileName: `${code.toLowerCase()}.${isImageOnly ? 'png' : 'svg'}`,
+      fileName: `${code.toLowerCase()}.png`,
       byteSize: 48_200,
-      previewUrl: isImageOnly
-        ? buildSampleEvidencePng(sampleTitle, code)
-        : buildSampleEvidenceSvg(sampleTitle, code),
+      previewUrl: buildSampleEvidencePng(sampleTitle, code),
     });
   };
 
@@ -186,6 +185,23 @@ export function EvidenceUploadField({
         </FieldLabel>
         {variant === 'preview-card' ? (
           <div className="flex items-center gap-3 text-xs">
+            {allowSample && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={handleUseSampleAttachment}
+                className="text-primary"
+              >
+                Dùng ảnh mẫu thử
+              </Button>
+            )}
+            <span className="font-medium text-muted-foreground">
+              {value ? '1 tệp đính kèm' : 'Chưa đính kèm'}
+            </span>
+          </div>
+        ) : (
+          allowSample && (
             <Button
               type="button"
               variant="ghost"
@@ -195,20 +211,7 @@ export function EvidenceUploadField({
             >
               Dùng ảnh mẫu thử
             </Button>
-            <span className="font-medium text-muted-foreground">
-              {value ? '1 tệp đính kèm' : 'Chưa đính kèm'}
-            </span>
-          </div>
-        ) : (
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={handleUseSampleAttachment}
-            className="text-primary"
-          >
-            Dùng ảnh mẫu thử
-          </Button>
+          )
         )}
       </div>
 
@@ -233,7 +236,9 @@ export function EvidenceUploadField({
           <div className="flex min-w-0 items-center gap-2.5 text-xs text-muted-foreground">
             <Paperclip aria-hidden="true" className="size-4 shrink-0" />
             <span className="truncate">
-              Chưa chọn tệp (hỗ trợ PNG, JPG, WebP hoặc PDF · tối đa 5 MB)
+              {acceptsPdf
+                ? 'Chưa chọn tệp (hỗ trợ PNG, JPG, WebP hoặc PDF · tối đa 5 MB)'
+                : 'Chưa chọn ảnh (hỗ trợ PNG, JPG, WebP · tối đa 5 MB)'}
             </span>
           </div>
           <Button
@@ -248,7 +253,7 @@ export function EvidenceUploadField({
         </div>
       ) : variant === 'preview-card' ? (
         <div className="flex flex-col gap-3.5 rounded-lg border border-border bg-muted/30 p-3 sm:flex-row sm:items-center">
-          {value.previewUrl ? (
+          {value.previewUrl && !isPdfValue(value) ? (
             <div className="h-24 w-full shrink-0 overflow-hidden rounded-md border border-border bg-card sm:w-32">
               <img
                 src={value.previewUrl}
@@ -257,9 +262,12 @@ export function EvidenceUploadField({
               />
             </div>
           ) : (
-            <div className="flex h-24 w-full shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground sm:w-32">
-              {value.fileName?.endsWith('.pdf') ? (
-                <FileText aria-hidden="true" className="size-6" />
+            <div className="flex h-24 w-full shrink-0 flex-col items-center justify-center gap-1 rounded-md border border-border bg-card text-muted-foreground sm:w-32">
+              {isPdfValue(value) ? (
+                <>
+                  <FileText aria-hidden="true" className="size-6 text-primary" />
+                  <span className="text-[11px] font-medium">PDF</span>
+                </>
               ) : (
                 <ImageIcon aria-hidden="true" className="size-6" />
               )}
@@ -280,7 +288,7 @@ export function EvidenceUploadField({
 
             <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--status-occupied)]">
               <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
-              <span>Đã đính kèm chứng từ đối soát · Mã {value.evidenceCode}</span>
+              <span>Đã đính kèm chứng từ · Mã {value.evidenceCode}</span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -291,7 +299,7 @@ export function EvidenceUploadField({
                 onClick={() => fileInputRef.current?.click()}
               >
                 <Upload data-icon="inline-start" aria-hidden="true" />
-                Thay ảnh khác
+                Thay tệp khác
               </Button>
               <Button
                 type="button"
@@ -303,16 +311,13 @@ export function EvidenceUploadField({
                 <Trash2 data-icon="inline-start" aria-hidden="true" />
                 Gỡ tệp
               </Button>
-              <span className="text-xs text-muted-foreground">
-                Hỗ trợ PNG, JPG, WebP, PDF tối đa 5 MB
-              </span>
             </div>
           </div>
         </div>
       ) : (
         <div className="flex items-center justify-between gap-3 rounded-md border border-input bg-card p-2.5">
           <div className="flex min-w-0 items-center gap-3">
-            {value.previewUrl ? (
+            {value.previewUrl && !isPdfValue(value) ? (
               <img
                 src={value.previewUrl}
                 alt={value.fileName ?? value.evidenceCode}
@@ -320,8 +325,8 @@ export function EvidenceUploadField({
               />
             ) : (
               <div className="flex h-11 w-16 shrink-0 items-center justify-center rounded border border-border bg-secondary text-muted-foreground">
-                {value.fileName?.endsWith('.pdf') ? (
-                  <FileText aria-hidden="true" className="size-4" />
+                {isPdfValue(value) ? (
+                  <FileText aria-hidden="true" className="size-4 text-primary" />
                 ) : (
                   <ImageIcon aria-hidden="true" className="size-4" />
                 )}

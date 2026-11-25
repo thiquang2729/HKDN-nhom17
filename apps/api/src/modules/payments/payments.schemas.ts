@@ -22,5 +22,6 @@ export const recordPaymentSchema = z
 export const resolveExcessSchema = z
   .object({
     note: z.string().trim().min(3).max(500),
+    resolutionKind: z.enum(['refund', 'retain']).optional().default('refund'),
   })
   .strict();

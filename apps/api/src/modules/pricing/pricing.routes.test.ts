@@ -12,32 +12,37 @@ const RATE_LOCKED_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 
 function createPricingTestHarness() {
   const auditLogs: Array<{ action: string; targetId: string | null }> = [];
+  let closedPlanValidTo: Date | null = null;
+  let closedRateValidTo: Date | null = null;
 
   const mockDb = {
     tariffPlan: {
-      findMany: async () => [
-        {
-          id: PLAN_LOCKED_ID,
-          tenantId: TENANT_ID,
-          utility: 'electricity',
-          name: 'Biểu giá điện 2026',
-          pricingMethod: 'fixed',
-          validFrom: new Date('2026-01-01T00:00:00Z'),
-          validTo: null,
-          version: 1,
-          usedOnIssuedInvoice: true,
-          tiers: [
-            {
-              id: 't1',
-              tariffPlanId: PLAN_LOCKED_ID,
-              position: 1,
-              fromQuantity: 0,
-              toQuantity: null,
-              unitPriceVnd: 3800,
-            },
-          ],
-        },
-      ],
+      findMany: async ({ where }: { where?: { id?: { not?: string } } } = {}) => {
+        if (where?.id?.not === PLAN_LOCKED_ID) return [];
+        return [
+          {
+            id: PLAN_LOCKED_ID,
+            tenantId: TENANT_ID,
+            utility: 'electricity',
+            name: 'Biểu giá điện 2026',
+            pricingMethod: 'fixed',
+            validFrom: new Date('2026-01-01T00:00:00Z'),
+            validTo: closedPlanValidTo,
+            version: 1,
+            usedOnIssuedInvoice: true,
+            tiers: [
+              {
+                id: 't1',
+                tariffPlanId: PLAN_LOCKED_ID,
+                position: 1,
+                fromQuantity: 0,
+                toQuantity: null,
+                unitPriceVnd: 3800,
+              },
+            ],
+          },
+        ];
+      },
       findFirst: async ({ where }: { where: { id: string } }) =>
         where.id === PLAN_LOCKED_ID
           ? {
@@ -47,12 +52,62 @@ function createPricingTestHarness() {
               name: 'Biểu giá điện 2026',
               pricingMethod: 'fixed',
               validFrom: new Date('2026-01-01T00:00:00Z'),
-              validTo: null,
+              validTo: closedPlanValidTo,
               version: 1,
               usedOnIssuedInvoice: true,
-              tiers: [],
+              tiers: [
+                {
+                  id: 't1',
+                  tariffPlanId: PLAN_LOCKED_ID,
+                  position: 1,
+                  fromQuantity: 0,
+                  toQuantity: null,
+                  unitPriceVnd: 3800,
+                },
+              ],
             }
           : null,
+      updateMany: async ({ data }: { data: { validTo: Date | null } }) => {
+        closedPlanValidTo = data.validTo;
+        return { count: 1 };
+      },
+      create: async ({
+        data,
+      }: {
+        data: {
+          utility: string;
+          name: string;
+          pricingMethod: string;
+          validFrom: Date;
+          validTo: Date | null;
+          tiers: {
+            create: Array<{
+              position: number;
+              fromQuantity: unknown;
+              toQuantity: unknown;
+              unitPriceVnd: unknown;
+            }>;
+          };
+        };
+      }) => ({
+        id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        tenantId: TENANT_ID,
+        utility: data.utility,
+        name: data.name,
+        pricingMethod: data.pricingMethod,
+        validFrom: data.validFrom,
+        validTo: data.validTo,
+        version: 1,
+        usedOnIssuedInvoice: false,
+        tiers: data.tiers.create.map((t, idx) => ({
+          id: `nt-${idx}`,
+          tariffPlanId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+          position: t.position,
+          fromQuantity: Number(t.fromQuantity),
+          toQuantity: t.toQuantity === null ? null : Number(t.toQuantity),
+          unitPriceVnd: Number(t.unitPriceVnd),
+        })),
+      }),
     },
     serviceItem: {
       findMany: async () => [],
@@ -70,13 +125,42 @@ function createPricingTestHarness() {
                   id: RATE_LOCKED_ID,
                   serviceId: SERVICE_ID,
                   validFrom: new Date('2026-01-01T00:00:00Z'),
-                  validTo: null,
+                  validTo: closedRateValidTo,
                   amountVnd: 100000,
                   usedOnIssuedInvoice: true,
                 },
               ],
             }
           : null,
+    },
+    serviceRate: {
+      updateMany: async ({ data }: { data: { validTo: Date | null } }) => {
+        closedRateValidTo = data.validTo;
+        return { count: 1 };
+      },
+      update: async ({ data }: { data: { validTo?: Date | null } }) => {
+        if (data.validTo !== undefined) closedRateValidTo = data.validTo;
+        return {
+          id: RATE_LOCKED_ID,
+          serviceId: SERVICE_ID,
+          validFrom: new Date('2026-01-01T00:00:00Z'),
+          validTo: closedRateValidTo,
+          amountVnd: 100000,
+          usedOnIssuedInvoice: true,
+        };
+      },
+      create: async ({
+        data,
+      }: {
+        data: { serviceId: string; validFrom: Date; validTo: Date | null; amountVnd: unknown };
+      }) => ({
+        id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+        serviceId: data.serviceId,
+        validFrom: data.validFrom,
+        validTo: data.validTo,
+        amountVnd: Number(data.amountVnd),
+        usedOnIssuedInvoice: false,
+      }),
     },
   };
 
@@ -125,7 +209,12 @@ function createPricingTestHarness() {
   };
   app.use(errorHandler);
 
-  return { app, auditLogs };
+  return {
+    app,
+    auditLogs,
+    getClosedPlanValidTo: () => closedPlanValidTo,
+    getClosedRateValidTo: () => closedRateValidTo,
+  };
 }
 
 describe('pricing.routes', () => {
@@ -147,8 +236,8 @@ describe('pricing.routes', () => {
     }
   });
 
-  it('rejects overlapping tariff effective dates (409) and invalid fixed tiers (422)', async () => {
-    const { app } = createPricingTestHarness();
+  it('rejects invalid fixed tiers (422) and overlapping start dates <= current plan (409), while auto-closing open plan on newer validFrom (C1)', async () => {
+    const { app, getClosedPlanValidTo, getClosedRateValidTo } = createPricingTestHarness();
 
     const invalidFixed = await request(app)
       .post('/api/v1/me/pricing/tariffs')
@@ -165,20 +254,46 @@ describe('pricing.routes', () => {
       });
     expect(invalidFixed.status).toBe(422);
 
-    const overlapping = await request(app)
+    // Same start date as open plan -> 409
+    const sameStart = await request(app)
       .post('/api/v1/me/pricing/tariffs')
       .set('X-Test-Role', 'landlord')
       .send({
         utility: 'electricity',
-        name: 'Biểu giá trùng',
+        name: 'Biểu giá trùng ngày bắt đầu',
+        pricingMethod: 'fixed',
+        validFrom: '2026-01-01',
+        tiers: [{ position: 1, fromQuantity: 0, toQuantity: null, unitPriceVnd: 4000 }],
+      });
+    expect(sameStart.status).toBe(409);
+
+    // Newer start date -> 201 and auto-closes previous open plan to 2026-05-31
+    const nextVersion = await request(app)
+      .post('/api/v1/me/pricing/tariffs')
+      .set('X-Test-Role', 'landlord')
+      .send({
+        utility: 'electricity',
+        name: 'Biểu giá điện T6/2026',
         pricingMethod: 'fixed',
         validFrom: '2026-06-01',
         tiers: [{ position: 1, fromQuantity: 0, toQuantity: null, unitPriceVnd: 4000 }],
       });
-    expect(overlapping.status).toBe(409);
+    expect(nextVersion.status).toBe(201);
+    expect(getClosedPlanValidTo()?.toISOString().slice(0, 10)).toBe('2026-05-31');
+
+    // Same for service rate: auto-closes open locked rate to 2026-06-30 when adding 2026-07-01
+    const nextRate = await request(app)
+      .post(`/api/v1/me/pricing/services/${SERVICE_ID}/rates`)
+      .set('X-Test-Role', 'landlord')
+      .send({
+        validFrom: '2026-07-01',
+        amountVnd: 120000,
+      });
+    expect(nextRate.status).toBe(201);
+    expect(getClosedRateValidTo()?.toISOString().slice(0, 10)).toBe('2026-06-30');
   });
 
-  it('blocks deleting or modifying tariffs and service rates already used on issued invoices (409)', async () => {
+  it('blocks deleting or editing amounts on used tariffs/rates (409), while allowing closing validTo (C1)', async () => {
     const { app } = createPricingTestHarness();
 
     const delPlan = await request(app)
@@ -186,11 +301,18 @@ describe('pricing.routes', () => {
       .set('X-Test-Role', 'landlord');
     expect(delPlan.status).toBe(409);
 
-    const patchRate = await request(app)
+    const patchRateAmount = await request(app)
       .patch(`/api/v1/me/pricing/services/${SERVICE_ID}/rates/${RATE_LOCKED_ID}`)
       .set('X-Test-Role', 'landlord')
       .send({ amountVnd: 150000 });
-    expect(patchRate.status).toBe(409);
+    expect(patchRateAmount.status).toBe(409);
+
+    const closeRateOnly = await request(app)
+      .patch(`/api/v1/me/pricing/services/${SERVICE_ID}/rates/${RATE_LOCKED_ID}`)
+      .set('X-Test-Role', 'landlord')
+      .send({ validTo: '2026-12-31' });
+    expect(closeRateOnly.status).toBe(200);
+    expect(closeRateOnly.body.data.validTo).toBe('2026-12-31');
 
     const delService = await request(app)
       .delete(`/api/v1/me/pricing/services/${SERVICE_ID}`)

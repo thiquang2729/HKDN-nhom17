@@ -111,19 +111,49 @@ export function createReportsRouter(portal: PortalContextHelpers): Router {
     const scopedRoomIds = new Set(scopedRooms.map((r) => r.id));
     const hasRoomScope = filters.floor !== undefined || filters.roomId !== undefined;
 
-    const allInvoices: ReportInvoiceInput[] = rawInvoices.map((inv) => ({
-      id: inv.id,
-      roomId: inv.roomId,
-      roomCode: inv.room.code,
-      billingPeriodCode: inv.billingPeriod.code,
-      issuedAt: inv.issuedAt,
-      dueOn: inv.dueOn,
-      status: inv.status,
-      currentTotalVnd: Number(inv.currentTotalVnd),
-      paidVnd: Number(inv.paidVnd),
-      outstandingVnd: Number(inv.outstandingVnd),
-      lines: inv.lines.map((l) => ({ kind: l.kind, amountVnd: Number(l.amountVnd) })),
-    }));
+    // Compute historical paid/outstanding snapshot as of `filters.to` (if specified) so
+    // payments made AFTER `filters.to` never distort past-period reports (C7).
+    const paidAsOfCutoffByInvoice = new Map<string, number>();
+    if (filters.to) {
+      for (const p of rawPayments) {
+        const receivedIso = p.receivedAt.toISOString().slice(0, 10);
+        if (receivedIso <= filters.to) {
+          paidAsOfCutoffByInvoice.set(
+            p.invoiceId,
+            (paidAsOfCutoffByInvoice.get(p.invoiceId) ?? 0) + Number(p.allocatedVnd),
+          );
+        }
+      }
+    }
+
+    const allInvoices: ReportInvoiceInput[] = rawInvoices.map((inv) => {
+      const totalVnd = Number(inv.currentTotalVnd);
+      const isVoidOrDraft = inv.status === 'void' || inv.status === 'draft';
+      const paidVnd = isVoidOrDraft
+        ? 0
+        : filters.to
+          ? Math.min(totalVnd, paidAsOfCutoffByInvoice.get(inv.id) ?? 0)
+          : Number(inv.paidVnd);
+      const outstandingVnd = isVoidOrDraft
+        ? 0
+        : filters.to
+          ? Math.max(0, totalVnd - paidVnd)
+          : Number(inv.outstandingVnd);
+
+      return {
+        id: inv.id,
+        roomId: inv.roomId,
+        roomCode: inv.room.code,
+        billingPeriodCode: inv.billingPeriod.code,
+        issuedAt: inv.issuedAt,
+        dueOn: inv.dueOn,
+        status: inv.status,
+        currentTotalVnd: totalVnd,
+        paidVnd,
+        outstandingVnd,
+        lines: inv.lines.map((l) => ({ kind: l.kind, amountVnd: Number(l.amountVnd) })),
+      };
+    });
 
     const roomScopedInvoices = hasRoomScope
       ? allInvoices.filter((inv) => scopedRoomIds.has(inv.roomId))
@@ -161,6 +191,7 @@ export function createReportsRouter(portal: PortalContextHelpers): Router {
       sourceInvoiceId: entry.sourceInvoiceId,
       sourcePaymentId: entry.sourcePaymentId,
       sourceTicketId: entry.sourceTicketId,
+      adjustedFromId: entry.adjustedFromId ?? null,
     }));
 
     const roomScopedLedger = hasRoomScope

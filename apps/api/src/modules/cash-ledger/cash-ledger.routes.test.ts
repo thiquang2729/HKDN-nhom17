@@ -28,6 +28,8 @@ interface LedgerMockRow {
   sourceInvoiceId: string | null;
   sourcePaymentId: string | null;
   sourceTicketId: string | null;
+  adjustedFromId: string | null;
+  idempotencyKey: string | null;
   createdAt: Date;
 }
 
@@ -51,6 +53,8 @@ function createCashLedgerTestHarness() {
       sourceInvoiceId: 'inv-1',
       sourcePaymentId: 'pay-1',
       sourceTicketId: null,
+      adjustedFromId: null,
+      idempotencyKey: null,
       createdAt: new Date('2026-11-10T09:00:00Z'),
     },
     {
@@ -71,6 +75,8 @@ function createCashLedgerTestHarness() {
       sourceInvoiceId: null,
       sourcePaymentId: null,
       sourceTicketId: 'tkt-1',
+      adjustedFromId: null,
+      idempotencyKey: null,
       createdAt: new Date('2026-11-12T14:30:00Z'),
     },
     {
@@ -91,6 +97,8 @@ function createCashLedgerTestHarness() {
       sourceInvoiceId: null,
       sourcePaymentId: null,
       sourceTicketId: null,
+      adjustedFromId: null,
+      idempotencyKey: null,
       createdAt: new Date('2026-10-25T10:00:00Z'),
     },
   ];
@@ -100,14 +108,35 @@ function createCashLedgerTestHarness() {
 
   const mockDb = {
     cashLedgerEntry: {
-      async findMany(args: { where: { tenantId: string } }) {
+      async findMany(args: { where: { tenantId: string; adjustedFromId?: string } }) {
         return entries
-          .filter((e) => e.tenantId === args.where.tenantId)
+          .filter((e) => {
+            if (e.tenantId !== args.where.tenantId) return false;
+            if (
+              args.where.adjustedFromId !== undefined &&
+              e.adjustedFromId !== args.where.adjustedFromId
+            ) {
+              return false;
+            }
+            return true;
+          })
           .sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime());
       },
-      async findFirst(args: { where: { id: string; tenantId: string } }) {
+      async findFirst(args: {
+        where: { id?: string; tenantId: string; idempotencyKey?: string };
+      }) {
         return (
-          entries.find((e) => e.id === args.where.id && e.tenantId === args.where.tenantId) ?? null
+          entries.find((e) => {
+            if (e.tenantId !== args.where.tenantId) return false;
+            if (args.where.id !== undefined && e.id !== args.where.id) return false;
+            if (
+              args.where.idempotencyKey !== undefined &&
+              e.idempotencyKey !== args.where.idempotencyKey
+            ) {
+              return false;
+            }
+            return true;
+          }) ?? null
         );
       },
       async create(args: { data: Record<string, unknown> }) {
@@ -130,6 +159,8 @@ function createCashLedgerTestHarness() {
           sourceInvoiceId: (args.data.sourceInvoiceId as string | null) ?? null,
           sourcePaymentId: (args.data.sourcePaymentId as string | null) ?? null,
           sourceTicketId: (args.data.sourceTicketId as string | null) ?? null,
+          adjustedFromId: (args.data.adjustedFromId as string | null) ?? null,
+          idempotencyKey: (args.data.idempotencyKey as string | null) ?? null,
           createdAt: now,
         };
         entries.push(created);
@@ -334,6 +365,28 @@ describe('cash-ledger.routes', () => {
     expect(replay.status).toBe(200);
     expect(replay.body.data.idempotentReplay).toBe(true);
     expect(entries).toHaveLength(4);
+
+    // C6: Second distinct adjustment on already-100%-adjusted entry -> 409
+    const doubleAdjust = await request(app)
+      .post(`/api/v1/me/cash-ledger/${ENTRY_MANUAL_ID}/adjust`)
+      .set('x-test-role', 'landlord')
+      .set('Idempotency-Key', 'adj-idem-002')
+      .send({ amountVnd: 100_000, reason: 'Cố bù trừ lần 2 vượt trần' });
+    expect(doubleAdjust.status).toBe(409);
+
+    // C6: Recursive adjustment on an adjustment entry -> 409
+    const recursiveAdjust = await request(app)
+      .post(`/api/v1/me/cash-ledger/${adjustRes.body.data.id}/adjust`)
+      .set('x-test-role', 'landlord')
+      .send({ reason: 'Cố bù trừ đệ quy' });
+    expect(recursiveAdjust.status).toBe(409);
+
+    // C6: Adjusting automated invoice payment or ticket ledger entry -> 409
+    const autoPayAdjust = await request(app)
+      .post(`/api/v1/me/cash-ledger/${ENTRY_PAYMENT_ID}/adjust`)
+      .set('x-test-role', 'landlord')
+      .send({ reason: 'Cố đảo thu hóa đơn từ sổ quỹ' });
+    expect(autoPayAdjust.status).toBe(409);
   });
 
   it('rejects PUT, PATCH, DELETE on /me/cash-ledger/:id with 405 (append-only)', async () => {

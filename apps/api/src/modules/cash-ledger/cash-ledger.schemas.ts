@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 const evidenceDataUrlSchema = z
   .string()
-  .max(2_000_000)
+  .max(7_000_000, 'Chứng từ đính kèm vượt quá giới hạn 5 MB.')
   .regex(/^data:(image\/(jpeg|png|webp)|application\/pdf);base64,[A-Za-z0-9+/]+={0,2}$/);
 
 const dateStringSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Định dạng ngày YYYY-MM-DD');

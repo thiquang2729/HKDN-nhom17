@@ -4,6 +4,7 @@ import { fail, iso, type PortalContextHelpers } from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
 import {
   hasEffectiveDateOverlap,
+  subtractOneDayIso,
   validateMethodTiers,
 } from './pricing.domain.js';
 import {
@@ -115,17 +116,38 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
         where: { tenantId: ctx.tenantId, utility: input.utility },
         select: { id: true, name: true, validFrom: true, validTo: true },
       });
-      const overlapping = siblings.find((other) =>
+
+      const autoCloseEndIso = subtractOneDayIso(input.validFrom);
+      const effectiveSiblings = siblings.map((other) => {
+        const otherFrom = iso(other.validFrom)!;
+        const otherTo = iso(other.validTo);
+        if (otherTo === null && otherFrom < input.validFrom) {
+          return { ...other, effectiveFrom: otherFrom, effectiveTo: autoCloseEndIso, shouldAutoClose: true };
+        }
+        return { ...other, effectiveFrom: otherFrom, effectiveTo: otherTo, shouldAutoClose: false };
+      });
+
+      const overlapping = effectiveSiblings.find((other) =>
         hasEffectiveDateOverlap(
           { validFrom: input.validFrom, validTo: input.validTo ?? null },
-          { validFrom: iso(other.validFrom)!, validTo: iso(other.validTo) },
+          { validFrom: other.effectiveFrom, validTo: other.effectiveTo },
         ),
       );
       if (overlapping) {
         return fail(
           409,
-          `Khoảng hiệu lực bị chồng lấn với biểu giá "${overlapping.name}". Hãy đóng ngày hết hiệu lực của biểu giá cũ trước.`,
+          `Khoảng hiệu lực bị chồng lấn với biểu giá "${overlapping.name}". Hãy chọn ngày bắt đầu lớn hơn ngày hiệu lực của biểu giá hiện hành.`,
         );
+      }
+
+      const idsToClose = effectiveSiblings
+        .filter((item) => item.shouldAutoClose)
+        .map((item) => item.id);
+      if (idsToClose.length > 0) {
+        await tx.tariffPlan.updateMany({
+          where: { id: { in: idsToClose }, tenantId: ctx.tenantId },
+          data: { validTo: new Date(autoCloseEndIso + 'T00:00:00Z') },
+        });
       }
 
       const plan = await tx.tariffPlan.create({
@@ -165,10 +187,17 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
       });
       if (!existing) return fail(404, 'Không tìm thấy biểu giá.');
       if (existing.usedOnIssuedInvoice) {
-        return fail(
-          409,
-          'Biểu giá đã áp dụng cho hóa đơn phát hành nên không thể sửa trực tiếp. Hãy tạo biểu giá mới với ngày hiệu lực mới.',
-        );
+        const attemptsImmutableEdit =
+          input.name !== undefined ||
+          input.pricingMethod !== undefined ||
+          input.validFrom !== undefined ||
+          input.tiers !== undefined;
+        if (attemptsImmutableEdit) {
+          return fail(
+            409,
+            'Biểu giá đã áp dụng cho hóa đơn phát hành nên chỉ được đóng/cập nhật ngày hết hiệu lực (validTo). Hãy tạo biểu giá mới cho đơn giá mới.',
+          );
+        }
       }
 
       const nextMethod = (input.pricingMethod ?? existing.pricingMethod) as
@@ -379,17 +408,37 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
       });
       if (!service) return fail(404, 'Không tìm thấy dịch vụ.');
 
-      const overlapping = service.rates.find((other) =>
+      const autoCloseEndIso = subtractOneDayIso(input.validFrom);
+      const effectiveRates = service.rates.map((other) => {
+        const otherFrom = iso(other.validFrom)!;
+        const otherTo = iso(other.validTo);
+        if (otherTo === null && otherFrom < input.validFrom) {
+          return { ...other, effectiveFrom: otherFrom, effectiveTo: autoCloseEndIso, shouldAutoClose: true };
+        }
+        return { ...other, effectiveFrom: otherFrom, effectiveTo: otherTo, shouldAutoClose: false };
+      });
+
+      const overlapping = effectiveRates.find((other) =>
         hasEffectiveDateOverlap(
           { validFrom: input.validFrom, validTo: input.validTo ?? null },
-          { validFrom: iso(other.validFrom)!, validTo: iso(other.validTo) },
+          { validFrom: other.effectiveFrom, validTo: other.effectiveTo },
         ),
       );
       if (overlapping) {
         return fail(
           409,
-          'Khoảng hiệu lực bị chồng lấn với mức giá dịch vụ hiện có. Hãy đóng ngày hết hiệu lực của mức giá cũ trước.',
+          'Khoảng hiệu lực bị chồng lấn với mức giá dịch vụ hiện có. Hãy chọn ngày bắt đầu lớn hơn ngày hiệu lực hiện hành.',
         );
+      }
+
+      const rateIdsToClose = effectiveRates
+        .filter((item) => item.shouldAutoClose)
+        .map((item) => item.id);
+      if (rateIdsToClose.length > 0) {
+        await tx.serviceRate.updateMany({
+          where: { id: { in: rateIdsToClose }, serviceId: id },
+          data: { validTo: new Date(autoCloseEndIso + 'T00:00:00Z') },
+        });
       }
 
       const rate = await tx.serviceRate.create({
@@ -430,10 +479,12 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
       const existing = service.rates.find((r) => r.id === rateId);
       if (!existing) return fail(404, 'Không tìm thấy mức giá dịch vụ.');
       if (existing.usedOnIssuedInvoice) {
-        return fail(
-          409,
-          'Mức giá đã dùng trên hóa đơn phát hành không thể sửa. Hãy tạo mức giá mới với ngày hiệu lực mới.',
-        );
+        if (input.validFrom !== undefined || input.amountVnd !== undefined) {
+          return fail(
+            409,
+            'Mức giá đã dùng trên hóa đơn phát hành chỉ được cập nhật ngày hết hiệu lực (validTo). Hãy tạo mức giá mới cho đơn giá mới.',
+          );
+        }
       }
 
       const nextValidFrom = input.validFrom ?? iso(existing.validFrom)!;

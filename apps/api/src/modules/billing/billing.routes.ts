@@ -4,12 +4,14 @@ import { day, fail, iso, type PortalContextHelpers, type Tx } from '../../portal
 import { uuid } from '../../portal/validation.js';
 import { calculateUtilityCharge, roundVnd } from '../pricing/index.js';
 import {
+  buildActiveInvoiceSlotKey,
   buildInvoiceEtag,
   buildInvoiceNumber,
   buildReconciliationSeries,
   canVoidInvoice,
   computeOverdueDays,
   deriveInvoiceStatus,
+  splitSharedRoomAmountVnd,
 } from './billing.domain.js';
 import {
   batchInvoiceSchema,
@@ -124,50 +126,74 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
     });
     if (!period) return fail(404, 'Không tìm thấy kỳ hóa đơn.');
 
-    const [contracts, existingInvoices, readings, elecTariff, waterTariff, activeServices] =
-      await Promise.all([
-        db.contract.findMany({
-          where: {
-            tenantId: ctx.tenantId,
-            status: 'active',
-            startsOn: { lte: period.endsOn },
-            endsOn: { gte: period.startsOn },
-          },
-          include: { room: true, resident: { include: { user: true } } },
-          orderBy: [{ room: { floor: 'asc' } }, { room: { code: 'asc' } }],
-        }),
-        db.invoice.findMany({
-          where: { tenantId: ctx.tenantId, billingPeriodId },
-          select: { contractId: true, invoiceNumber: true, status: true },
-        }),
-        db.meterReading.findMany({
-          where: { tenantId: ctx.tenantId, billingPeriodId },
-        }),
-        findActiveTariff(db, ctx.tenantId, 'electricity', period.endsOn),
-        findActiveTariff(db, ctx.tenantId, 'water', period.endsOn),
-        db.serviceItem.findMany({
-          where: { tenantId: ctx.tenantId, active: true },
-          include: {
-            rates: {
-              where: {
-                validFrom: { lte: period.endsOn },
-                OR: [{ validTo: null }, { validTo: { gte: period.endsOn } }],
-              },
-              orderBy: { validFrom: 'desc' },
-              take: 1,
+    const [
+      contracts,
+      existingInvoices,
+      readings,
+      elecTariff,
+      waterTariff,
+      activeServices,
+      unbilledTickets,
+    ] = await Promise.all([
+      db.contract.findMany({
+        where: {
+          tenantId: ctx.tenantId,
+          status: 'active',
+          startsOn: { lte: period.endsOn },
+          endsOn: { gt: period.startsOn },
+        },
+        include: { room: true, resident: { include: { user: true } } },
+        orderBy: [
+          { room: { floor: 'asc' } },
+          { room: { code: 'asc' } },
+          { startsOn: 'asc' },
+          { id: 'asc' },
+        ],
+      }),
+      db.invoice.findMany({
+        where: { tenantId: ctx.tenantId, billingPeriodId, status: { not: 'void' } },
+        select: { contractId: true, invoiceNumber: true, status: true },
+      }),
+      db.meterReading.findMany({
+        where: { tenantId: ctx.tenantId, billingPeriodId },
+      }),
+      findActiveTariff(db, ctx.tenantId, 'electricity', period.endsOn),
+      findActiveTariff(db, ctx.tenantId, 'water', period.endsOn),
+      db.serviceItem.findMany({
+        where: { tenantId: ctx.tenantId, active: true },
+        include: {
+          rates: {
+            where: {
+              validFrom: { lte: period.endsOn },
+              OR: [{ validTo: null }, { validTo: { gte: period.endsOn } }],
             },
+            orderBy: { validFrom: 'desc' },
+            take: 1,
           },
-        }),
-      ]);
+        },
+      }),
+      db.ticket.findMany({
+        where: {
+          tenantId: ctx.tenantId,
+          costAllocation: 'surcharge',
+          surchargeStatus: 'unbilled',
+          status: { not: 'cancelled' },
+          costVnd: { gt: 0 },
+        },
+        select: { id: true, contractId: true, costVnd: true },
+      }),
+    ]);
 
     const missingTariffs: string[] = [];
     if (!elecTariff) missingTariffs.push('electricity');
     if (!waterTariff) missingTariffs.push('water');
 
-    const serviceTotalVnd = activeServices.reduce(
-      (sum, svc) => sum + (svc.rates[0] ? roundVnd(Number(svc.rates[0].amountVnd)) : 0),
-      0,
-    );
+    const roomContractsMap = new Map<string, string[]>();
+    for (const c of contracts) {
+      const list = roomContractsMap.get(c.roomId) ?? [];
+      list.push(c.id);
+      roomContractsMap.set(c.roomId, list);
+    }
 
     const issuedMap = new Map(existingInvoices.map((i) => [i.contractId, i]));
     const ready: Array<Record<string, unknown>> = [];
@@ -202,8 +228,12 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           missingUtilities: missing,
         });
       } else {
+        const siblings = roomContractsMap.get(c.roomId) ?? [c.id];
+        const slotIndex = Math.max(0, siblings.indexOf(c.id));
+        const slotCount = siblings.length;
+
         const rentVnd = roundVnd(Number(c.rentAmountVnd));
-        const elecCost = elecTariff
+        const fullElecCost = elecTariff
           ? calculateUtilityCharge(
               Number(elec!.consumption),
               elecTariff.pricingMethod as 'fixed' | 'tiered',
@@ -215,7 +245,7 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
               })),
             ).totalVnd
           : 0;
-        const waterCost = waterTariff
+        const fullWaterCost = waterTariff
           ? calculateUtilityCharge(
               Number(water!.consumption),
               waterTariff.pricingMethod as 'fixed' | 'tiered',
@@ -228,6 +258,26 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
             ).totalVnd
           : 0;
 
+        const elecCost = splitSharedRoomAmountVnd(fullElecCost, slotIndex, slotCount);
+        const waterCost = splitSharedRoomAmountVnd(fullWaterCost, slotIndex, slotCount);
+
+        let serviceTotalVnd = 0;
+        for (const svc of activeServices) {
+          const rate = svc.rates[0];
+          if (!rate) continue;
+          const unitPrice = roundVnd(Number(rate.amountVnd));
+          serviceTotalVnd +=
+            svc.billingBasis === 'per_room'
+              ? splitSharedRoomAmountVnd(unitPrice, slotIndex, slotCount)
+              : unitPrice;
+        }
+
+        const contractSurcharges = unbilledTickets.filter((t) => t.contractId === c.id);
+        const unbilledSurchargeVnd = contractSurcharges.reduce(
+          (sum, t) => sum + roundVnd(Number(t.costVnd)),
+          0,
+        );
+
         ready.push({
           contractId: c.id,
           contractCode: 'HD-' + c.id.slice(0, 8).toUpperCase(),
@@ -237,7 +287,12 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           rentAmountVnd: rentVnd,
           electricityConsumption: Number(elec!.consumption),
           waterConsumption: Number(water!.consumption),
-          estimatedTotalVnd: rentVnd + elecCost + waterCost + serviceTotalVnd,
+          unbilledSurchargeVnd,
+          unbilledSurchargeCount: contractSurcharges.length,
+          coTenantSlot: slotIndex + 1,
+          coTenantCount: slotCount,
+          estimatedTotalVnd:
+            rentVnd + elecCost + waterCost + serviceTotalVnd + unbilledSurchargeVnd,
         });
       }
     }
@@ -346,16 +401,33 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
         return fail(422, 'Chưa cấu hình đầy đủ biểu giá điện và nước có hiệu lực cho kỳ này.');
       }
 
-      const contracts = await tx.contract.findMany({
+      const allPeriodContracts = await tx.contract.findMany({
         where: {
           tenantId: ctx.tenantId,
           status: 'active',
           startsOn: { lte: period.endsOn },
-          endsOn: { gte: period.startsOn },
-          ...(input.contractIds ? { id: { in: input.contractIds } } : {}),
+          endsOn: { gt: period.startsOn },
         },
         include: { room: true, resident: { include: { user: true } } },
+        orderBy: [
+          { room: { floor: 'asc' } },
+          { room: { code: 'asc' } },
+          { startsOn: 'asc' },
+          { id: 'asc' },
+        ],
       });
+
+      const roomContractsMap = new Map<string, string[]>();
+      for (const item of allPeriodContracts) {
+        const list = roomContractsMap.get(item.roomId) ?? [];
+        list.push(item.id);
+        roomContractsMap.set(item.roomId, list);
+      }
+
+      const selectedSet = input.contractIds ? new Set(input.contractIds) : null;
+      const contracts = selectedSet
+        ? allPeriodContracts.filter((item) => selectedSet.has(item.id))
+        : allPeriodContracts;
 
       const createdInvoices: FullInvoice[] = [];
       const skippedPendingMeter: Array<{ contractId: string; roomCode: string; reason: string }> =
@@ -368,7 +440,12 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
 
       for (const c of contracts) {
         const exists = await tx.invoice.findFirst({
-          where: { tenantId: ctx.tenantId, billingPeriodId: period.id, contractId: c.id },
+          where: {
+            tenantId: ctx.tenantId,
+            billingPeriodId: period.id,
+            contractId: c.id,
+            status: { not: 'void' },
+          },
         });
         if (exists) {
           skippedAlreadyIssued.push({
@@ -379,7 +456,7 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           continue;
         }
 
-        const [elecReading, waterReading] = await Promise.all([
+        const [elecReading, waterReading, unbilledSurchargeTickets] = await Promise.all([
           tx.meterReading.findFirst({
             where: {
               tenantId: ctx.tenantId,
@@ -398,6 +475,17 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
             },
             orderBy: { readAt: 'desc' },
           }),
+          tx.ticket.findMany({
+            where: {
+              tenantId: ctx.tenantId,
+              contractId: c.id,
+              costAllocation: 'surcharge',
+              surchargeStatus: 'unbilled',
+              status: { not: 'cancelled' },
+              costVnd: { gt: 0 },
+            },
+            orderBy: { createdAt: 'asc' },
+          }),
         ]);
 
         if (!elecReading || !waterReading) {
@@ -408,6 +496,12 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           });
           continue;
         }
+
+        const siblings = roomContractsMap.get(c.roomId) ?? [c.id];
+        const slotIndex = Math.max(0, siblings.indexOf(c.id));
+        const slotCount = siblings.length;
+        const shareSuffix =
+          slotCount > 1 ? ` [chia ${slotIndex + 1}/${slotCount} HĐ phòng]` : '';
 
         const elecCharge = calculateUtilityCharge(
           Number(elecReading.consumption),
@@ -431,6 +525,25 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           })),
         );
 
+        const elecAmountVnd = splitSharedRoomAmountVnd(
+          elecCharge.totalVnd,
+          slotIndex,
+          slotCount,
+        );
+        const waterAmountVnd = splitSharedRoomAmountVnd(
+          waterCharge.totalVnd,
+          slotIndex,
+          slotCount,
+        );
+        const elecQuantity =
+          slotCount > 1
+            ? Number((Number(elecReading.consumption) / slotCount).toFixed(3))
+            : Number(elecReading.consumption);
+        const waterQuantity =
+          slotCount > 1
+            ? Number((Number(waterReading.consumption) / slotCount).toFixed(3))
+            : Number(waterReading.consumption);
+
         const rentVnd = roundVnd(Number(c.rentAmountVnd));
         const linesData: Array<{
           kind: string;
@@ -440,6 +553,7 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           unitPriceVnd: Prisma.Decimal;
           amountVnd: Prisma.Decimal;
           meterReadingId?: string;
+          sourceTicketId?: string;
         }> = [
           {
             kind: 'rent',
@@ -451,20 +565,20 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           },
           {
             kind: 'electricity',
-            description: `Tiền điện ${period.code} (${Number(elecReading.previousValue)} → ${Number(elecReading.currentValue)})`,
-            quantity: elecReading.consumption,
+            description: `Tiền điện ${period.code} (${Number(elecReading.previousValue)} → ${Number(elecReading.currentValue)})${shareSuffix}`,
+            quantity: new Prisma.Decimal(elecQuantity),
             unitLabel: 'kWh',
             unitPriceVnd: new Prisma.Decimal(elecCharge.effectiveUnitPriceVnd),
-            amountVnd: new Prisma.Decimal(elecCharge.totalVnd),
+            amountVnd: new Prisma.Decimal(elecAmountVnd),
             meterReadingId: elecReading.id,
           },
           {
             kind: 'water',
-            description: `Tiền nước ${period.code} (${Number(waterReading.previousValue)} → ${Number(waterReading.currentValue)})`,
-            quantity: waterReading.consumption,
+            description: `Tiền nước ${period.code} (${Number(waterReading.previousValue)} → ${Number(waterReading.currentValue)})${shareSuffix}`,
+            quantity: new Prisma.Decimal(waterQuantity),
             unitLabel: 'm³',
             unitPriceVnd: new Prisma.Decimal(waterCharge.effectiveUnitPriceVnd),
-            amountVnd: new Prisma.Decimal(waterCharge.totalVnd),
+            amountVnd: new Prisma.Decimal(waterAmountVnd),
             meterReadingId: waterReading.id,
           },
         ];
@@ -474,15 +588,35 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           const rate = svc.rates[0];
           if (!rate) continue;
           const unitPrice = roundVnd(Number(rate.amountVnd));
+          const isPerRoom = svc.billingBasis === 'per_room';
+          const svcAmount = isPerRoom
+            ? splitSharedRoomAmountVnd(unitPrice, slotIndex, slotCount)
+            : unitPrice;
           linesData.push({
             kind: 'service',
-            description: `${svc.name} (${period.code})`,
+            description: `${svc.name} (${period.code})${isPerRoom ? shareSuffix : ''}`,
             quantity: new Prisma.Decimal(1),
-            unitLabel: svc.billingBasis === 'per_room' ? 'phòng' : 'đơn vị',
-            unitPriceVnd: new Prisma.Decimal(unitPrice),
-            amountVnd: new Prisma.Decimal(unitPrice),
+            unitLabel: isPerRoom ? 'phòng' : 'đơn vị',
+            unitPriceVnd: new Prisma.Decimal(svcAmount),
+            amountVnd: new Prisma.Decimal(svcAmount),
           });
           usedServiceRateIds.push(rate.id);
+        }
+
+        const billedTicketIds: string[] = [];
+        for (const ticket of unbilledSurchargeTickets) {
+          const surchargeVnd = roundVnd(Number(ticket.costVnd));
+          if (surchargeVnd <= 0) continue;
+          linesData.push({
+            kind: 'surcharge',
+            description: `Phụ thu sửa chữa (${ticket.ticketNumber}): ${ticket.title}`,
+            quantity: new Prisma.Decimal(1),
+            unitLabel: 'sự cố',
+            unitPriceVnd: new Prisma.Decimal(surchargeVnd),
+            amountVnd: new Prisma.Decimal(surchargeVnd),
+            sourceTicketId: ticket.id,
+          });
+          billedTicketIds.push(ticket.id);
         }
 
         const currentTotalVnd = linesData.reduce((sum, l) => sum + Number(l.amountVnd), 0);
@@ -499,7 +633,25 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
         });
         const priorDebtDisplayVnd = Number(priorUnpaid._sum.outstandingVnd ?? 0);
 
-        const invoiceNumber = buildInvoiceNumber(period.code, c.room.code);
+        let reissueSeq = 1;
+        let invoiceNumber = buildInvoiceNumber(period.code, c.room.code, {
+          coTenantSlot: slotIndex,
+          coTenantCount: slotCount,
+          reissueSeq,
+        });
+        while (
+          await tx.invoice.findFirst({
+            where: { tenantId: ctx.tenantId, invoiceNumber },
+            select: { id: true },
+          })
+        ) {
+          reissueSeq += 1;
+          invoiceNumber = buildInvoiceNumber(period.code, c.room.code, {
+            coTenantSlot: slotIndex,
+            coTenantCount: slotCount,
+            reissueSeq,
+          });
+        }
 
         const created = await tx.invoice.create({
           data: {
@@ -516,12 +668,13 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
             paidVnd: new Prisma.Decimal(0),
             outstandingVnd: new Prisma.Decimal(currentTotalVnd),
             status: 'issued',
+            activeSlotKey: buildActiveInvoiceSlotKey(period.id, c.id),
             lines: { create: linesData },
           },
           include: invoiceInclude,
         });
 
-        // Freeze meter readings and mark tariff/service rates as used
+        // Freeze meter readings and mark tariff/service rates & ticket surcharges as used/billed
         await tx.meterReading.updateMany({
           where: { id: { in: [elecReading.id, waterReading.id] } },
           data: { lockedForBilling: true },
@@ -534,6 +687,15 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           await tx.serviceRate.updateMany({
             where: { id: { in: usedServiceRateIds } },
             data: { usedOnIssuedInvoice: true },
+          });
+        }
+        if (billedTicketIds.length > 0) {
+          await tx.ticket.updateMany({
+            where: { id: { in: billedTicketIds }, tenantId: ctx.tenantId },
+            data: {
+              surchargeStatus: 'billed',
+              surchargeInvoiceId: created.id,
+            },
           });
         }
 
@@ -646,10 +808,20 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
         where: { id: inv.id },
         data: {
           status: 'void',
+          activeSlotKey: null,
           outstandingVnd: new Prisma.Decimal(0),
           version: { increment: 1 },
         },
         include: invoiceInclude,
+      });
+
+      // Return any ticket surcharges billed on this voided invoice back to 'unbilled'
+      await tx.ticket.updateMany({
+        where: { tenantId: ctx.tenantId, surchargeInvoiceId: inv.id },
+        data: {
+          surchargeStatus: 'unbilled',
+          surchargeInvoiceId: null,
+        },
       });
 
       // Unlock meter readings linked to this invoice if no other non-void invoice references them

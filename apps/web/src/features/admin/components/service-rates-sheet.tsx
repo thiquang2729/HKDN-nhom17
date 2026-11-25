@@ -114,9 +114,13 @@ export function ServiceRatesSheet({
 
   const openCreateForm = () => {
     const latest = rates[0];
-    const nextStart = latest?.validTo
-      ? addOneDayIsoDate(latest.validTo)
-      : getCurrentIsoDate();
+    const nextStart = latest
+      ? latest.validTo
+        ? addOneDayIsoDate(latest.validTo)
+        : addOneDayIsoDate(
+            latest.validFrom > todayIso ? latest.validFrom : todayIso,
+          )
+      : todayIso;
     setEditingRate(null);
     setValidFrom(nextStart);
     setValidTo(null);

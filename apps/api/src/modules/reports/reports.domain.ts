@@ -47,6 +47,7 @@ export interface ReportCashLedgerInput {
   sourceInvoiceId: string | null;
   sourcePaymentId: string | null;
   sourceTicketId: string | null;
+  adjustedFromId?: string | null;
 }
 
 export interface ReportMeterReadingInput {
@@ -280,7 +281,8 @@ export function buildFinancialSummary(
   } = {},
 ): FinancialSummaryData {
   const today = options.today ?? new Date();
-  const todayIso = today.toISOString().slice(0, 10);
+  const cutoffIso = options.to ?? today.toISOString().slice(0, 10);
+  const hasDateFilter = Boolean(options.from || options.to);
 
   const reportableInvoices = invoices.filter((inv) => isReportableInvoiceStatus(inv.status));
 
@@ -295,7 +297,7 @@ export function buildFinancialSummary(
     allocatedFromInvoicesVnd += inv.paidVnd;
     outstandingVnd += inv.outstandingVnd;
     const dueIso = inv.dueOn.toISOString().slice(0, 10);
-    if (inv.outstandingVnd > 0 && (inv.status === 'overdue' || dueIso < todayIso)) {
+    if (inv.outstandingVnd > 0 && (inv.status === 'overdue' || dueIso < cutoffIso)) {
       overdueVnd += inv.outstandingVnd;
       overdueInvoiceCount += 1;
     }
@@ -315,28 +317,55 @@ export function buildFinancialSummary(
     }
   }
 
-  const allocatedCollectionsVnd =
-    payments.length > 0 ? allocatedFromPaymentsVnd : allocatedFromInvoicesVnd;
+  const allocatedCollectionsVnd = hasDateFilter
+    ? allocatedFromPaymentsVnd
+    : payments.length > 0
+      ? allocatedFromPaymentsVnd
+      : allocatedFromInvoicesVnd;
 
   let cashInflowVnd = 0;
   let cashOutflowVnd = 0;
   let repairExpenseVnd = 0;
   let depositExcludedVnd = 0;
+  let refundedExcessVnd = 0;
 
   for (const entry of ledgerEntries) {
     if (isDepositLedgerEntry(entry)) {
       depositExcludedVnd += entry.amountVnd;
       continue;
     }
+
+    // Excess refund entry created by PATCH /me/payments/:id/resolve-excess
+    if (entry.direction === 'out' && entry.sourcePaymentId) {
+      refundedExcessVnd += entry.amountVnd;
+      cashInflowVnd -= entry.amountVnd;
+      continue;
+    }
+
+    const isOffset =
+      Boolean(entry.adjustedFromId) || entry.category.toLowerCase().includes('bù trừ');
+
     if (entry.direction === 'in') {
-      cashInflowVnd += entry.amountVnd;
+      if (isOffset) {
+        cashOutflowVnd -= entry.amountVnd;
+      } else {
+        cashInflowVnd += entry.amountVnd;
+      }
     } else {
-      cashOutflowVnd += entry.amountVnd;
-      if (entry.sourceTicketId) {
-        repairExpenseVnd += entry.amountVnd;
+      if (isOffset) {
+        cashInflowVnd -= entry.amountVnd;
+      } else {
+        cashOutflowVnd += entry.amountVnd;
+        if (entry.sourceTicketId) {
+          repairExpenseVnd += entry.amountVnd;
+        }
       }
     }
   }
+
+  const netReceivedVnd = Math.max(0, receivedVnd - refundedExcessVnd);
+  const safeCashInflowVnd = Math.max(0, cashInflowVnd);
+  const safeCashOutflowVnd = Math.max(0, cashOutflowVnd);
 
   const collectionRatePct =
     invoicedVnd > 0
@@ -348,7 +377,7 @@ export function buildFinancialSummary(
     to: options.to ?? null,
     invoicedVnd,
     allocatedCollectionsVnd,
-    receivedVnd,
+    receivedVnd: netReceivedVnd,
     pendingExcessVnd,
     pendingExcessCount,
     outstandingVnd,
@@ -356,9 +385,9 @@ export function buildFinancialSummary(
     overdueInvoiceCount,
     invoiceCount: reportableInvoices.length,
     collectionRatePct,
-    cashInflowVnd,
-    cashOutflowVnd,
-    expenseVnd: cashOutflowVnd,
+    cashInflowVnd: safeCashInflowVnd,
+    cashOutflowVnd: safeCashOutflowVnd,
+    expenseVnd: safeCashOutflowVnd,
     netCashVnd: cashInflowVnd - cashOutflowVnd,
     repairExpenseVnd,
     depositExcludedVnd,
@@ -437,19 +466,35 @@ export function buildCashFlowSeries(
     if (isDepositLedgerEntry(entry)) continue;
     const key = entry.occurredAt.toISOString().slice(0, 7);
     const cur = byMonth.get(key) ?? { inflowVnd: 0, outflowVnd: 0 };
-    if (entry.direction === 'in') cur.inflowVnd += entry.amountVnd;
-    else cur.outflowVnd += entry.amountVnd;
+
+    if (entry.direction === 'out' && entry.sourcePaymentId) {
+      cur.inflowVnd -= entry.amountVnd;
+      byMonth.set(key, cur);
+      continue;
+    }
+
+    const isOffset =
+      Boolean(entry.adjustedFromId) || entry.category.toLowerCase().includes('bù trừ');
+    if (entry.direction === 'in') {
+      if (isOffset) cur.outflowVnd -= entry.amountVnd;
+      else cur.inflowVnd += entry.amountVnd;
+    } else {
+      if (isOffset) cur.inflowVnd -= entry.amountVnd;
+      else cur.outflowVnd += entry.amountVnd;
+    }
     byMonth.set(key, cur);
   }
 
   const keys = buildContinuousMonthKeys(Array.from(byMonth.keys()), referenceDate, minMonths);
   return keys.map((monthKey) => {
     const bucket = byMonth.get(monthKey) ?? { inflowVnd: 0, outflowVnd: 0 };
+    const inflowVnd = Math.max(0, bucket.inflowVnd);
+    const outflowVnd = Math.max(0, bucket.outflowVnd);
     return {
       monthKey,
       month: formatShortMonthLabel(monthKey),
-      inflowVnd: bucket.inflowVnd,
-      outflowVnd: bucket.outflowVnd,
+      inflowVnd,
+      outflowVnd,
       netVnd: bucket.inflowVnd - bucket.outflowVnd,
     };
   });

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { fail, type PortalContextHelpers } from '../../portal/context.js';
@@ -7,6 +6,7 @@ import {
   buildCashLedgerSummary,
   buildMonthlyCashFlowSeries,
   buildOffsettingEntrySpec,
+  canAdjustLedgerEntry,
   deriveSourceKind,
   normalizeDirection,
 } from './cash-ledger.domain.js';
@@ -32,10 +32,27 @@ interface CashLedgerRow {
   sourceInvoiceId: string | null;
   sourcePaymentId: string | null;
   sourceTicketId: string | null;
+  adjustedFromId?: string | null;
+  idempotencyKey?: string | null;
   createdAt: Date;
 }
 
-function serializeCashLedgerEntry(entry: CashLedgerRow) {
+function serializeCashLedgerEntry(
+  entry: CashLedgerRow,
+  adjustedTotalVnd = 0,
+) {
+  const eligibility = canAdjustLedgerEntry(
+    {
+      amountVnd: Number(entry.amountVnd),
+      adjustedFromId: entry.adjustedFromId ?? null,
+      sourcePaymentId: entry.sourcePaymentId,
+      sourceInvoiceId: entry.sourceInvoiceId,
+      sourceTicketId: entry.sourceTicketId,
+      category: entry.category,
+    },
+    adjustedTotalVnd,
+  );
+
   return {
     id: entry.id,
     occurredAt: entry.occurredAt.toISOString(),
@@ -53,23 +70,17 @@ function serializeCashLedgerEntry(entry: CashLedgerRow) {
     sourceInvoiceId: entry.sourceInvoiceId,
     sourcePaymentId: entry.sourcePaymentId,
     sourceTicketId: entry.sourceTicketId,
+    adjustedFromId: entry.adjustedFromId ?? null,
+    adjustedTotalVnd,
+    remainingAdjustableVnd: eligibility.remainingAdjustableVnd,
+    canAdjust: eligibility.ok,
     createdAt: entry.createdAt.toISOString(),
   };
-}
-
-function hashPayload(payload: unknown): string {
-  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 
 export function createCashLedgerRouter(portal: PortalContextHelpers): Router {
   const router = Router();
   const { db, context, mutate, audit } = portal;
-
-  // Per-router idempotency cache for manual entries and offsetting adjustments
-  const idempotencyCache = new Map<
-    string,
-    { fingerprint: string; responseData: Record<string, unknown> }
-  >();
 
   // GET /me/cash-ledger (Admin-only, FR.09.4.1 & docs/ROLES.md)
   router.get('/me/cash-ledger', async (req, res) => {
@@ -81,11 +92,23 @@ export function createCashLedgerRouter(portal: PortalContextHelpers): Router {
       orderBy: [{ occurredAt: 'desc' }, { createdAt: 'desc' }],
     });
 
+    const adjustedByOriginal = new Map<string, number>();
+    for (const entry of allEntries) {
+      if (entry.adjustedFromId) {
+        adjustedByOriginal.set(
+          entry.adjustedFromId,
+          (adjustedByOriginal.get(entry.adjustedFromId) ?? 0) + Number(entry.amountVnd),
+        );
+      }
+    }
+
     const monthlySeries = buildMonthlyCashFlowSeries(
       allEntries.map((e) => ({
         occurredAt: e.occurredAt,
         direction: e.direction,
         amountVnd: Number(e.amountVnd),
+        adjustedFromId: e.adjustedFromId,
+        category: e.category,
       })),
     );
 
@@ -120,7 +143,9 @@ export function createCashLedgerRouter(portal: PortalContextHelpers): Router {
       return true;
     });
 
-    const serializedEntries = filtered.map(serializeCashLedgerEntry);
+    const serializedEntries = filtered.map((entry) =>
+      serializeCashLedgerEntry(entry, adjustedByOriginal.get(entry.id) ?? 0),
+    );
     const summary = buildCashLedgerSummary(serializedEntries);
 
     res.json({
@@ -132,34 +157,31 @@ export function createCashLedgerRouter(portal: PortalContextHelpers): Router {
     });
   });
 
-  // POST /me/cash-ledger (Admin-only, append-only manual entry, supports Idempotency-Key)
+  // POST /me/cash-ledger (Admin-only, append-only manual entry, DB-backed Idempotency-Key)
   router.post('/me/cash-ledger', async (req, res) => {
     const input = createCashEntrySchema.parse(req.body);
-    const idempotencyKey = req.get('idempotency-key')?.trim();
+    const rawIdemKey = req.get('idempotency-key')?.trim();
+    const scopedIdemKey = rawIdemKey ? `create:${rawIdemKey}`.slice(0, 128) : null;
     const direction = normalizeDirection(input.direction);
-    const fingerprint = hashPayload({
-      op: 'create',
-      direction,
-      category: input.category,
-      description: input.description,
-      detail: input.detail ?? null,
-      amountVnd: input.amountVnd,
-      occurredAt: input.occurredAt ?? null,
-      channelLabel: input.channelLabel ?? 'Sổ quỹ nội bộ',
-      evidenceCode: input.evidenceCode,
-    });
 
     const result = await mutate(req, 'ledger.manage', async (tx, ctx) => {
-      const cacheKey = idempotencyKey ? `${ctx.tenantId}:create:${idempotencyKey}` : null;
-      if (cacheKey) {
-        const cached = idempotencyCache.get(cacheKey);
-        if (cached) {
-          if (cached.fingerprint !== fingerprint) {
+      if (scopedIdemKey) {
+        const existing = await tx.cashLedgerEntry.findFirst({
+          where: { tenantId: ctx.tenantId, idempotencyKey: scopedIdemKey },
+        });
+        if (existing) {
+          const samePayload =
+            existing.direction === direction &&
+            Number(existing.amountVnd) === input.amountVnd &&
+            existing.category === input.category &&
+            existing.description === input.description &&
+            existing.evidenceCode === input.evidenceCode;
+          if (!samePayload) {
             return fail(409, 'Idempotency-Key đã được dùng cho một bút toán sổ quỹ khác.');
           }
           return {
             idempotentReplay: true,
-            data: { ...cached.responseData, idempotentReplay: true },
+            data: { ...serializeCashLedgerEntry(existing), idempotentReplay: true },
           };
         }
       }
@@ -179,22 +201,15 @@ export function createCashLedgerRouter(portal: PortalContextHelpers): Router {
           evidenceCode: input.evidenceCode,
           evidenceFileName: input.evidenceFileName ?? null,
           evidenceDataUrl: input.evidenceDataUrl ?? null,
+          idempotencyKey: scopedIdemKey,
         },
       });
 
       await audit(tx, ctx, 'ledger.entry.created', entry.id);
 
-      const serialized = serializeCashLedgerEntry(entry);
-      if (cacheKey) {
-        idempotencyCache.set(cacheKey, {
-          fingerprint,
-          responseData: serialized,
-        });
-      }
-
       return {
         idempotentReplay: false,
-        data: { ...serialized, idempotentReplay: false },
+        data: { ...serializeCashLedgerEntry(entry), idempotentReplay: false },
       };
     });
 
@@ -205,30 +220,32 @@ export function createCashLedgerRouter(portal: PortalContextHelpers): Router {
   router.post('/me/cash-ledger/:id/adjust', async (req, res) => {
     const originalId = uuid.parse(req.params.id);
     const input = adjustCashEntrySchema.parse(req.body);
-    const idempotencyKey = req.get('idempotency-key')?.trim();
-    const fingerprint = hashPayload({
-      op: 'adjust',
-      originalId,
-      amountVnd: input.amountVnd ?? null,
-      reason: input.reason,
-      occurredAt: input.occurredAt ?? null,
-      channelLabel: input.channelLabel ?? null,
-      evidenceCode: input.evidenceCode ?? null,
-    });
+    const rawIdemKey = req.get('idempotency-key')?.trim();
+    const scopedIdemKey = rawIdemKey
+      ? `adjust:${originalId}:${rawIdemKey}`.slice(0, 128)
+      : null;
 
     const result = await mutate(req, 'ledger.manage', async (tx, ctx) => {
-      const cacheKey = idempotencyKey
-        ? `${ctx.tenantId}:adjust:${originalId}:${idempotencyKey}`
-        : null;
-      if (cacheKey) {
-        const cached = idempotencyCache.get(cacheKey);
-        if (cached) {
-          if (cached.fingerprint !== fingerprint) {
+      if (scopedIdemKey) {
+        const existing = await tx.cashLedgerEntry.findFirst({
+          where: { tenantId: ctx.tenantId, idempotencyKey: scopedIdemKey },
+        });
+        if (existing) {
+          const expectedAmount = input.amountVnd ?? Number(existing.amountVnd);
+          const samePayload =
+            existing.adjustedFromId === originalId &&
+            Number(existing.amountVnd) === expectedAmount &&
+            (existing.detail ?? '').endsWith(input.reason.trim());
+          if (!samePayload) {
             return fail(409, 'Idempotency-Key đã được dùng cho một yêu cầu bù trừ khác.');
           }
           return {
             idempotentReplay: true,
-            data: { ...cached.responseData, idempotentReplay: true },
+            data: {
+              ...serializeCashLedgerEntry(existing),
+              adjustedFromId: originalId,
+              idempotentReplay: true,
+            },
           };
         }
       }
@@ -240,16 +257,54 @@ export function createCashLedgerRouter(portal: PortalContextHelpers): Router {
         return fail(404, 'Không tìm thấy bút toán sổ quỹ gốc để bù trừ.');
       }
 
+      const priorAdjustments = await tx.cashLedgerEntry.findMany({
+        where: { tenantId: ctx.tenantId, adjustedFromId: original.id },
+        select: { amountVnd: true },
+      });
+      const alreadyAdjustedVnd = priorAdjustments.reduce(
+        (sum, row) => sum + Number(row.amountVnd),
+        0,
+      );
+
+      // Check amount cap first if user passed an explicit amount > original total (422 validation)
+      if (
+        input.amountVnd !== undefined &&
+        alreadyAdjustedVnd === 0 &&
+        input.amountVnd > Number(original.amountVnd)
+      ) {
+        return fail(
+          422,
+          `Số tiền bù trừ (${input.amountVnd.toLocaleString('vi-VN')} đ) không được vượt quá bút toán gốc (${Number(original.amountVnd).toLocaleString('vi-VN')} đ).`,
+        );
+      }
+
+      const eligibility = canAdjustLedgerEntry(
+        {
+          amountVnd: Number(original.amountVnd),
+          adjustedFromId: original.adjustedFromId ?? null,
+          sourcePaymentId: original.sourcePaymentId,
+          sourceInvoiceId: original.sourceInvoiceId,
+          sourceTicketId: original.sourceTicketId,
+          category: original.category,
+        },
+        alreadyAdjustedVnd,
+      );
+      if (!eligibility.ok) {
+        return fail(409, eligibility.reason);
+      }
+
       const built = buildOffsettingEntrySpec(
         {
           id: original.id,
           direction: original.direction,
           amountVnd: Number(original.amountVnd),
+          category: original.category,
           description: original.description,
           evidenceCode: original.evidenceCode,
           channelLabel: original.channelLabel,
         },
         input,
+        alreadyAdjustedVnd,
       );
       if (!built.ok) {
         return fail(422, built.error);
@@ -270,25 +325,20 @@ export function createCashLedgerRouter(portal: PortalContextHelpers): Router {
           evidenceCode: built.spec.evidenceCode,
           evidenceFileName: input.evidenceFileName ?? null,
           evidenceDataUrl: input.evidenceDataUrl ?? null,
+          adjustedFromId: original.id,
+          idempotencyKey: scopedIdemKey,
         },
       });
 
       await audit(tx, ctx, 'ledger.entry.adjusted', entry.id);
 
-      const responseData = {
-        ...serializeCashLedgerEntry(entry),
-        adjustedFromId: original.id,
-      };
-      if (cacheKey) {
-        idempotencyCache.set(cacheKey, {
-          fingerprint,
-          responseData,
-        });
-      }
-
       return {
         idempotentReplay: false,
-        data: { ...responseData, idempotentReplay: false },
+        data: {
+          ...serializeCashLedgerEntry(entry),
+          adjustedFromId: original.id,
+          idempotentReplay: false,
+        },
       };
     });
 

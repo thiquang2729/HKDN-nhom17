@@ -1,12 +1,29 @@
 import { z } from 'zod';
 import { uuid } from '../../portal/validation.js';
 
+const SAFE_ATTACHMENT_DATA_URL_REGEX =
+  /^data:(image\/(jpeg|png|webp)|application\/pdf);base64,[A-Za-z0-9+/]+={0,2}$/;
+
 export const noticeAttachmentInputSchema = z
   .object({
     evidenceCode: z.string().trim().min(1).max(64),
     fileName: z.string().trim().min(1).max(255),
-    dataUrl: z.string().max(1_800_000).nullable().optional(),
-    byteSize: z.number().int().min(0).max(50_000_000).nullable().optional(),
+    dataUrl: z
+      .string()
+      .max(7_000_000, 'Tệp đính kèm vượt quá giới hạn 5 MB.')
+      .regex(
+        SAFE_ATTACHMENT_DATA_URL_REGEX,
+        'Chỉ chấp nhận tệp đính kèm ảnh (JPEG, PNG, WebP) hoặc PDF hợp lệ.',
+      )
+      .nullable()
+      .optional(),
+    byteSize: z
+      .number()
+      .int()
+      .min(0)
+      .max(5 * 1024 * 1024, 'Kích thước tệp vượt quá 5 MB.')
+      .nullable()
+      .optional(),
   })
   .strict();
 

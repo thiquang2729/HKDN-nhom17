@@ -280,6 +280,7 @@ model Invoice {
   outstandingVnd Decimal @db.Decimal(18,0)
   version Int @default(1)
   status String @default("issued") @db.VarChar(24)
+  activeSlotKey String? @db.VarChar(80)
   tenant Organization @relation(fields:[tenantId], references:[id])
   billingPeriod BillingPeriod @relation(fields:[billingPeriodId, tenantId], references:[id, tenantId])
   room Room @relation(fields:[roomId, tenantId], references:[id, tenantId])
@@ -289,8 +290,9 @@ model Invoice {
   payments Payment[]
   reminders DebtReminder[]
   @@unique([tenantId, invoiceNumber])
-  @@unique([tenantId, billingPeriodId, contractId])
+  @@unique([tenantId, activeSlotKey])
   @@unique([id, tenantId])
+  @@index([tenantId, billingPeriodId, contractId])
   @@index([tenantId, status, dueOn])
   @@index([tenantId, residentId])
 }
@@ -305,9 +307,12 @@ model InvoiceLine {
   unitPriceVnd Decimal @db.Decimal(18,0)
   amountVnd Decimal @db.Decimal(18,0)
   meterReadingId String? @db.Char(36)
+  sourceTicketId String? @db.Char(36)
   invoice Invoice @relation(fields:[invoiceId], references:[id], onDelete: Cascade)
   meterReading MeterReading? @relation(fields:[meterReadingId], references:[id])
+  sourceTicket Ticket? @relation(fields:[sourceTicketId], references:[id], onDelete: SetNull)
   @@index([invoiceId])
+  @@index([sourceTicketId])
 }
 
 model Payment {
@@ -328,7 +333,11 @@ model Payment {
   actorId String @db.Char(36)
   actorName String @db.VarChar(120)
   excessResolved Boolean @default(false)
+  excessResolutionKind String? @db.VarChar(24)
   excessResolutionNote String? @db.VarChar(500)
+  excessResolvedAt DateTime?
+  excessResolvedById String? @db.Char(36)
+  excessResolvedByName String? @db.VarChar(120)
   createdAt DateTime @default(now())
   tenant Organization @relation(fields:[tenantId], references:[id])
   invoice Invoice @relation(fields:[invoiceId, tenantId], references:[id, tenantId])
@@ -370,10 +379,16 @@ model CashLedgerEntry {
   sourceInvoiceId String? @db.Char(36)
   sourcePaymentId String? @db.Char(36)
   sourceTicketId String? @db.Char(36)
+  adjustedFromId String? @db.Char(36)
+  idempotencyKey String? @db.VarChar(128)
   createdAt DateTime @default(now())
   tenant Organization @relation(fields:[tenantId], references:[id])
+  @@unique([tenantId, idempotencyKey])
   @@index([tenantId, occurredAt])
   @@index([tenantId, direction, occurredAt])
+  @@index([tenantId, adjustedFromId])
+  @@index([tenantId, sourcePaymentId])
+  @@index([tenantId, sourceTicketId])
 }
 
 model Ticket {
@@ -411,6 +426,7 @@ model Ticket {
   contract Contract? @relation(fields:[contractId, tenantId], references:[id, tenantId])
   workLogs TicketWorkLog[]
   attachments TicketAttachment[]
+  surchargeInvoiceLines InvoiceLine[]
   @@unique([tenantId, ticketNumber])
   @@index([tenantId, status, createdAt])
   @@index([tenantId, residentId])

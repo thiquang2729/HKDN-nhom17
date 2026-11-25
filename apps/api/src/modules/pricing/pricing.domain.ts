@@ -28,6 +28,12 @@ export interface EffectiveDateRange {
   validTo: string | null;
 }
 
+export function subtractOneDayIso(isoDateStr: string): string {
+  const [y, m, d] = isoDateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y!, m! - 1, d! - 1));
+  return dt.toISOString().slice(0, 10);
+}
+
 export function hasEffectiveDateOverlap(
   a: EffectiveDateRange,
   b: EffectiveDateRange,

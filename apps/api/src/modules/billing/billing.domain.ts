@@ -40,10 +40,43 @@ export function buildInvoiceEtag(invoice: { id: string; version: number }): stri
   return `W/"inv-${invoice.id}-v${invoice.version}"`;
 }
 
-export function buildInvoiceNumber(periodCode: string, roomCode: string): string {
-  const cleanPeriod = periodCode.replace(/[^A-Z0-9]/gi, '').toUpperCase();
-  const cleanRoom = roomCode.replace(/[^A-Z0-9]/gi, '').toUpperCase();
-  return `INV-${cleanPeriod}-${cleanRoom}`;
+export function buildActiveInvoiceSlotKey(
+  billingPeriodId: string,
+  contractId: string,
+): string {
+  return `${billingPeriodId}:${contractId}`;
+}
+
+export function splitSharedRoomAmountVnd(
+  totalVnd: number,
+  slotIndex: number,
+  slotCount: number,
+): number {
+  const roundedTotal = Math.max(0, Math.round(totalVnd));
+  if (slotCount <= 1) return roundedTotal;
+  const base = Math.floor(roundedTotal / slotCount);
+  const remainder = roundedTotal - base * slotCount;
+  return slotIndex === 0 ? base + remainder : base;
+}
+
+export function buildInvoiceNumber(
+  periodCode: string,
+  roomCode: string,
+  options?: {
+    coTenantSlot?: number;
+    coTenantCount?: number;
+    reissueSeq?: number;
+  },
+): string {
+  const cleanPeriod = periodCode.replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 12);
+  const cleanRoom = roomCode.replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 12);
+  const slotPart =
+    options?.coTenantCount && options.coTenantCount > 1
+      ? `-S${(options.coTenantSlot ?? 0) + 1}`
+      : '';
+  const reissuePart =
+    options?.reissueSeq && options.reissueSeq > 1 ? `-R${options.reissueSeq}` : '';
+  return `INV-${cleanPeriod}-${cleanRoom}${slotPart}${reissuePart}`;
 }
 
 export function canVoidInvoice(invoice: {

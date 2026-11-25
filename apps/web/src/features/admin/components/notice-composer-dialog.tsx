@@ -1,5 +1,16 @@
 import * as React from 'react';
-import { CalendarClock, Check, Save, Search, Send } from 'lucide-react';
+import {
+  CalendarClock,
+  Check,
+  FileText,
+  Image as ImageIcon,
+  Paperclip,
+  Save,
+  Search,
+  Send,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DateTimePicker } from '@/components/ui/date-picker';
 import {
@@ -9,7 +20,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Field, FieldError, FieldLabel } from '@/components/ui/field';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
@@ -18,7 +29,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import {
-  EvidenceUploadField,
+  buildCodeFromFileName,
   type EvidenceAttachmentValue,
 } from '@/features/admin/components/evidence-upload-field';
 import type {
@@ -85,7 +96,9 @@ export function NoticeComposerDialog({
   const [audience, setAudience] = React.useState<NoticeAudience>('all_residents');
   const [selectedResidentIds, setSelectedResidentIds] = React.useState<string[]>([]);
   const [residentSearch, setResidentSearch] = React.useState('');
-  const [attachment, setAttachment] = React.useState<EvidenceAttachmentValue | null>(null);
+  const [attachments, setAttachments] = React.useState<EvidenceAttachmentValue[]>([]);
+  const [attachmentError, setAttachmentError] = React.useState<string | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [changeNote, setChangeNote] = React.useState('');
   const [scheduleEnabled, setScheduleEnabled] = React.useState(false);
   const [visibleFromLocal, setVisibleFromLocal] = React.useState('');
@@ -96,6 +109,7 @@ export function NoticeComposerDialog({
   React.useEffect(() => {
     if (!open) return;
     setErrorMessage(null);
+    setAttachmentError(null);
     setResidentSearch('');
     setChangeNote('');
 
@@ -107,16 +121,13 @@ export function NoticeComposerDialog({
       setSelectedResidentIds(
         editingNotice.audience === 'selected_residents' ? [...editingNotice.recipientIds] : [],
       );
-      const firstAttachment = editingNotice.attachments[0];
-      setAttachment(
-        firstAttachment
-          ? {
-              evidenceCode: firstAttachment.evidenceCode,
-              fileName: firstAttachment.fileName,
-              previewUrl: firstAttachment.previewUrl,
-              byteSize: firstAttachment.byteSize,
-            }
-          : null,
+      setAttachments(
+        editingNotice.attachments.map((att) => ({
+          evidenceCode: att.evidenceCode,
+          fileName: att.fileName,
+          previewUrl: att.previewUrl,
+          byteSize: att.byteSize,
+        })),
       );
       const hasSchedule = Boolean(editingNotice.visibleFrom || editingNotice.expiresAt);
       setScheduleEnabled(hasSchedule);
@@ -128,7 +139,7 @@ export function NoticeComposerDialog({
       setImportance('normal');
       setAudience('all_residents');
       setSelectedResidentIds([]);
-      setAttachment(null);
+      setAttachments([]);
       setScheduleEnabled(false);
       setVisibleFromLocal('');
       setExpiresAtLocal('');
@@ -154,17 +165,77 @@ export function NoticeComposerDialog({
     );
   };
 
-  const buildAttachmentsPayload = () => {
-    if (!attachment) return [];
-    return [
-      {
-        evidenceCode: attachment.evidenceCode,
-        fileName: attachment.fileName ?? `${attachment.evidenceCode}.pdf`,
-        dataUrl: attachment.previewUrl ?? null,
-        byteSize: attachment.byteSize ?? null,
-      },
-    ];
+  const handleSelectFiles = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const selectedFiles = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    if (selectedFiles.length === 0) return;
+
+    if (attachments.length + selectedFiles.length > 10) {
+      setAttachmentError('Tối đa 10 tệp đính kèm cho mỗi thông báo.');
+      return;
+    }
+
+    const MAX_BYTES = 5 * 1024 * 1024;
+    const ALLOWED = new Set([
+      'image/png',
+      'image/jpeg',
+      'image/webp',
+      'application/pdf',
+    ]);
+
+    for (const file of selectedFiles) {
+      if (file.size > MAX_BYTES) {
+        setAttachmentError(`Tệp "${file.name}" vượt quá giới hạn 5 MB.`);
+        return;
+      }
+      if (!ALLOWED.has(file.type)) {
+        setAttachmentError(
+          `Tệp "${file.name}" không hợp lệ. Chỉ hỗ trợ ảnh (PNG, JPG, WebP) hoặc PDF.`,
+        );
+        return;
+      }
+    }
+
+    setAttachmentError(null);
+    try {
+      const readItems = await Promise.all(
+        selectedFiles.map(
+          (file) =>
+            new Promise<EvidenceAttachmentValue>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => {
+                resolve({
+                  evidenceCode: buildCodeFromFileName(file.name, 'TB'),
+                  fileName: file.name,
+                  byteSize: file.size,
+                  previewUrl:
+                    typeof reader.result === 'string' ? reader.result : undefined,
+                });
+              };
+              reader.onerror = () => reject(new Error('Không thể đọc tệp đính kèm.'));
+              reader.readAsDataURL(file);
+            }),
+        ),
+      );
+      setAttachments((prev) => [...prev, ...readItems]);
+    } catch (err) {
+      setAttachmentError(
+        err instanceof Error ? err.message : 'Không thể đọc tệp đính kèm.',
+      );
+    }
   };
+
+  const handleRemoveAttachment = (index: number) => {
+    setAttachments((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  const buildAttachmentsPayload = () =>
+    attachments.map((item) => ({
+      evidenceCode: item.evidenceCode,
+      fileName: item.fileName ?? `${item.evidenceCode}.pdf`,
+      dataUrl: item.previewUrl ?? null,
+      byteSize: item.byteSize ?? null,
+    }));
 
   const handleSave = async (publishImmediately: boolean) => {
     if (submittingMode !== null) return;
@@ -521,15 +592,111 @@ export function NoticeComposerDialog({
           )}
         </div>
 
-        <EvidenceUploadField
-          id="notice-attachment"
-          label="Tệp đính kèm (tùy chọn)"
-          hint="Ảnh hoặc PDF, tối đa 5 MB."
-          sampleCodePrefix="TB"
-          sampleTitle="Tệp đính kèm thông báo"
-          value={attachment}
-          onChange={setAttachment}
-        />
+        <Field data-invalid={attachmentError ? true : undefined}>
+          <div className="flex items-center justify-between gap-2">
+            <FieldLabel htmlFor="notice-attachment-input">
+              Tệp đính kèm ({attachments.length}/10)
+            </FieldLabel>
+            {attachments.length < 10 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Upload data-icon="inline-start" aria-hidden="true" />
+                Thêm tệp
+              </Button>
+            )}
+          </div>
+
+          <input
+            ref={fileInputRef}
+            id="notice-attachment-input"
+            type="file"
+            multiple
+            accept="image/png,image/jpeg,image/webp,application/pdf"
+            onChange={(event) => void handleSelectFiles(event)}
+            className="sr-only"
+          />
+
+          {attachments.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-dashed border-input bg-card px-3 py-2.5">
+              <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                <Paperclip aria-hidden="true" className="size-4 shrink-0" />
+                <span className="truncate">
+                  Chưa có tệp đính kèm (hỗ trợ PNG, JPG, WebP hoặc PDF · tối đa 5 MB/tệp)
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Upload data-icon="inline-start" aria-hidden="true" />
+                Chọn tệp
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {attachments.map((att, idx) => {
+                const isPdf = Boolean(
+                  att.previewUrl?.startsWith('data:application/pdf') ||
+                    att.fileName?.toLowerCase().endsWith('.pdf'),
+                );
+                return (
+                  <div
+                    key={`${att.evidenceCode}-${idx}`}
+                    className="flex items-center justify-between gap-3 rounded-md border border-border bg-card px-3 py-2"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      {att.previewUrl && !isPdf ? (
+                        <img
+                          src={att.previewUrl}
+                          alt={att.fileName ?? att.evidenceCode}
+                          className="h-9 w-12 shrink-0 rounded border border-border object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-9 w-12 shrink-0 items-center justify-center rounded border border-border bg-muted/40 text-muted-foreground">
+                          {isPdf ? (
+                            <FileText aria-hidden="true" className="size-4 text-primary" />
+                          ) : (
+                            <ImageIcon aria-hidden="true" className="size-4" />
+                          )}
+                        </div>
+                      )}
+                      <div className="min-w-0 text-xs">
+                        <p className="truncate font-medium text-foreground">
+                          {att.fileName ?? att.evidenceCode}
+                        </p>
+                        <p className="truncate text-muted-foreground">
+                          {att.evidenceCode}
+                          {typeof att.byteSize === 'number'
+                            ? ` · ${Math.max(1, Math.round(att.byteSize / 1024))} KB`
+                            : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={`Xóa tệp ${att.fileName ?? att.evidenceCode}`}
+                      onClick={() => handleRemoveAttachment(idx)}
+                      className="text-muted-foreground hover:text-destructive"
+                    >
+                      <Trash2 />
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <FieldDescription>Ảnh hoặc PDF, tối đa 5 MB mỗi tệp (tối đa 10 tệp).</FieldDescription>
+          {attachmentError && <FieldError>{attachmentError}</FieldError>}
+        </Field>
 
         {isRevisingPublished && (
           <Field>

@@ -84,9 +84,14 @@ export function TariffPlanDialog({
     }
 
     if (presetVersionFromPlan) {
+      const todayIso = getCurrentIsoDate();
+      const baseAnchor =
+        presetVersionFromPlan.validFrom > todayIso
+          ? presetVersionFromPlan.validFrom
+          : todayIso;
       const nextStart = presetVersionFromPlan.validTo
         ? addOneDayIsoDate(presetVersionFromPlan.validTo)
-        : getCurrentIsoDate();
+        : addOneDayIsoDate(baseAnchor);
       setUtility(presetVersionFromPlan.utility);
       setPricingMethod(presetVersionFromPlan.pricingMethod);
       setName(`${presetVersionFromPlan.name} (phiên bản mới)`);

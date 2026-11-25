@@ -584,15 +584,19 @@ export function CashLedgerPage() {
                         </TableCell>
                         {liveMode && (
                           <TableCell className="px-3 py-3.5 text-right">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="xs"
-                              onClick={() => openAdjustDialog(entry)}
-                            >
-                              <Undo2 data-icon="inline-start" aria-hidden="true" />
-                              Bù trừ
-                            </Button>
+                            {apiMeta?.canAdjust !== false && apiMeta?.sourceKind === 'manual' ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="xs"
+                                onClick={() => openAdjustDialog(entry)}
+                              >
+                                <Undo2 data-icon="inline-start" aria-hidden="true" />
+                                Bù trừ
+                              </Button>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">—</span>
+                            )}
                           </TableCell>
                         )}
                       </TableRow>

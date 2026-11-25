@@ -173,17 +173,32 @@ async function autoWithdrawExpiredNotices(
   if (expired.length === 0) return;
 
   for (const item of expired) {
-    await client.notice.update({
-      where: { id: item.id },
-      data: {
-        status: 'withdrawn',
-        withdrawnAt: item.expiresAt ?? now,
-        withdrawnById: null,
-        withdrawnByName: 'Hệ thống (tự động)',
-        withdrawalReason: 'Tự động thu hồi khi đến thời điểm hết hạn.',
-      },
-    });
-    if (client.auditEvent?.create) {
+    let didTransition = true;
+    if ('updateMany' in client.notice && typeof client.notice.updateMany === 'function') {
+      const res = await client.notice.updateMany({
+        where: { id: item.id, status: 'published' },
+        data: {
+          status: 'withdrawn',
+          withdrawnAt: item.expiresAt ?? now,
+          withdrawnById: null,
+          withdrawnByName: 'Hệ thống (tự động)',
+          withdrawalReason: 'Tự động thu hồi khi đến thời điểm hết hạn.',
+        },
+      });
+      didTransition = res.count > 0;
+    } else {
+      await client.notice.update({
+        where: { id: item.id },
+        data: {
+          status: 'withdrawn',
+          withdrawnAt: item.expiresAt ?? now,
+          withdrawnById: null,
+          withdrawnByName: 'Hệ thống (tự động)',
+          withdrawalReason: 'Tự động thu hồi khi đến thời điểm hết hạn.',
+        },
+      });
+    }
+    if (didTransition && client.auditEvent?.create) {
       await client.auditEvent.create({
         data: {
           tenantId,

@@ -512,10 +512,13 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
       }
 
       const invoiceLineCount = await tx.invoiceLine.count({
-        where: { meterReadingId: id },
+        where: {
+          meterReadingId: id,
+          invoice: { status: { not: 'void' } },
+        },
       });
       if (invoiceLineCount > 0) {
-        return fail(409, 'Chỉ số đã được gắn vào hóa đơn, không thể chỉnh sửa.');
+        return fail(409, 'Chỉ số đã được gắn vào hóa đơn hợp lệ, không thể chỉnh sửa.');
       }
 
       const nextCurrentValue = roundMeterValue(input.currentValue);

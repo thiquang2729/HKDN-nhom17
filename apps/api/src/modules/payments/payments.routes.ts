@@ -198,21 +198,72 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
     const id = uuid.parse(req.params.id);
     const input = resolveExcessSchema.parse(req.body);
     const data = await mutate(req, 'payments.excess.resolve', async (tx, ctx) => {
-      const payment = await tx.payment.findFirst({ where: { id, tenantId: ctx.tenantId } });
+      const payment = await tx.payment.findFirst({
+        where: { id, tenantId: ctx.tenantId },
+        include: { invoice: { include: { room: true } } },
+      });
       if (!payment) return fail(404, 'Không tìm thấy khoản thanh toán.');
       if (Number(payment.excessVnd) <= 0) {
         return fail(409, 'Khoản thanh toán này không có tiền nộp dư.');
       }
+      if (payment.excessResolved) {
+        return fail(
+          409,
+          'Khoản tiền thừa này đã được xử lý trước đó và đã khóa bất biến.',
+        );
+      }
+
+      const resolvedAt = new Date();
       const updated = await tx.payment.update({
         where: { id },
-        data: { excessResolved: true, excessResolutionNote: input.note },
+        data: {
+          excessResolved: true,
+          excessResolutionKind: input.resolutionKind,
+          excessResolutionNote: input.note,
+          excessResolvedAt: resolvedAt,
+          excessResolvedById: ctx.user.id,
+          excessResolvedByName: ctx.user.displayName,
+        },
       });
+
+      let refundLedgerEntryId: string | null = null;
+      if (input.resolutionKind === 'refund') {
+        const invoiceLabel = payment.invoice?.invoiceNumber ?? payment.invoiceId.slice(0, 8);
+        const roomLabel = payment.invoice?.room?.code ?? '';
+        const ledgerOut = await tx.cashLedgerEntry.create({
+          data: {
+            tenantId: ctx.tenantId,
+            occurredAt: resolvedAt,
+            direction: 'out',
+            category: 'Hoàn tiền thừa hóa đơn',
+            description: `Hoàn tiền thừa ${invoiceLabel}${roomLabel ? ` — Phòng ${roomLabel}` : ''}`.slice(
+              0,
+              255,
+            ),
+            detail: input.note,
+            amountVnd: payment.excessVnd,
+            actorId: ctx.user.id,
+            actorName: ctx.user.displayName,
+            channelLabel:
+              payment.channel === 'cash' ? 'Tiền mặt' : 'Chuyển khoản thủ công',
+            evidenceCode: `HT_${payment.evidenceCode}`.slice(0, 64),
+            sourceInvoiceId: payment.invoiceId,
+            sourcePaymentId: payment.id,
+          },
+        });
+        refundLedgerEntryId = ledgerOut.id;
+      }
+
       await audit(tx, ctx, 'payments.excess.resolved', id);
       return {
         id: updated.id,
         excessVnd: Number(updated.excessVnd),
         excessResolved: updated.excessResolved,
+        excessResolutionKind: updated.excessResolutionKind ?? input.resolutionKind,
         excessResolutionNote: updated.excessResolutionNote,
+        excessResolvedAt: (updated.excessResolvedAt ?? resolvedAt).toISOString(),
+        excessResolvedByName: updated.excessResolvedByName ?? ctx.user.displayName,
+        refundLedgerEntryId,
       };
     });
     res.json({ data });

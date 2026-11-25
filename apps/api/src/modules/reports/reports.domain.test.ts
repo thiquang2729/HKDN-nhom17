@@ -255,4 +255,62 @@ describe('reports.domain (FR.07.1.1)', () => {
     expect(csv).toContain('P101');
     expect(csv).toContain('9500000');
   });
+
+  it('không làm lệch allocatedCollectionsVnd khi lọc khoảng ngày có 0 khoản thu và xử lý đúng bù trừ/hoàn tiền thừa (C5, C6, C7)', () => {
+    // Hóa đơn lập tháng 10 đã thu ở tháng 11 -> khi lọc riêng tháng 10 (payments = []), allocatedCollectionsVnd phải = 0
+    const octSummary = buildFinancialSummary(
+      [
+        {
+          id: 'inv-oct',
+          roomId: 'r1',
+          roomCode: 'P101',
+          billingPeriodCode: '2026-10',
+          issuedAt: new Date('2026-10-02T00:00:00Z'),
+          dueOn: new Date('2026-10-10T00:00:00Z'),
+          status: 'issued',
+          currentTotalVnd: 5_000_000,
+          paidVnd: 0,
+          outstandingVnd: 5_000_000,
+          lines: [{ kind: 'rent', amountVnd: 5_000_000 }],
+        },
+      ],
+      [],
+      [
+        {
+          id: 'led-err',
+          occurredAt: new Date('2026-10-15T00:00:00Z'),
+          direction: 'out',
+          category: 'Chi vận hành',
+          description: 'Nhập nhầm 1 triệu',
+          amountVnd: 1_000_000,
+          sourceInvoiceId: null,
+          sourcePaymentId: null,
+          sourceTicketId: null,
+          adjustedFromId: null,
+        },
+        {
+          id: 'led-adj',
+          occurredAt: new Date('2026-10-15T01:00:00Z'),
+          direction: 'in',
+          category: 'Điều chỉnh bù trừ',
+          description: 'Bù trừ nhập nhầm 1 triệu',
+          amountVnd: 1_000_000,
+          sourceInvoiceId: null,
+          sourcePaymentId: null,
+          sourceTicketId: null,
+          adjustedFromId: 'led-err',
+        },
+      ],
+      { from: '2026-10-01', to: '2026-10-31' },
+    );
+
+    expect(octSummary.invoicedVnd).toBe(5_000_000);
+    expect(octSummary.allocatedCollectionsVnd).toBe(0);
+    expect(octSummary.outstandingVnd).toBe(5_000_000);
+    expect(octSummary.collectionRatePct).toBe(0);
+    // Offset cancels out expense instead of inflating both inflow & outflow to 1M
+    expect(octSummary.cashInflowVnd).toBe(0);
+    expect(octSummary.cashOutflowVnd).toBe(0);
+    expect(octSummary.netCashVnd).toBe(0);
+  });
 });

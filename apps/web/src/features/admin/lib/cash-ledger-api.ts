@@ -24,6 +24,10 @@ export interface ApiCashLedgerEntry {
   sourceInvoiceId: string | null;
   sourcePaymentId: string | null;
   sourceTicketId: string | null;
+  adjustedFromId?: string | null;
+  adjustedTotalVnd?: number;
+  remainingAdjustableVnd?: number;
+  canAdjust?: boolean;
   createdAt: string;
 }
 

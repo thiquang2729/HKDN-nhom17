@@ -405,3 +405,57 @@ Tài liệu này ghi nhận các phần đã hoàn thành theo quy tắc bàn gi
 ### 5. Lưu ý tích hợp & Bước tiếp theo
 - **Khởi động lại `@hkdn/api`** (`npm run dev -w @hkdn/api`) để nạp Prisma Client mới (`Organization.timezone/billingCloseDay/dueDays`, `Floor`) và các route `/me/property-settings`, `/me/floors`, `/me/pricing/*`. Nếu trước đó server dev đang giữ khóa DLL trên Windows lúc `db:generate`, dừng server dev và chạy lại `npm run db:generate` rồi khởi động lại.
 - Toàn bộ các trang Admin Bên B đã nối API thật; phần còn lại chính là **Cổng cư dân (`/resident`)**: Hóa đơn (`/me/resident/invoices`), Sự cố sửa chữa (`/me/resident/tickets*`), Bảng tin (`/me/resident/notices*`).
+
+---
+
+## 2026-11-25 (Cập nhật 5) — Xử lý dứt điểm 9 lỗi Critical (`C1`–`C9`) phần Admin của Người B
+
+### 1. Database Schema & Migration (`database/schema.prisma`, `database/migrations/202611250002_person_b_critical_fixes/`)
+- **`Invoice` (`C2`):** thêm `activeSlotKey String? @db.VarChar(80)` (`@@unique([tenantId, activeSlotKey])`), chuyển `@@unique([tenantId, billingPeriodId, contractId])` thành `@@index` để cho phép phát hành lại hóa đơn mới sau khi hủy (`void` → đặt `activeSlotKey = null`) mà vẫn khóa chặt tối đa 1 hóa đơn đang hiệu lực cho mỗi `(billingPeriodId, contractId)`.
+- **`InvoiceLine` (`C3`):** thêm `sourceTicketId String? @db.Char(36)` + FK `SetNull` tới `Ticket` để truy vết dòng phụ thu sửa chữa và trả về `unbilled` khi hủy hóa đơn.
+- **`Payment` (`C5`):** thêm `excessResolutionKind`, `excessResolvedAt`, `excessResolvedById`, `excessResolvedByName` để lưu vết bất biến việc xử lý tiền thừa.
+- **`CashLedgerEntry` (`C6`):** thêm `adjustedFromId String? @db.Char(36)` và `idempotencyKey String? @db.VarChar(128)` (`@@unique([tenantId, idempotencyKey])`) để lưu Idempotency bền vững trong MySQL và kiểm soát tổng bù trừ theo bút toán gốc.
+- Đã chạy `npm run db:validate` (**Pass**) và `npm run db:migrate` áp dụng thành công vào MySQL `hkdn_db`.
+
+### 2. Backend (`@hkdn/api`) — Sửa `C1` đến `C9`
+- **`C1` — Đổi biểu giá điện/nước & đơn giá dịch vụ theo thời hiệu (`pricing.domain.ts`, `pricing.routes.ts`):**
+  - Bổ sung `subtractOneDayIso`; khi tạo biểu giá/mức giá dịch vụ mới có `validFrom > oldValidFrom`, tự động đóng `validTo = subtractOneDayIso(newValidFrom)` cho phiên bản đang mở (`validTo === null`) trong cùng transaction.
+  - Cho phép `PATCH` cập nhật duy nhất trường `validTo` trên bản ghi đã `usedOnIssuedInvoice = true` (vẫn chặn `409` nếu đổi mức giá, bậc thang hoặc `validFrom`).
+- **`C2` — Mở khóa 3 tầng sau khi hủy hóa đơn (`utilities.routes.ts`, `billing.domain.ts`, `billing.routes.ts`):**
+  - `utilities.routes.ts`: `invoiceLine.count` loại trừ `invoice: { status: { not: 'void' } }`, cho phép sửa lại chỉ số điện/nước ngay sau khi hóa đơn bị `void`.
+  - `billing.routes.ts`: `preflight` và `batch` loại trừ hóa đơn `void`; khi `void` xóa `activeSlotKey = null`; khi phát hành lại tự tăng hậu tố `-R2`, `-R3` cho `invoiceNumber` không bị đụng unique key.
+- **`C3` — Nối phụ thu sửa chữa từ `Ticket` vào hóa đơn (`billing.routes.ts`):**
+  - `preflight` & `batch` tự động lấy các `Ticket` có `surchargePayer = 'resident'`, `surchargeStatus = 'unbilled'`, `surchargeVnd > 0` của hợp đồng để sinh `InvoiceLine` (`kind = 'surcharge'`, `sourceTicketId`) và cập nhật `surchargeStatus = 'billed'`, `surchargeInvoiceId`; khi `void` hóa đơn tự hoàn `surchargeStatus = 'unbilled'`, `surchargeInvoiceId = null`.
+- **`C4` — Phòng ở ghép ≥ 2 hợp đồng & ranh giới ngày kết thúc hợp đồng (`billing.domain.ts`, `billing.routes.ts`):**
+  - Đổi điều kiện lọc hợp đồng sang nửa mở `endsOn: { gt: period.startsOn }` (hợp đồng kết thúc đúng ngày đầu kỳ không bị tính nhầm sang kỳ mới).
+  - Bổ sung `splitSharedRoomAmountVnd` chia đều chi phí điện, nước và dịch vụ `per_room` cho các hợp đồng cùng phòng (phần dư làm tròn cộng vào slot đầu), kèm hậu tố `-S1`, `-S2` cho `invoiceNumber` để không vỡ batch cả tòa nhà.
+- **`C5` — Xử lý tiền thừa hoàn quỹ & chặn gọi lặp (`payments.schemas.ts`, `payments.routes.ts`):**
+  - Chặn `409` nếu `payment.excessResolved === true`; hỗ trợ `resolutionKind` (`refund` mặc định hoặc `external_settled`), lưu người/thời điểm xử lý và tự động ghi bút toán chi hoàn tiền thừa (`direction = 'out'`, `sourcePaymentId`) vào `CashLedgerEntry` trong cùng transaction.
+- **`C6` — Sổ quỹ: chặn bù trừ vượt gốc / đệ quy / bút toán tự động & Idempotency lưu DB (`cash-ledger.domain.ts`, `cash-ledger.routes.ts`):**
+  - Thay `idempotencyCache` trên RAM bằng cột `idempotencyKey` trong DB.
+  - Bổ sung `canAdjustLedgerEntry`: chặn `409` khi bù trừ bút toán tự động từ Hóa đơn/Ticket, bù trừ chồng lên dòng bù trừ, hoặc tổng bù trừ vượt số tiền gốc còn lại; `buildCashLedgerSummary` và `buildMonthlyCashFlowSeries` trừ trực tiếp dòng bù trừ vào vế gốc thay vì thổi phồng cả Tổng thu lẫn Tổng chi.
+- **`C7` — Báo cáo tháng đúng mốc cắt `to` & khớp hoàn thừa/bù trừ (`reports.routes.ts`, `reports.domain.ts`):**
+  - Tính `paidAsOfCutoffByInvoice` tại mốc `filters.to`, loại bỏ fallback sai sang `inv.paidVnd` khi `payments` trong kỳ bằng rỗng, trừ tiền thừa đã hoàn (`excessVnd` khi `excessResolutionKind === 'refund'`) khỏi thực thu `receivedVnd`, và đồng bộ cách cộng sổ quỹ khi có bút toán bù trừ.
+- **`C8` — Outbox Worker chạy nền thật sự (`apps/api/src/modules/outbox/`, `server.ts`, `app.ts`, `communications.routes.ts`):**
+  - Xây dựng `outbox.worker.ts` + `outbox.routes.ts`: xử lý `invoice_pdf`, `debt_reminder`, `notice_delivery` (tôn trọng `visibleFrom`), `ticket_notification` với retry tối đa `MAX_OUTBOX_ATTEMPTS = 3` trước khi chuyển `failed`, kèm quét thu hồi thông báo hết hạn nguyên tử (`sweepExpiredPublishedNotices`).
+  - Gắn `startOutboxWorker` vào `apps/api/src/portal/server.ts` và thêm `POST /api/v1/me/jobs/process`, `POST /api/v1/me/jobs/:id/retry` cho `admin`.
+- **`C9` — Đính kèm PDF/ảnh an toàn, xem trước PDF & sửa thông báo nhiều tệp (`app.ts`, `communications.schemas.ts`, `cash-ledger.schemas.ts`):**
+  - Nâng giới hạn JSON body lên `20mb` và trần chuỗi base64 lên `7_000_000` ký tự (đủ cho tệp 5 MB), đồng thời ép regex chặt `^data:(image\/(jpeg|png|webp)|application\/pdf);base64,[A-Za-z0-9+/]+={0,2}$` để chặn mọi URL ngoài / `javascript:` / SVG XSS.
+
+### 3. Frontend Admin (`@hkdn/web`)
+- **`tariff-plan-dialog.tsx` & `service-rates-sheet.tsx` (`C1`):** tự gợi ý ngày `validFrom` lớn hơn phiên bản đang mở để đóng nối tiếp mượt mà.
+- **`cash-ledger-api.ts` & `cash-ledger-page.tsx` (`C6`):** đồng bộ cờ `canAdjust` / `remainingAdjustableVnd`, ẩn nút **Bù trừ** trên các dòng tự động hoặc dòng bù trừ.
+- **`evidence-upload-field.tsx`, `evidence-preview-dialog.tsx`, `notice-composer-dialog.tsx` (`C9`):**
+  - Đọc `FileReader.readAsDataURL` đầy đủ cho cả `application/pdf` (trước đây bỏ rỗng làm rớt tệp PDF), tắt mặc định nút ảnh mẫu thử nghiệm (`allowSample = false`).
+  - Hỗ trợ xem trước PDF qua `<iframe>` + nút tải xuống và lọc whitelist scheme an toàn trong `EvidencePreviewDialog`.
+  - Hỗ trợ quản lý danh sách tối đa 10 tệp đính kèm trong `NoticeComposerDialog`, giữ nguyên toàn bộ các tệp thứ 2..10 khi mở chỉnh sửa thông báo.
+
+### 4. Kiểm thử đã chạy
+- `npm run db:validate` & `npm run db:migrate`: **Pass**
+- `npm run typecheck -w @hkdn/api` & `npm run build -w @hkdn/api`: **Pass**
+- `npm test -w @hkdn/api` (`vitest run`): **Pass — 21/21 test files, 95/95 tests** (bổ sung `outbox.worker.test.ts` và các kịch bản test hồi quy cho `C1`–`C9`).
+- `npm run typecheck -w @hkdn/web` & `npm run build -w @hkdn/web`: **Pass**
+- `npx eslint` trên toàn bộ 32 file backend & frontend tạo/sửa: **Pass (0 lỗi)**.
+
+### 5. Lưu ý vận hành
+- Dừng tiến trình dev `@hkdn/api` (nếu đang chạy), chạy `npm run db:generate` để cập nhật DLL Prisma trên Windows rồi khởi động lại `npm run dev -w @hkdn/api` để kích hoạt schema mới và `OutboxWorker`.

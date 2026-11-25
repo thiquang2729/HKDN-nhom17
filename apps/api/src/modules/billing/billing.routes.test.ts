@@ -134,6 +134,21 @@ function createBillingTestHarness() {
     },
   ];
 
+  const tickets: Array<{
+    id: string;
+    tenantId: string;
+    ticketNumber: string;
+    roomId: string;
+    contractId: string | null;
+    title: string;
+    status: string;
+    costAllocation: string;
+    surchargeStatus: string;
+    surchargeInvoiceId: string | null;
+    costVnd: Prisma.Decimal;
+    createdAt: Date;
+  }> = [];
+
   const invoices: Array<Record<string, unknown>> = [];
   const payments: Array<Record<string, unknown>> = [];
   const cashLedger: Array<Record<string, unknown>> = [];
@@ -176,6 +191,45 @@ function createBillingTestHarness() {
     serviceRate: {
       updateMany: async () => ({ count: 1 }),
     },
+    ticket: {
+      findMany: async ({
+        where,
+      }: {
+        where?: {
+          contractId?: string;
+          costAllocation?: string;
+          surchargeStatus?: string;
+        };
+      }) =>
+        tickets.filter((t) => {
+          if (where?.contractId && t.contractId !== where.contractId) return false;
+          if (where?.costAllocation && t.costAllocation !== where.costAllocation) return false;
+          if (where?.surchargeStatus && t.surchargeStatus !== where.surchargeStatus) return false;
+          if (t.status === 'cancelled') return false;
+          return Number(t.costVnd) > 0;
+        }),
+      updateMany: async ({
+        where,
+        data,
+      }: {
+        where: { id?: { in: string[] }; surchargeInvoiceId?: string };
+        data: { surchargeStatus: string; surchargeInvoiceId: string | null };
+      }) => {
+        let count = 0;
+        for (const t of tickets) {
+          const matchId = where.id?.in ? where.id.in.includes(t.id) : false;
+          const matchInv = where.surchargeInvoiceId
+            ? t.surchargeInvoiceId === where.surchargeInvoiceId
+            : false;
+          if (matchId || matchInv) {
+            t.surchargeStatus = data.surchargeStatus;
+            t.surchargeInvoiceId = data.surchargeInvoiceId;
+            count += 1;
+          }
+        }
+        return { count };
+      },
+    },
     meterReading: {
       findMany: async () => readings,
       findFirst: async ({ where }: { where: { roomId: string; utility: string } }) =>
@@ -206,20 +260,37 @@ function createBillingTestHarness() {
           .filter((inv) => {
             if (where?.residentId && inv.residentId !== where.residentId) return false;
             if (where?.billingPeriodId && inv.billingPeriodId !== where.billingPeriodId) return false;
+            const st = where?.status as { not?: string; notIn?: string[] } | string | undefined;
+            if (typeof st === 'string' && inv.status !== st) return false;
+            if (typeof st === 'object' && st?.not && inv.status === st.not) return false;
+            if (typeof st === 'object' && st?.notIn && st.notIn.includes(String(inv.status))) return false;
             return true;
           })
           .map(hydrateInvoice),
       findFirst: async ({ where }: { where: Record<string, unknown> }) => {
         const found = invoices.find((inv) => {
           if (where.id && inv.id !== where.id) return false;
+          if (where.invoiceNumber && inv.invoiceNumber !== where.invoiceNumber) return false;
           if (where.contractId && inv.contractId !== where.contractId) return false;
           if (where.billingPeriodId && inv.billingPeriodId !== where.billingPeriodId) return false;
+          const st = where.status as { not?: string } | string | undefined;
+          if (typeof st === 'string' && inv.status !== st) return false;
+          if (typeof st === 'object' && st?.not && inv.status === st.not) return false;
           return true;
         });
         return found ? hydrateInvoice(found) : null;
       },
       aggregate: async () => ({ _sum: { outstandingVnd: null } }),
       create: async ({ data }: { data: Record<string, unknown> }) => {
+        if (invoices.some((i) => i.invoiceNumber === data.invoiceNumber)) {
+          throw new Error(`Duplicate invoiceNumber: ${String(data.invoiceNumber)}`);
+        }
+        if (
+          data.activeSlotKey &&
+          invoices.some((i) => i.activeSlotKey === data.activeSlotKey)
+        ) {
+          throw new Error(`Duplicate activeSlotKey: ${String(data.activeSlotKey)}`);
+        }
         const createdLines = ((data.lines as { create: Array<Record<string, unknown>> }).create).map(
           (l, idx) => ({ id: `line-${seq}-${idx}`, ...l }),
         );
@@ -236,6 +307,7 @@ function createBillingTestHarness() {
       update: async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
         const inv = invoices.find((i) => i.id === where.id)!;
         if (data.status !== undefined) inv.status = data.status;
+        if (data.activeSlotKey !== undefined) inv.activeSlotKey = data.activeSlotKey;
         if (data.paidVnd !== undefined) inv.paidVnd = data.paidVnd;
         if (data.outstandingVnd !== undefined) inv.outstandingVnd = data.outstandingVnd;
         if (data.version && typeof data.version === 'object' && 'increment' in data.version) {
@@ -267,8 +339,9 @@ function createBillingTestHarness() {
     },
     cashLedgerEntry: {
       create: async ({ data }: { data: Record<string, unknown> }) => {
-        cashLedger.push(data);
-        return data;
+        const created = { id: `ledger-${seq++}`, ...data };
+        cashLedger.push(created);
+        return created;
       },
     },
     outboxJob: {
@@ -324,7 +397,7 @@ function createBillingTestHarness() {
   };
   app.use(errorHandler);
 
-  return { app, readings, invoices, payments, cashLedger, auditLogs };
+  return { app, contracts, tickets, readings, invoices, payments, cashLedger, auditLogs };
 }
 
 describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
@@ -505,5 +578,139 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
     expect(resOwn.status).toBe(200);
     expect(resOwn.body.data).toHaveLength(1);
     expect(resOwn.body.data[0].lines[1].meterEvidence.evidenceCode).toBe('IMG_P101_E');
+  });
+
+  it('bills unbilled ticket surcharges, unlocks on void, allows re-issuing (-R2), and splits shared room costs for co-tenants (C2, C3, C4)', async () => {
+    const { app, contracts, tickets } = createBillingTestHarness();
+
+    // Add a second co-tenant contract on ROOM_1_ID (P.101)
+    const CONTRACT_1B_ID = '33333333-3333-4333-8333-333333333339';
+    contracts.push({
+      id: CONTRACT_1B_ID,
+      tenantId: TENANT_ID,
+      roomId: ROOM_1_ID,
+      residentId: RESIDENT_2_ID,
+      startsOn: new Date('2026-06-01T00:00:00Z'),
+      endsOn: new Date('2026-12-31T00:00:00Z'),
+      rentAmountVnd: new Prisma.Decimal(4_000_000),
+      status: 'active',
+      room: contracts[0]!.room,
+      resident: contracts[1]!.resident,
+    });
+
+    // Add an unbilled surcharge ticket of 200,000 VND on CONTRACT_1_ID
+    tickets.push({
+      id: '88888888-8888-4888-8888-888888888801',
+      tenantId: TENANT_ID,
+      ticketNumber: 'TK-0001',
+      roomId: ROOM_1_ID,
+      contractId: CONTRACT_1_ID,
+      title: 'Thay khóa cửa hỏng do làm gãy chìa',
+      status: 'completed',
+      costAllocation: 'surcharge',
+      surchargeStatus: 'unbilled',
+      surchargeInvoiceId: null,
+      costVnd: new Prisma.Decimal(200_000),
+      createdAt: new Date('2026-11-15T00:00:00Z'),
+    });
+
+    // Issue batch for both co-tenants in P.101 -> shared costs (elec 350k + water 100k + wifi 150k = 600k) split 50/50 = 300k each!
+    const batch1 = await request(app)
+      .post('/api/v1/me/invoices/batch')
+      .set('x-test-role', 'landlord')
+      .send({
+        billingPeriodId: PERIOD_ID,
+        contractIds: [CONTRACT_1_ID, CONTRACT_1B_ID],
+      });
+    expect(batch1.status).toBe(201);
+    expect(batch1.body.data.issued).toHaveLength(2);
+
+    const invA = batch1.body.data.issued.find(
+      (i: { contractId: string }) => i.contractId === CONTRACT_1_ID,
+    );
+    const invB = batch1.body.data.issued.find(
+      (i: { contractId: string }) => i.contractId === CONTRACT_1B_ID,
+    );
+    expect(invA.invoiceNumber).toBe('INV-202611-P101-S1');
+    expect(invB.invoiceNumber).toBe('INV-202611-P101-S2');
+    // Contract 1: rent 4,000,000 + shared 300,000 + surcharge 200,000 = 4,500,000
+    expect(invA.currentTotalVnd).toBe(4_500_000);
+    // Contract 1B: rent 4,000,000 + shared 300,000 = 4,300,000
+    expect(invB.currentTotalVnd).toBe(4_300_000);
+    expect(tickets[0]!.surchargeStatus).toBe('billed');
+    expect(tickets[0]!.surchargeInvoiceId).toBe(invA.id);
+
+    // Void invA -> unlocks ticket surcharge back to 'unbilled' and clears activeSlotKey
+    const voidRes = await request(app)
+      .post(`/api/v1/me/invoices/${invA.id}/void`)
+      .set('x-test-role', 'landlord')
+      .send({ reason: 'Nhập sai chỉ số nước' });
+    expect(voidRes.status).toBe(200);
+    expect(tickets[0]!.surchargeStatus).toBe('unbilled');
+    expect(tickets[0]!.surchargeInvoiceId).toBeNull();
+
+    // Re-issue replacement invoice for CONTRACT_1_ID -> succeeds with -R2 suffix and re-bills surcharge!
+    const batch2 = await request(app)
+      .post('/api/v1/me/invoices/batch')
+      .set('x-test-role', 'landlord')
+      .send({
+        billingPeriodId: PERIOD_ID,
+        contractIds: [CONTRACT_1_ID],
+      });
+    expect(batch2.status).toBe(201);
+    expect(batch2.body.data.issued).toHaveLength(1);
+    const reissued = batch2.body.data.issued[0];
+    expect(reissued.invoiceNumber).toBe('INV-202611-P101-S1-R2');
+    expect(reissued.currentTotalVnd).toBe(4_500_000);
+    expect(tickets[0]!.surchargeStatus).toBe('billed');
+    expect(tickets[0]!.surchargeInvoiceId).toBe(reissued.id);
+  });
+
+  it('records cash outflow when refunding excess payment and locks resolved excess against re-mutation (C5)', async () => {
+    const { app, cashLedger } = createBillingTestHarness();
+
+    const batch = await request(app)
+      .post('/api/v1/me/invoices/batch')
+      .set('x-test-role', 'landlord')
+      .send({ billingPeriodId: PERIOD_ID, contractIds: [CONTRACT_1_ID] });
+    const inv = batch.body.data.issued[0];
+    expect(inv.currentTotalVnd).toBe(4_600_000);
+
+    // Overpay 5,000,000 -> excess 400,000
+    const overpay = await request(app)
+      .post(`/api/v1/me/invoices/${inv.id}/payments`)
+      .set('x-test-role', 'manager')
+      .send({
+        idempotencyKey: 'pay-excess-01',
+        expectedVersion: 1,
+        channel: 'cash',
+        amountVnd: 5_000_000,
+        reason: 'Khách đưa chẵn 5 triệu',
+        evidenceCode: 'PT_CASH_01',
+      });
+    expect(overpay.status).toBe(201);
+    expect(overpay.body.data.payment.excessVnd).toBe(400_000);
+    expect(cashLedger).toHaveLength(1);
+
+    const paymentId = overpay.body.data.payment.id as string;
+
+    // Resolve excess as refund -> writes -400,000 outflow entry to CashLedgerEntry
+    const resolve1 = await request(app)
+      .patch(`/api/v1/me/payments/${paymentId}/resolve-excess`)
+      .set('x-test-role', 'landlord')
+      .send({ note: 'Đã hoàn 400k tiền mặt cho cư dân' });
+    expect(resolve1.status).toBe(200);
+    expect(resolve1.body.data.excessResolved).toBe(true);
+    expect(resolve1.body.data.refundLedgerEntryId).toBeTruthy();
+    expect(cashLedger).toHaveLength(2);
+    expect(cashLedger[1]?.direction).toBe('out');
+    expect(Number(cashLedger[1]?.amountVnd)).toBe(400_000);
+
+    // Attempting to overwrite already-resolved excess -> 409
+    const resolve2 = await request(app)
+      .patch(`/api/v1/me/payments/${paymentId}/resolve-excess`)
+      .set('x-test-role', 'landlord')
+      .send({ note: 'Cố sửa đè ghi chú đã khóa' });
+    expect(resolve2.status).toBe(409);
   });
 });
