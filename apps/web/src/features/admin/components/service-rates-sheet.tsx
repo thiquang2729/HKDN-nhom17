@@ -1,12 +1,19 @@
 import * as React from 'react';
-import { Lock, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
+import {
+  AlertCircle,
+  Lock,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Trash2,
+} from 'lucide-react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
 import {
   DropdownMenu,
-  DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -27,6 +34,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
+import { Spinner } from '@/components/ui/spinner';
 import {
   Table,
   TableBody,
@@ -35,13 +43,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { toast } from '@/components/ui/toast';
 import { StatusIndicator } from '@/features/admin/components/status-indicator';
-import { useAdminSampleStore } from '@/features/admin/data/admin-sample-store';
-import type {
-  ServiceBillingBasis,
-  ServiceRateSampleItem,
-  ServiceSampleItem,
-} from '@/features/admin/data/sample-portal-data';
 import {
   addOneDayIsoDate,
   formatIsoDateToDisplay,
@@ -49,14 +52,24 @@ import {
   formatVndInWords,
   getCurrentIsoDate,
 } from '@/features/admin/lib/format';
+import {
+  type ApiServiceBillingBasis,
+  type ApiServiceItem,
+  type ApiServiceRate,
+  createServiceRateApi,
+  deleteServiceRateApi,
+  updateServiceRateApi,
+} from '@/features/admin/lib/settings-api';
 
 interface ServiceRatesSheetProps {
-  service: ServiceSampleItem | null;
+  service: ApiServiceItem | null;
   open: boolean;
+  canManage: boolean;
   onOpenChange: (open: boolean) => void;
+  onChanged: () => void;
 }
 
-const BASIS_LABELS: Record<ServiceBillingBasis, string> = {
+const BASIS_LABELS: Record<ApiServiceBillingBasis, string> = {
   per_room: 'Theo phòng',
   per_resident: 'Theo nhân khẩu',
   per_vehicle: 'Theo phương tiện',
@@ -65,333 +78,231 @@ const BASIS_LABELS: Record<ServiceBillingBasis, string> = {
 export function ServiceRatesSheet({
   service,
   open,
+  canManage,
   onOpenChange,
+  onChanged,
 }: ServiceRatesSheetProps) {
-  const {
-    serviceRates,
-    createServiceRate,
-    updateServiceRate,
-    deleteServiceRate,
-  } = useAdminSampleStore();
-
   const [formOpen, setFormOpen] = React.useState(false);
-  const [editingRate, setEditingRate] = React.useState<ServiceRateSampleItem | null>(
-    null,
-  );
+  const [editingRate, setEditingRate] = React.useState<ApiServiceRate | null>(null);
   const [validFrom, setValidFrom] = React.useState(getCurrentIsoDate());
   const [validTo, setValidTo] = React.useState<string | null>(null);
   const [amountText, setAmountText] = React.useState('');
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
-  const [feedback, setFeedback] = React.useState<string | null>(null);
-  React.useEffect(() => { if (!feedback) return; const timer = window.setTimeout(() => setFeedback(null), 3000); return () => window.clearTimeout(timer); }, [feedback]);
+  const [isSaving, setIsSaving] = React.useState(false);
+  const [deletingId, setDeletingId] = React.useState<string | null>(null);
 
   const rates = React.useMemo(() => {
     if (!service) return [];
-    return serviceRates
-      .filter((r) => r.serviceId === service.id)
-      .sort((a, b) => b.validFrom.localeCompare(a.validFrom));
-  }, [serviceRates, service]);
+    return [...service.rates].sort((a, b) => b.validFrom.localeCompare(a.validFrom));
+  }, [service]);
 
   React.useEffect(() => {
     if (!open) {
       setFormOpen(false);
       setEditingRate(null);
       setErrorMsg(null);
-      setFeedback(null);
     }
-  }, [open, service?.id]);
+  }, [open]);
 
-  if (!service) {
-    return null;
-  }
+  if (!service) return null;
 
-  const openAddForm = (baseRate?: ServiceRateSampleItem) => {
-    setErrorMsg(null);
-    setEditingRate(null);
-    const referenceRate = baseRate ?? rates[0];
-    const suggestedFrom = referenceRate?.validTo
-      ? addOneDayIsoDate(referenceRate.validTo)
+  const todayIso = getCurrentIsoDate();
+  const parsedAmount = Number(amountText.replace(/[.,\s]/g, ''));
+  const hasAmount = amountText.trim() !== '';
+  const validAmount = Number.isSafeInteger(parsedAmount) && parsedAmount >= 0;
+  const amountWords = hasAmount && validAmount ? formatVndInWords(parsedAmount) : '';
+
+  const openCreateForm = () => {
+    const latest = rates[0];
+    const nextStart = latest?.validTo
+      ? addOneDayIsoDate(latest.validTo)
       : getCurrentIsoDate();
-    setValidFrom(suggestedFrom);
+    setEditingRate(null);
+    setValidFrom(nextStart);
     setValidTo(null);
-    setAmountText(referenceRate ? String(referenceRate.amountVnd) : '100000');
+    setAmountText(latest ? String(latest.amountVnd) : '100000');
+    setErrorMsg(null);
     setFormOpen(true);
   };
 
-  const openEditForm = (rate: ServiceRateSampleItem) => {
-    setErrorMsg(null);
+  const openEditForm = (rate: ApiServiceRate) => {
+    if (rate.usedOnIssuedInvoice || !canManage) return;
     setEditingRate(rate);
     setValidFrom(rate.validFrom);
     setValidTo(rate.validTo);
     setAmountText(String(rate.amountVnd));
+    setErrorMsg(null);
     setFormOpen(true);
   };
 
-  const handleDeleteRate = (rate: ServiceRateSampleItem) => {
+  const handleSubmitRate = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (isSaving) return;
     setErrorMsg(null);
-    const result = deleteServiceRate(rate.id);
-    if (!result.ok) {
-      setErrorMsg(result.error);
+
+    if (!validFrom) {
+      setErrorMsg('Vui lòng chọn ngày bắt đầu hiệu lực.');
       return;
     }
-    setFeedback(
-      `Đã xóa mức giá hiệu lực ${formatIsoDateToDisplay(rate.validFrom)} – ${formatIsoDateToDisplay(rate.validTo)}.`,
-    );
-    if (editingRate?.id === rate.id) {
+    if (validTo && validTo < validFrom) {
+      setErrorMsg('Ngày hết hiệu lực phải lớn hơn hoặc bằng ngày bắt đầu.');
+      return;
+    }
+    if (!hasAmount || !validAmount) {
+      setErrorMsg('Đơn giá phải là số nguyên không âm.');
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      if (editingRate) {
+        await updateServiceRateApi(service.id, editingRate.id, {
+          validFrom,
+          validTo,
+          amountVnd: parsedAmount,
+        });
+        toast.add({
+          type: 'success',
+          title: 'Đã cập nhật mức giá dịch vụ',
+          description: service.name,
+        });
+      } else {
+        await createServiceRateApi(service.id, {
+          validFrom,
+          validTo,
+          amountVnd: parsedAmount,
+        });
+        toast.add({
+          type: 'success',
+          title: 'Đã thêm mức giá mới',
+          description: service.name,
+        });
+      }
       setFormOpen(false);
       setEditingRate(null);
+      onChanged();
+    } catch (error) {
+      setErrorMsg(
+        error instanceof Error ? error.message : 'Không lưu được mức giá dịch vụ.',
+      );
+    } finally {
+      setIsSaving(false);
     }
   };
 
-  const parsedAmount = Number(amountText.replace(/[.,\s]/g, ''));
-  const validAmount = Number.isSafeInteger(parsedAmount) && parsedAmount >= 0;
-  const amountWords =
-    validAmount && amountText.trim() !== '' ? formatVndInWords(parsedAmount) : '';
-
-  const handleSaveRate = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setErrorMsg(null);
-
-    if (!validAmount || amountText.trim() === '') {
-      setErrorMsg('Vui lòng nhập đơn giá hợp lệ (số nguyên >= 0 VNĐ).');
-      return;
-    }
-
-    if (editingRate) {
-      const result = updateServiceRate(editingRate.id, {
-        validFrom,
-        validTo,
-        amountVnd: parsedAmount,
+  const handleDeleteRate = async (rate: ApiServiceRate) => {
+    if (rate.usedOnIssuedInvoice || !canManage || deletingId) return;
+    setDeletingId(rate.id);
+    try {
+      await deleteServiceRateApi(service.id, rate.id);
+      toast.add({
+        type: 'info',
+        title: 'Đã xóa mức giá dịch vụ',
+        description: service.name,
       });
-      if (!result.ok) {
-        setErrorMsg(result.error);
-        return;
-      }
-      setFeedback(`Đã cập nhật mức giá ${formatVnd(result.data.amountVnd)}.`);
-      setFormOpen(false);
-      setEditingRate(null);
-      return;
+      onChanged();
+    } catch (error) {
+      toast.add({
+        type: 'error',
+        title: 'Không thể xóa mức giá',
+        description: error instanceof Error ? error.message : 'Vui lòng thử lại.',
+      });
+    } finally {
+      setDeletingId(null);
     }
-
-    const result = createServiceRate({
-      serviceId: service.id,
-      validFrom,
-      validTo,
-      amountVnd: parsedAmount,
-    });
-    if (!result.ok) {
-      setErrorMsg(result.error);
-      return;
-    }
-    setFeedback(`Đã thêm mức giá mới ${formatVnd(result.data.amountVnd)}.`);
-    setFormOpen(false);
   };
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full overflow-y-auto bg-card sm:max-w-2xl">
+      <SheetContent className="sm:max-w-xl">
         <SheetHeader className="border-b border-border pb-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
-            <SheetTitle className="text-base">{service.name}</SheetTitle>
-            <StatusIndicator
-              label={service.active ? 'Đang cung cấp' : 'Tạm ngừng'}
-              tone={service.active ? 'occupied' : 'neutral'}
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline">{service.code}</Badge>
+            <Badge variant="secondary">{BASIS_LABELS[service.billingBasis]}</Badge>
           </div>
+          <SheetTitle className="mt-1">{service.name}</SheetTitle>
           <SheetDescription>
-            Mã <span className="font-mono">{service.code}</span> ·{' '}
-            {BASIS_LABELS[service.billingBasis]} · Mức giá không được chồng khoảng thời hiệu và giá đã dùng trên hóa đơn là bất biến.
+            Lịch sử đơn giá theo thời hiệu. Mức giá đã lập hóa đơn sẽ được khóa tự động.
           </SheetDescription>
         </SheetHeader>
 
-        <div className="space-y-5 px-4 pb-4">
-          {feedback && (
-            <p
-              role="status"
-              className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-foreground"
-            >
-              {feedback}
+        <div className="flex-1 space-y-4 overflow-y-auto px-4 py-2">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm font-medium text-foreground">
+              Các mức giá ({rates.length})
             </p>
-          )}
-
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-foreground">
-                Lịch sử & thời hiệu mức giá ({rates.length})
-              </h3>
-              {!formOpen && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  onClick={() => openAddForm()}
-                >
-                  <Plus data-icon="inline-start" aria-hidden="true" />
-                  Thêm mức giá mới
-                </Button>
-              )}
-            </div>
-
-            {rates.length === 0 ? (
-              <p className="rounded-md border border-border p-4 text-sm text-muted-foreground">
-                Dịch vụ này chưa có mức giá theo thời hiệu.
-              </p>
-            ) : (
-              <Table aria-label="Bảng mức giá dịch vụ theo thời hiệu">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Hiệu lực từ</TableHead>
-                    <TableHead>Đến ngày</TableHead>
-                    <TableHead className="text-right">Đơn giá</TableHead>
-                    <TableHead>Trạng thái dùng</TableHead>
-                    <TableHead className="text-right">Thao tác</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {rates.map((rate) => (
-                    <TableRow key={rate.id}>
-                      <TableCell className="tabular-nums">
-                        {formatIsoDateToDisplay(rate.validFrom)}
-                      </TableCell>
-                      <TableCell className="text-muted-foreground tabular-nums">
-                        {formatIsoDateToDisplay(rate.validTo)}
-                      </TableCell>
-                      <TableCell className="text-right font-semibold text-foreground tabular-nums">
-                        {formatVnd(rate.amountVnd)}
-                      </TableCell>
-                      <TableCell>
-                        <StatusIndicator
-                          label={
-                            rate.usedOnIssuedInvoice
-                              ? 'Đã lên hóa đơn · Bất biến'
-                              : 'Chưa dùng'
-                          }
-                          tone={rate.usedOnIssuedInvoice ? 'occupied' : 'neutral'}
-                        />
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <DropdownMenuTrigger>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-xs"
-                            aria-label={`Thao tác mức giá ${rate.validFrom}`}
-                          >
-                            <MoreHorizontal />
-                          </Button>
-                          <DropdownMenu>
-                            <DropdownMenuGroup>
-                              <DropdownMenuLabel>
-                                {formatVnd(rate.amountVnd)}
-                              </DropdownMenuLabel>
-                              <DropdownMenuItem
-                                textValue="Tạo phiên bản tiếp theo"
-                                onAction={() => openAddForm(rate)}
-                              >
-                                <Plus />
-                                Tạo phiên bản thời hiệu mới
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                textValue="Sửa mức giá"
-                                isDisabled={rate.usedOnIssuedInvoice}
-                                onAction={() => openEditForm(rate)}
-                              >
-                                {rate.usedOnIssuedInvoice ? <Lock /> : <Pencil />}
-                                {rate.usedOnIssuedInvoice
-                                  ? 'Đã lên HĐ (bất biến)'
-                                  : 'Sửa mức giá'}
-                              </DropdownMenuItem>
-                            </DropdownMenuGroup>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuGroup>
-                              <DropdownMenuItem
-                                textValue="Xóa mức giá"
-                                variant="destructive"
-                                isDisabled={rate.usedOnIssuedInvoice}
-                                onAction={() => handleDeleteRate(rate)}
-                              >
-                                <Trash2 />
-                                Xóa mức giá
-                              </DropdownMenuItem>
-                            </DropdownMenuGroup>
-                          </DropdownMenu>
-                        </DropdownMenuTrigger>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+            {canManage && !formOpen && (
+              <Button type="button" size="sm" variant="outline" onClick={openCreateForm}>
+                <Plus data-icon="inline-start" aria-hidden="true" />
+                Thêm mức giá
+              </Button>
             )}
           </div>
 
           {formOpen && (
             <form
-              onSubmit={handleSaveRate}
-              className="space-y-4 rounded-lg border border-border bg-muted/20 p-4"
+              onSubmit={handleSubmitRate}
+              className="space-y-4 rounded-xl border border-border bg-muted/20 p-4"
             >
-              <div className="text-sm font-semibold text-foreground">
-                {editingRate ? 'Điều chỉnh mức giá chưa sử dụng' : 'Thêm mức giá theo thời hiệu mới'}
-              </div>
+              <p className="text-sm font-semibold text-foreground">
+                {editingRate ? 'Chỉnh sửa mức giá' : 'Thêm mức giá theo thời hiệu mới'}
+              </p>
+
               <FieldSet>
-                <FieldGroup className="gap-3">
-                  <div className="grid items-start gap-3 sm:grid-cols-2">
+                <FieldGroup>
+                  <div className="grid gap-3 sm:grid-cols-2">
                     <Field>
-                      <FieldLabel htmlFor="sr-from">Hiệu lực từ ngày *</FieldLabel>
+                      <FieldLabel htmlFor="rate-valid-from">Hiệu lực từ</FieldLabel>
                       <DatePicker
-                        id="sr-from"
+                        id="rate-valid-from"
                         value={validFrom}
-                        onChange={(next) => {
-                          if (next) setValidFrom(next);
-                        }}
+                        onChange={(next) => setValidFrom(next ?? '')}
                       />
                     </Field>
                     <Field>
-                      <FieldLabel htmlFor="sr-to">Đến ngày (tùy chọn)</FieldLabel>
+                      <FieldLabel htmlFor="rate-valid-to">Đến ngày (tùy chọn)</FieldLabel>
                       <DatePicker
-                        id="sr-to"
-                        value={validTo}
+                        id="rate-valid-to"
+                        value={validTo ?? ''}
+                        onChange={(next) => setValidTo(next || null)}
                         placeholder="Không giới hạn"
                         clearable
-                        onChange={setValidTo}
                       />
                     </Field>
                   </div>
 
                   <Field>
-                    <FieldLabel htmlFor="sr-amount">Đơn giá (VNĐ) *</FieldLabel>
+                    <FieldLabel htmlFor="rate-amount">Đơn giá (VNĐ)</FieldLabel>
                     <Input
-                      id="sr-amount"
-                      type="number"
-                      min="0"
-                      step="1000"
-                      placeholder="100000"
+                      id="rate-amount"
+                      inputMode="numeric"
                       value={amountText}
-                      onChange={(e) => setAmountText(e.target.value)}
-                      className="bg-card tabular-nums"
+                      onChange={(event) => setAmountText(event.target.value)}
+                      required
                     />
-                    {validAmount && amountText.trim() !== '' && (
-                      <FieldDescription className="space-y-0.5 tabular-nums">
-                        <span className="block font-medium text-foreground">
-                          {formatVnd(parsedAmount)}
-                        </span>
-                        {amountWords && (
-                          <span className="block text-muted-foreground">
-                            Bằng chữ: {amountWords}
-                          </span>
-                        )}
+                    {hasAmount && validAmount && (
+                      <FieldDescription>
+                        {formatVnd(parsedAmount)}
+                        {amountWords ? ` (${amountWords})` : ''}
                       </FieldDescription>
                     )}
                   </Field>
                 </FieldGroup>
               </FieldSet>
 
-              {errorMsg && <FieldError>{errorMsg}</FieldError>}
+              {errorMsg && (
+                <Alert variant="destructive">
+                  <AlertCircle aria-hidden="true" />
+                  <AlertDescription>{errorMsg}</AlertDescription>
+                </Alert>
+              )}
 
               <div className="flex justify-end gap-2">
                 <Button
                   type="button"
-                  size="sm"
                   variant="outline"
+                  size="sm"
+                  isDisabled={isSaving}
                   onClick={() => {
                     setFormOpen(false);
                     setEditingRate(null);
@@ -400,23 +311,124 @@ export function ServiceRatesSheet({
                 >
                   Hủy
                 </Button>
-                <Button type="submit" size="sm">
+                <Button type="submit" size="sm" isDisabled={isSaving}>
+                  {isSaving && <Spinner data-icon="inline-start" aria-hidden="true" />}
                   {editingRate ? 'Lưu mức giá' : 'Thêm mức giá'}
                 </Button>
               </div>
             </form>
           )}
 
-          {!formOpen && errorMsg && <FieldError>{errorMsg}</FieldError>}
+          <div className="overflow-x-auto rounded-lg border border-border">
+            <Table>
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead>Thời hiệu</TableHead>
+                  <TableHead className="text-right">Đơn giá</TableHead>
+                  <TableHead>Trạng thái</TableHead>
+                  {canManage && <TableHead className="w-10 text-right" />}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rates.map((rate) => {
+                  const isFuture = rate.validFrom > todayIso;
+                  const isExpired = rate.validTo !== null && rate.validTo < todayIso;
+                  const tone = isFuture
+                    ? 'reserved'
+                    : isExpired
+                      ? 'neutral'
+                      : 'occupied';
+                  const label = isFuture
+                    ? 'Sắp áp dụng'
+                    : isExpired
+                      ? 'Hết hiệu lực'
+                      : 'Đang áp dụng';
+
+                  return (
+                    <TableRow key={rate.id}>
+                      <TableCell className="tabular-nums">
+                        <div className="flex items-center gap-1.5">
+                          <span>
+                            {formatIsoDateToDisplay(rate.validFrom)} →{' '}
+                            {rate.validTo ? formatIsoDateToDisplay(rate.validTo) : '∞'}
+                          </span>
+                          {rate.usedOnIssuedInvoice && (
+                            <Lock
+                              className="size-3.5 text-muted-foreground"
+                              aria-label="Đã dùng trên hóa đơn"
+                            />
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right font-medium tabular-nums">
+                        {formatVnd(rate.amountVnd)}
+                      </TableCell>
+                      <TableCell>
+                        <StatusIndicator label={label} tone={tone} />
+                      </TableCell>
+                      {canManage && (
+                        <TableCell className="text-right">
+                          {rate.usedOnIssuedInvoice ? (
+                            <span className="text-xs text-muted-foreground">Đã khóa</span>
+                          ) : (
+                            <DropdownMenuTrigger>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-xs"
+                                isDisabled={deletingId === rate.id}
+                                aria-label="Thao tác mức giá"
+                              >
+                                {deletingId === rate.id ? (
+                                  <Spinner aria-hidden="true" />
+                                ) : (
+                                  <MoreHorizontal aria-hidden="true" />
+                                )}
+                              </Button>
+                              <DropdownMenu>
+                                <DropdownMenuItem onAction={() => openEditForm(rate)}>
+                                  <Pencil aria-hidden="true" />
+                                  Chỉnh sửa
+                                </DropdownMenuItem>
+                                {rates.length > 1 && (
+                                  <>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem
+                                      variant="destructive"
+                                      onAction={() => void handleDeleteRate(rate)}
+                                    >
+                                      <Trash2 aria-hidden="true" />
+                                      Xóa mức giá
+                                    </DropdownMenuItem>
+                                  </>
+                                )}
+                              </DropdownMenu>
+                            </DropdownMenuTrigger>
+                          )}
+                        </TableCell>
+                      )}
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+          {errorMsg && !formOpen && <FieldError>{errorMsg}</FieldError>}
         </div>
 
-        <SheetFooter className="border-t border-border bg-card px-4 py-3">
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-            Đóng
-          </Button>
+        <SheetFooter className="border-t border-border pt-4">
+          <div className="flex w-full justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => onOpenChange(false)}
+            >
+              Đóng
+            </Button>
+          </div>
         </SheetFooter>
       </SheetContent>
     </Sheet>
   );
 }
-

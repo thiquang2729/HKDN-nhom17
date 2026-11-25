@@ -61,12 +61,14 @@ export function permissions(role: string): string[] {
           'notices.read',
           'notices.manage',
           'jobs.read',
+          'settings.read',
         ]
       : []),
     ...(role === 'landlord'
       ? [
           'membership.manage',
           'contract.manage',
+          'settings.manage',
           // Person B — Admin-only permissions (docs/ROLES.md)
           'pricing.manage',
           'payments.excess.resolve',

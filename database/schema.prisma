@@ -24,7 +24,12 @@ model Organization {
   id String @id @default(uuid()) @db.Char(36)
   name String @db.VarChar(160)
   address String @db.VarChar(500)
+  timezone String @default("Asia/Ho_Chi_Minh") @db.VarChar(64)
+  billingCloseDay Int @default(25)
+  dueDays Int @default(5)
+  updatedAt DateTime @default(now()) @updatedAt
   memberships Membership[]
+  floors Floor[]
   rooms Room[]
   residents Resident[]
   tariffPlans TariffPlan[]
@@ -38,6 +43,18 @@ model Organization {
   tickets Ticket[]
   notices Notice[]
   outboxJobs OutboxJob[]
+}
+model Floor {
+  id String @id @default(uuid()) @db.Char(36)
+  tenantId String @db.Char(36)
+  name String @db.VarChar(80)
+  sortOrder Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  tenant Organization @relation(fields:[tenantId], references:[id], onDelete: Cascade)
+  @@unique([tenantId, sortOrder])
+  @@unique([tenantId, name])
+  @@index([tenantId, sortOrder])
 }
 model Membership {
   id String @id @default(uuid()) @db.Char(36)

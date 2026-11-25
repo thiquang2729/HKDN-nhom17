@@ -1,6 +1,17 @@
 import * as React from 'react';
-import { Building2, Pencil, Plus, RotateCcw, Tags, Trash2 } from 'lucide-react';
+import {
+  AlertCircle,
+  Building2,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Tags,
+  Trash2,
+} from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -11,16 +22,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
+  DropdownMenu,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
   Field,
   FieldDescription,
@@ -37,7 +47,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Separator } from '@/components/ui/separator';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Spinner } from '@/components/ui/spinner';
 import {
   Table,
   TableBody,
@@ -47,20 +58,22 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
+import { toast } from '@/components/ui/toast';
 import { FloorDialog } from '@/features/admin/components/floor-dialog';
-import { InlineActionFeedback } from '@/features/admin/components/inline-action-feedback';
 import { PricingManagementPanel } from '@/features/admin/components/pricing-management-panel';
-import { SampleDataNotice } from '@/features/admin/components/sample-data-notice';
 import { StatusIndicator } from '@/features/admin/components/status-indicator';
-import { useAdminSampleStore } from '@/features/admin/data/admin-sample-store';
-import type { FloorSampleItem } from '@/features/admin/data/sample-portal-data';
-import { cn } from '@/lib/utils';
+import {
+  type ApiFloorItem,
+  type ApiPropertySettings,
+  type ApiServiceItem,
+  type ApiTariffPlan,
+  deleteFloorApi,
+  fetchFloorsApi,
+  fetchPropertySettingsApi,
+  fetchServicesApi,
+  fetchTariffPlansApi,
+  updatePropertySettingsApi,
+} from '@/features/admin/lib/settings-api';
 
 type SettingsTabKey = 'facility' | 'pricing';
 
@@ -71,7 +84,10 @@ const TIMEZONE_OPTIONS: readonly { value: string; label: string }[] = [
   { value: 'UTC', label: 'UTC (GMT+0)' },
 ];
 
-function formatSampleSchedulePreview(closeDayText: string, dueDaysText: string): string | null {
+function formatSampleSchedulePreview(
+  closeDayText: string,
+  dueDaysText: string,
+): string | null {
   const closeDay = Number.parseInt(closeDayText.trim(), 10);
   const dueDays = Number.parseInt(dueDaysText.trim(), 10);
   if (
@@ -79,7 +95,8 @@ function formatSampleSchedulePreview(closeDayText: string, dueDaysText: string):
     closeDay < 1 ||
     closeDay > 28 ||
     !Number.isSafeInteger(dueDays) ||
-    dueDays < 0
+    dueDays < 0 ||
+    dueDays > 60
   ) {
     return null;
   }
@@ -91,41 +108,69 @@ function formatSampleSchedulePreview(closeDayText: string, dueDaysText: string):
 }
 
 export function SettingsPage() {
-  const {
-    propertySettings,
-    floors,
-    tariffPlans,
-    services,
-    updatePropertySettings,
-    deleteFloor,
-  } = useAdminSampleStore();
-
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab: SettingsTabKey =
     searchParams.get('tab') === 'pricing' ? 'pricing' : 'facility';
 
-  const [feedbackMessage, setFeedbackMessage] = React.useState<string | null>(null);
+  const [propertySettings, setPropertySettings] =
+    React.useState<ApiPropertySettings | null>(null);
+  const [floors, setFloors] = React.useState<ApiFloorItem[]>([]);
+  const [tariffPlans, setTariffPlans] = React.useState<ApiTariffPlan[]>([]);
+  const [services, setServices] = React.useState<ApiServiceItem[]>([]);
+  const [canManageSettings, setCanManageSettings] = React.useState(false);
+  const [canManagePricing, setCanManagePricing] = React.useState(false);
 
-  // Form state for Singleton property_settings (A01)
-  const [name, setName] = React.useState(propertySettings.name);
-  const [address, setAddress] = React.useState(propertySettings.address);
-  const [timezone, setTimezone] = React.useState(propertySettings.timezone);
-  const [billingCloseDayText, setBillingCloseDayText] = React.useState(
-    String(propertySettings.billingCloseDay),
-  );
-  const [dueDaysText, setDueDaysText] = React.useState(
-    String(propertySettings.dueDays),
-  );
+  const [isLoading, setIsLoading] = React.useState(true);
+  const [isRefreshing, setIsRefreshing] = React.useState(false);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+
+  const [name, setName] = React.useState('');
+  const [address, setAddress] = React.useState('');
+  const [timezone, setTimezone] = React.useState('Asia/Ho_Chi_Minh');
+  const [billingCloseDayText, setBillingCloseDayText] = React.useState('25');
+  const [dueDaysText, setDueDaysText] = React.useState('5');
   const [propertyFormError, setPropertyFormError] = React.useState<string | null>(null);
+  const [isSavingProperty, setIsSavingProperty] = React.useState(false);
 
-  // Floor dialog & confirm alert state
   const [floorDialogOpen, setFloorDialogOpen] = React.useState(false);
   const [editingFloorId, setEditingFloorId] = React.useState<string | null>(null);
-  const [confirmDeleteFloor, setConfirmDeleteFloor] = React.useState<FloorSampleItem | null>(
+  const [confirmDeleteFloor, setConfirmDeleteFloor] = React.useState<ApiFloorItem | null>(
     null,
   );
+  const [isDeletingFloor, setIsDeletingFloor] = React.useState(false);
+
+  const loadAll = React.useCallback(async (showSpinner = false) => {
+    if (showSpinner) setIsRefreshing(true);
+    setLoadError(null);
+    try {
+      const [propRes, floorsRes, tariffsRes, servicesRes] = await Promise.all([
+        fetchPropertySettingsApi(),
+        fetchFloorsApi(),
+        fetchTariffPlansApi(),
+        fetchServicesApi(),
+      ]);
+      setPropertySettings(propRes.settings);
+      setCanManageSettings(propRes.canManage);
+      setFloors(floorsRes.floors);
+      setTariffPlans(tariffsRes.plans);
+      setCanManagePricing(tariffsRes.canManage);
+      setServices(servicesRes.services);
+    } catch (error) {
+      setLoadError(
+        error instanceof Error ? error.message : 'Không tải được cấu hình cơ sở.',
+      );
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
+  }, []);
 
   React.useEffect(() => {
+    void loadAll(false);
+  }, [loadAll]);
+
+  React.useEffect(() => {
+    if (!propertySettings) return;
     setName(propertySettings.name);
     setAddress(propertySettings.address);
     setTimezone(propertySettings.timezone);
@@ -149,24 +194,24 @@ export function SettingsPage() {
   );
 
   const isPropertyDirty =
-    name !== propertySettings.name ||
-    address !== propertySettings.address ||
-    timezone !== propertySettings.timezone ||
-    billingCloseDayText !== String(propertySettings.billingCloseDay) ||
-    dueDaysText !== String(propertySettings.dueDays);
+    propertySettings !== null &&
+    (name !== propertySettings.name ||
+      address !== propertySettings.address ||
+      timezone !== propertySettings.timezone ||
+      billingCloseDayText !== String(propertySettings.billingCloseDay) ||
+      dueDaysText !== String(propertySettings.dueDays));
 
   const schedulePreview = formatSampleSchedulePreview(billingCloseDayText, dueDaysText);
 
   const handleTabChange = (nextTab: string) => {
-    if (nextTab !== 'facility' && nextTab !== 'pricing') {
-      return;
-    }
+    if (nextTab !== 'facility' && nextTab !== 'pricing') return;
     setSearchParams(nextTab === 'pricing' ? { tab: 'pricing' } : {}, {
       replace: true,
     });
   };
 
   const handleResetPropertyForm = () => {
+    if (!propertySettings) return;
     setName(propertySettings.name);
     setAddress(propertySettings.address);
     setTimezone(propertySettings.timezone);
@@ -175,134 +220,230 @@ export function SettingsPage() {
     setPropertyFormError(null);
   };
 
-  const handleSavePropertySettings = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSavePropertySettings = async (
+    event: React.FormEvent<HTMLFormElement>,
+  ) => {
     event.preventDefault();
+    if (!canManageSettings || isSavingProperty) return;
     setPropertyFormError(null);
 
     const parsedCloseDay = Number.parseInt(billingCloseDayText.trim(), 10);
     const parsedDueDays = Number.parseInt(dueDaysText.trim(), 10);
 
-    if (!Number.isSafeInteger(parsedCloseDay)) {
+    if (!Number.isSafeInteger(parsedCloseDay) || parsedCloseDay < 1 || parsedCloseDay > 28) {
       setPropertyFormError('Ngày chốt kỳ hàng tháng phải là số nguyên từ 1 đến 28.');
       return;
     }
-    if (!Number.isSafeInteger(parsedDueDays)) {
-      setPropertyFormError('Số ngày hạn thanh toán phải là số nguyên không âm.');
+    if (!Number.isSafeInteger(parsedDueDays) || parsedDueDays < 0 || parsedDueDays > 60) {
+      setPropertyFormError('Số ngày hạn thanh toán phải từ 0 đến 60.');
       return;
     }
 
-    const result = updatePropertySettings({
-      name,
-      address,
-      timezone,
-      billingCloseDay: parsedCloseDay,
-      dueDays: parsedDueDays,
-    });
-
-    if (!result.ok) {
-      setPropertyFormError(result.error);
-      return;
+    setIsSavingProperty(true);
+    try {
+      const updated = await updatePropertySettingsApi({
+        name: name.trim(),
+        address: address.trim(),
+        timezone,
+        billingCloseDay: parsedCloseDay,
+        dueDays: parsedDueDays,
+      });
+      setPropertySettings(updated);
+      toast.add({
+        type: 'success',
+        title: 'Đã lưu cấu hình cơ sở',
+        description: updated.name,
+      });
+    } catch (error) {
+      setPropertyFormError(
+        error instanceof Error ? error.message : 'Không lưu được cấu hình cơ sở.',
+      );
+    } finally {
+      setIsSavingProperty(false);
     }
-
-    setFeedbackMessage(
-      `Đã lưu cấu hình cơ sở "${result.data.name}" (chốt kỳ ngày ${result.data.billingCloseDay}, hạn thanh toán +${result.data.dueDays} ngày).`,
-    );
   };
 
-  const handleConfirmDeleteFloor = () => {
-    if (!confirmDeleteFloor) return;
-    const result = deleteFloor(confirmDeleteFloor.id);
-    setFeedbackMessage(
-      result.ok
-        ? `Đã xóa tầng "${confirmDeleteFloor.name}" khỏi danh sách tầng.`
-        : result.error,
-    );
-    setConfirmDeleteFloor(null);
+  const handleConfirmDeleteFloor = async () => {
+    if (!confirmDeleteFloor || isDeletingFloor) return;
+    const target = confirmDeleteFloor;
+    setIsDeletingFloor(true);
+    try {
+      await deleteFloorApi(target.id);
+      toast.add({
+        type: 'info',
+        title: 'Đã xóa tầng',
+        description: target.name,
+      });
+      setConfirmDeleteFloor(null);
+      await loadAll(false);
+    } catch (error) {
+      toast.add({
+        type: 'error',
+        title: 'Không thể xóa tầng',
+        description: error instanceof Error ? error.message : 'Vui lòng thử lại.',
+      });
+      setConfirmDeleteFloor(null);
+    } finally {
+      setIsDeletingFloor(false);
+    }
   };
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
+        <div className="flex flex-wrap items-center gap-2.5">
           <h2 className="text-xl font-semibold tracking-tight text-foreground">
-            Cấu hình cơ sở · {propertySettings.name}
+            Cấu hình cơ sở
           </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Quản trị tòa nhà duy nhất, danh sách tầng (A01) và biểu giá điện nước, dịch vụ định kỳ (B05).
-          </p>
+          {!isLoading && !canManageSettings && (
+            <Badge variant="outline">Chỉ xem</Badge>
+          )}
         </div>
-        <p className="text-xs text-muted-foreground tabular-nums">
-          Cơ sở #1 · {sortedFloors.length} tầng · {totalRoomsOnFloors} phòng
-        </p>
+
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          isDisabled={isRefreshing}
+          onClick={() => void loadAll(true)}
+        >
+          {isRefreshing ? (
+            <Spinner data-icon="inline-start" aria-hidden="true" />
+          ) : (
+            <RefreshCw data-icon="inline-start" aria-hidden="true" />
+          )}
+          Làm mới
+        </Button>
       </div>
 
-      <SampleDataNotice context="A01 / B05 · Cấu hình cơ sở & đơn giá dịch vụ" />
+      {loadError && (
+        <Alert variant="destructive">
+          <AlertCircle aria-hidden="true" />
+          <AlertTitle>Không tải được cấu hình cơ sở</AlertTitle>
+          <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-2">
+            <span>{loadError}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => void loadAll(true)}
+            >
+              Thử lại
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {isLoading ? (
+        <div className="grid grid-cols-2 divide-x divide-y divide-border rounded-xl border border-border bg-card sm:grid-cols-4 sm:divide-y-0">
+          {Array.from({ length: 4 }).map((_, idx) => (
+            <div key={idx} className="space-y-2 p-4">
+              <Skeleton className="h-3.5 w-24" />
+              <Skeleton className="h-7 w-16" />
+              <Skeleton className="h-3 w-28" />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 divide-x divide-y divide-border rounded-xl border border-border bg-card sm:grid-cols-4 sm:divide-y-0">
+          <div className="p-4">
+            <p className="text-xs font-medium text-muted-foreground">Cơ sở hiện hành</p>
+            <p className="mt-1 truncate text-base font-semibold text-foreground">
+              {propertySettings?.name ?? '—'}
+            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {propertySettings?.timezone ?? 'Asia/Ho_Chi_Minh'}
+            </p>
+          </div>
+          <div className="p-4">
+            <p className="text-xs font-medium text-muted-foreground">Lịch chốt kỳ</p>
+            <p className="mt-1 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
+              Ngày {propertySettings?.billingCloseDay ?? 25}
+            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+              Hạn nộp +{propertySettings?.dueDays ?? 5} ngày
+            </p>
+          </div>
+          <div className="p-4">
+            <p className="text-xs font-medium text-muted-foreground">Số tầng / phòng</p>
+            <p className="mt-1 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
+              {sortedFloors.length} tầng
+            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+              {totalRoomsOnFloors} phòng đang hoạt động
+            </p>
+          </div>
+          <div className="p-4">
+            <p className="text-xs font-medium text-muted-foreground">Biểu giá &amp; dịch vụ</p>
+            <p className="mt-1 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
+              {tariffPlans.length} / {services.length}
+            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Biểu giá điện nước / dịch vụ
+            </p>
+          </div>
+        </div>
+      )}
 
       <Tabs value={activeTab} onValueChange={handleTabChange}>
-        <TabsList aria-label="Phân mục cấu hình cơ sở">
+        <TabsList variant="line">
           <TabsTrigger value="facility">
-            <Building2 aria-hidden="true" />
-            <span>Thông tin cơ sở & Tầng</span>
+            <Building2 className="size-4" aria-hidden="true" />
+            Thông tin cơ sở &amp; tầng
           </TabsTrigger>
           <TabsTrigger value="pricing">
-            <Tags aria-hidden="true" />
-            <span>
-              Đơn giá & dịch vụ ({tariffPlans.length} biểu giá · {services.length} dịch vụ)
-            </span>
+            <Tags className="size-4" aria-hidden="true" />
+            Biểu giá &amp; dịch vụ
           </TabsTrigger>
         </TabsList>
 
-        <InlineActionFeedback
-          message={feedbackMessage}
-          onDismiss={() => setFeedbackMessage(null)}
-        />
-
-        <TabsContent value="facility">
-          <div className="grid items-start gap-6 xl:grid-cols-12">
-            <Card className="gap-0 py-0 shadow-none xl:col-span-7">
-              <CardHeader className="border-b border-border py-4">
-                <CardTitle className="text-base">
-                  Thông tin tòa nhà & chu kỳ thu phí
+        <TabsContent value="facility" className="mt-4 space-y-5">
+          <form onSubmit={handleSavePropertySettings}>
+            <Card className="gap-0 py-0">
+              <CardHeader className="border-b border-border px-5 py-3.5 [.border-b]:pb-3.5">
+                <CardTitle className="text-sm font-semibold text-foreground">
+                  Thông tin cơ sở &amp; lịch chốt hóa đơn
                 </CardTitle>
-                <CardDescription>
-                  Thiết lập duy nhất (Singleton id = 1) dùng chung cho hợp đồng và hóa đơn.
-                </CardDescription>
-                <CardAction className="text-xs text-muted-foreground tabular-nums">
-                  Cập nhật: {propertySettings.updatedAt}
-                </CardAction>
               </CardHeader>
 
-              <form onSubmit={handleSavePropertySettings}>
-                <CardContent className="space-y-5 py-5">
+              <CardContent className="p-5">
+                {isLoading ? (
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Skeleton className="h-14 w-full" />
+                    <Skeleton className="h-14 w-full" />
+                    <Skeleton className="h-14 w-full" />
+                    <Skeleton className="h-14 w-full" />
+                  </div>
+                ) : (
                   <FieldSet>
                     <FieldGroup>
                       <div className="grid gap-4 sm:grid-cols-2">
                         <Field>
-                          <FieldLabel htmlFor="property-name">
-                            Tên cơ sở / tòa nhà *
-                          </FieldLabel>
+                          <FieldLabel htmlFor="property-name">Tên cơ sở</FieldLabel>
                           <Input
                             id="property-name"
                             value={name}
+                            disabled={!canManageSettings}
                             onChange={(event) => setName(event.target.value)}
-                            placeholder="HKDN Central"
-                            maxLength={120}
+                            maxLength={160}
                             required
                           />
                         </Field>
 
                         <Field>
-                          <FieldLabel htmlFor="property-timezone">
-                            Múi giờ hệ thống *
-                          </FieldLabel>
-                          <Select value={timezone} onValueChange={setTimezone}>
-                            <SelectTrigger id="property-timezone">
-                              <SelectValue placeholder="Chọn múi giờ" />
+                          <FieldLabel htmlFor="property-timezone">Múi giờ</FieldLabel>
+                          <Select
+                            value={timezone}
+                            disabled={!canManageSettings}
+                            onValueChange={setTimezone}
+                          >
+                            <SelectTrigger id="property-timezone" className="w-full">
+                              <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                              {TIMEZONE_OPTIONS.map((option) => (
-                                <SelectItem key={option.value} value={option.value}>
-                                  {option.label}
+                              {TIMEZONE_OPTIONS.map((opt) => (
+                                <SelectItem key={opt.value} value={opt.value}>
+                                  {opt.label}
                                 </SelectItem>
                               ))}
                             </SelectContent>
@@ -311,262 +452,265 @@ export function SettingsPage() {
                       </div>
 
                       <Field>
-                        <FieldLabel htmlFor="property-address">
-                          Địa chỉ cơ sở *
-                        </FieldLabel>
+                        <FieldLabel htmlFor="property-address">Địa chỉ</FieldLabel>
                         <Input
                           id="property-address"
                           value={address}
+                          disabled={!canManageSettings}
                           onChange={(event) => setAddress(event.target.value)}
-                          placeholder="Số nhà, đường, phường/xã, quận/huyện, tỉnh/thành phố"
-                          maxLength={250}
+                          maxLength={500}
                           required
                         />
-                        <FieldDescription>
-                          Dùng cho tiêu đề hóa đơn PDF, hợp đồng thuê và xuất khai báo tạm trú.
-                        </FieldDescription>
                       </Field>
-                    </FieldGroup>
-                  </FieldSet>
 
-                  <Separator />
-
-                  <FieldSet>
-                    <FieldGroup>
                       <div className="grid gap-4 sm:grid-cols-2">
                         <Field>
                           <FieldLabel htmlFor="property-close-day">
-                            Ngày chốt kỳ hàng tháng (1–28) *
+                            Ngày chốt kỳ hàng tháng (1–28)
                           </FieldLabel>
                           <Input
                             id="property-close-day"
                             type="number"
                             min={1}
                             max={28}
-                            step={1}
                             value={billingCloseDayText}
-                            onChange={(event) => setBillingCloseDayText(event.target.value)}
-                            className="tabular-nums"
+                            disabled={!canManageSettings}
+                            onChange={(event) =>
+                              setBillingCloseDayText(event.target.value)
+                            }
                             required
                           />
-                          <FieldDescription>
-                            Giới hạn 1–28 để áp dụng đồng nhất cả tháng 2.
-                          </FieldDescription>
                         </Field>
 
                         <Field>
                           <FieldLabel htmlFor="property-due-days">
-                            Số ngày hạn thanh toán (due_days) *
+                            Số ngày hạn thanh toán
                           </FieldLabel>
                           <Input
                             id="property-due-days"
                             type="number"
                             min={0}
-                            max={90}
-                            step={1}
+                            max={60}
                             value={dueDaysText}
+                            disabled={!canManageSettings}
                             onChange={(event) => setDueDaysText(event.target.value)}
-                            className="tabular-nums"
                             required
                           />
-                          <FieldDescription className="tabular-nums">
-                            {schedulePreview ?? 'Số ngày cộng thêm sau ngày phát hành.'}
-                          </FieldDescription>
+                          {schedulePreview && (
+                            <FieldDescription>{schedulePreview}</FieldDescription>
+                          )}
                         </Field>
                       </div>
+
+                      {propertyFormError && <FieldError>{propertyFormError}</FieldError>}
                     </FieldGroup>
                   </FieldSet>
+                )}
+              </CardContent>
 
-                  {propertyFormError && <FieldError>{propertyFormError}</FieldError>}
-                </CardContent>
-
-                <CardFooter className="justify-between gap-3 border-t border-border py-4">
-                  <StatusIndicator
-                    label={isPropertyDirty ? 'Có thay đổi chưa lưu' : 'Đã đồng bộ cấu hình'}
-                    tone={isPropertyDirty ? 'expiring' : 'occupied'}
-                  />
-                  <div className="flex items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      isDisabled={!isPropertyDirty}
-                      onClick={handleResetPropertyForm}
-                    >
-                      <RotateCcw data-icon="inline-start" aria-hidden="true" />
-                      Khôi phục
-                    </Button>
-                    <Button type="submit" size="sm">
-                      Lưu cấu hình cơ sở
-                    </Button>
-                  </div>
-                </CardFooter>
-              </form>
-            </Card>
-
-            <Card className="gap-0 py-0 shadow-none xl:col-span-5">
-              <CardHeader className="border-b border-border py-4">
-                <CardTitle className="text-base">Danh sách tầng</CardTitle>
-                <CardDescription className="tabular-nums">
-                  {sortedFloors.length} tầng · {totalRoomsOnFloors} phòng đang quản lý
-                </CardDescription>
-                <CardAction>
+              {canManageSettings && (
+                <CardFooter className="flex justify-end gap-2 border-t border-border px-5 py-3.5 [.border-t]:pt-3.5">
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => {
-                      setEditingFloorId(null);
-                      setFloorDialogOpen(true);
-                    }}
+                    isDisabled={!isPropertyDirty || isSavingProperty}
+                    onClick={handleResetPropertyForm}
                   >
-                    <Plus data-icon="inline-start" aria-hidden="true" />
-                    Thêm tầng
+                    <RotateCcw data-icon="inline-start" aria-hidden="true" />
+                    Hoàn tác
                   </Button>
-                </CardAction>
-              </CardHeader>
-
-              <CardContent className="px-0 pt-0">
-                <TooltipProvider>
-                  <Table aria-label="Bảng danh sách tầng của cơ sở">
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead className="px-5">Thứ tự</TableHead>
-                        <TableHead>Tên tầng</TableHead>
-                        <TableHead className="text-right">Phòng</TableHead>
-                        <TableHead className="px-5 text-right">Thao tác</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {sortedFloors.length === 0 ? (
-                        <TableRow>
-                          <TableCell
-                            colSpan={4}
-                            className="px-5 py-8 text-center text-sm text-muted-foreground"
-                          >
-                            Chưa có tầng nào được cấu hình.
-                          </TableCell>
-                        </TableRow>
-                      ) : (
-                        sortedFloors.map((floor) => {
-                          const hasRooms = floor.roomCount > 0;
-                          return (
-                            <TableRow key={floor.id}>
-                              <TableCell className="px-5 py-3 font-mono text-xs text-muted-foreground tabular-nums">
-                                #{floor.sortOrder}
-                              </TableCell>
-                              <TableCell className="py-3">
-                                <div className="font-medium text-foreground">{floor.name}</div>
-                                <div className="mt-0.5 text-xs text-muted-foreground">
-                                  {hasRooms ? 'Đang có phòng sử dụng' : 'Tầng trống · Có thể xóa'}
-                                </div>
-                              </TableCell>
-                              <TableCell className="py-3 text-right font-medium text-foreground tabular-nums">
-                                {floor.roomCount}
-                              </TableCell>
-                              <TableCell className="px-5 py-3 text-right">
-                                <div className="inline-flex items-center justify-end gap-1">
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <span className="inline-flex">
-                                        <Button
-                                          type="button"
-                                          variant="ghost"
-                                          size="icon-xs"
-                                          aria-label={`Sửa ${floor.name}`}
-                                          onClick={() => {
-                                            setEditingFloorId(floor.id);
-                                            setFloorDialogOpen(true);
-                                          }}
-                                        >
-                                          <Pencil aria-hidden="true" />
-                                        </Button>
-                                      </span>
-                                    </TooltipTrigger>
-                                    <TooltipContent>Sửa tên & thứ tự tầng</TooltipContent>
-                                  </Tooltip>
-
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <span className="inline-flex">
-                                        <Button
-                                          type="button"
-                                          variant="ghost"
-                                          size="icon-xs"
-                                          isDisabled={hasRooms}
-                                          aria-label={`Xóa ${floor.name}`}
-                                          className={cn(
-                                            !hasRooms &&
-                                              'text-[var(--status-overdue)] hover:bg-destructive/10 hover:text-[var(--status-overdue)]',
-                                          )}
-                                          onClick={() => setConfirmDeleteFloor(floor)}
-                                        >
-                                          <Trash2 aria-hidden="true" />
-                                        </Button>
-                                      </span>
-                                    </TooltipTrigger>
-                                    <TooltipContent>
-                                      {hasRooms
-                                        ? `Khóa xóa vì đang có ${floor.roomCount} phòng tham chiếu`
-                                        : 'Xóa tầng trống'}
-                                    </TooltipContent>
-                                  </Tooltip>
-                                </div>
-                              </TableCell>
-                            </TableRow>
-                          );
-                        })
-                      )}
-                    </TableBody>
-                  </Table>
-                </TooltipProvider>
-              </CardContent>
-
-              <CardFooter className="border-t border-border py-3 text-xs text-muted-foreground">
-                Thứ tự tầng phải duy nhất; tầng đã có phòng bị khóa xóa (ON DELETE RESTRICT).
-              </CardFooter>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    isDisabled={!isPropertyDirty || isSavingProperty}
+                  >
+                    {isSavingProperty && (
+                      <Spinner data-icon="inline-start" aria-hidden="true" />
+                    )}
+                    Lưu cấu hình
+                  </Button>
+                </CardFooter>
+              )}
             </Card>
-          </div>
+          </form>
 
-          <FloorDialog
-            open={floorDialogOpen}
-            onOpenChange={(open) => {
-              setFloorDialogOpen(open);
-              if (!open) setEditingFloorId(null);
-            }}
-            editingFloor={editingFloor}
-            onSaved={(_floor, message) => {
-              setFeedbackMessage(message);
-            }}
-          />
+          <Card className="gap-0 py-0">
+            <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-border px-5 py-3.5 [.border-b]:pb-3.5">
+              <CardTitle className="text-sm font-semibold text-foreground">
+                Danh sách tầng
+              </CardTitle>
+              {canManageSettings && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setEditingFloorId(null);
+                    setFloorDialogOpen(true);
+                  }}
+                >
+                  <Plus data-icon="inline-start" aria-hidden="true" />
+                  Thêm tầng
+                </Button>
+              )}
+            </CardHeader>
 
-          <AlertDialog
-            open={confirmDeleteFloor !== null}
-            onOpenChange={(open) => {
-              if (!open) setConfirmDeleteFloor(null);
-            }}
-          >
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Xóa tầng trống?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  Tầng <strong>{confirmDeleteFloor?.name}</strong> (#{confirmDeleteFloor?.sortOrder}) hiện chưa có phòng tham chiếu và sẽ bị xóa khỏi danh sách.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>Hủy</AlertDialogCancel>
-                <AlertDialogAction onClick={handleConfirmDeleteFloor}>
-                  Xóa tầng
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+            <CardContent className="px-5 py-0">
+              {isLoading ? (
+                <div className="space-y-3 py-4">
+                  {Array.from({ length: 3 }).map((_, idx) => (
+                    <div key={idx} className="grid grid-cols-4 items-center gap-4">
+                      <Skeleton className="h-4 w-28" />
+                      <Skeleton className="h-4 w-12" />
+                      <Skeleton className="h-4 w-20" />
+                      <Skeleton className="ml-auto h-7 w-7" />
+                    </div>
+                  ))}
+                </div>
+              ) : sortedFloors.length === 0 ? (
+                <div className="py-10 text-center">
+                  <p className="text-sm font-medium text-foreground">
+                    Chưa có tầng nào được cấu hình
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Thêm tầng để tổ chức sơ đồ ma trận phòng và bộ lọc báo cáo.
+                  </p>
+                </div>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead className="pl-0">Tên tầng</TableHead>
+                      <TableHead>Thứ tự</TableHead>
+                      <TableHead>Số phòng</TableHead>
+                      <TableHead>Trạng thái</TableHead>
+                      {canManageSettings && (
+                        <TableHead className="w-12 pr-0 text-right">
+                          <span className="sr-only">Thao tác</span>
+                        </TableHead>
+                      )}
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {sortedFloors.map((floor) => (
+                      <TableRow key={floor.id}>
+                        <TableCell className="pl-0 font-medium text-foreground">
+                          {floor.name}
+                        </TableCell>
+                        <TableCell className="tabular-nums text-muted-foreground">
+                          {floor.sortOrder}
+                        </TableCell>
+                        <TableCell className="tabular-nums">
+                          {floor.roomCount} phòng
+                        </TableCell>
+                        <TableCell>
+                          <StatusIndicator
+                            label={floor.roomCount > 0 ? 'Đang sử dụng' : 'Chưa có phòng'}
+                            tone={floor.roomCount > 0 ? 'occupied' : 'neutral'}
+                          />
+                        </TableCell>
+                        {canManageSettings && (
+                          <TableCell className="pr-0 text-right">
+                            <DropdownMenuTrigger>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-xs"
+                                aria-label={`Thao tác ${floor.name}`}
+                              >
+                                <MoreHorizontal aria-hidden="true" />
+                              </Button>
+                              <DropdownMenu>
+                                <DropdownMenuItem
+                                  onAction={() => {
+                                    setEditingFloorId(floor.id);
+                                    setFloorDialogOpen(true);
+                                  }}
+                                >
+                                  <Pencil aria-hidden="true" />
+                                  Chỉnh sửa
+                                </DropdownMenuItem>
+                                {floor.roomCount === 0 && (
+                                  <>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem
+                                      variant="destructive"
+                                      onAction={() => setConfirmDeleteFloor(floor)}
+                                    >
+                                      <Trash2 aria-hidden="true" />
+                                      Xóa tầng
+                                    </DropdownMenuItem>
+                                  </>
+                                )}
+                              </DropdownMenu>
+                            </DropdownMenuTrigger>
+                          </TableCell>
+                        )}
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
         </TabsContent>
 
-        <TabsContent value="pricing">
-          <PricingManagementPanel onFeedback={(message) => setFeedbackMessage(message)} />
+        <TabsContent value="pricing" className="mt-4">
+          <PricingManagementPanel
+            tariffPlans={tariffPlans}
+            services={services}
+            canManage={canManagePricing}
+            isLoading={isLoading}
+            onReload={() => loadAll(false)}
+          />
         </TabsContent>
       </Tabs>
+
+      <FloorDialog
+        open={floorDialogOpen}
+        onOpenChange={setFloorDialogOpen}
+        floors={floors}
+        editingFloor={editingFloor}
+        onSaved={(_floor, message) => {
+          toast.add({ type: 'success', title: message });
+          void loadAll(false);
+        }}
+      />
+
+      <AlertDialog
+        open={confirmDeleteFloor !== null}
+        onOpenChange={(open) => {
+          if (!open && !isDeletingFloor) setConfirmDeleteFloor(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Xóa tầng khỏi cơ sở?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Xóa tầng{' '}
+              <span className="font-medium text-foreground">
+                {confirmDeleteFloor?.name}
+              </span>
+              . Thao tác chỉ áp dụng cho tầng chưa có phòng hoạt động.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isDeletingFloor}>Hủy</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={isDeletingFloor}
+              onClick={(event) => {
+                event.preventDefault();
+                void handleConfirmDeleteFloor();
+              }}
+            >
+              {isDeletingFloor && <Spinner data-icon="inline-start" aria-hidden="true" />}
+              Xóa tầng
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

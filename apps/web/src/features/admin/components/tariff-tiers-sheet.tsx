@@ -1,22 +1,8 @@
 import * as React from 'react';
-import { Lock, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
+import { AlertCircle, CopyPlus, Lock, Plus, Trash2 } from 'lucide-react';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-  FieldSet,
-} from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import {
   Sheet,
@@ -26,6 +12,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
+import { Spinner } from '@/components/ui/spinner';
 import {
   Table,
   TableBody,
@@ -34,464 +21,372 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { StatusIndicator } from '@/features/admin/components/status-indicator';
-import { useAdminSampleStore } from '@/features/admin/data/admin-sample-store';
-import type {
-  TariffPlanSampleItem,
-  TariffTierSampleItem,
-} from '@/features/admin/data/sample-portal-data';
+import { toast } from '@/components/ui/toast';
 import {
   formatIsoDateToDisplay,
-  formatNumber,
   formatVnd,
-  formatVndInWords,
 } from '@/features/admin/lib/format';
+import {
+  type ApiTariffPlan,
+  type TariffTierPayload,
+  updateTariffPlanApi,
+} from '@/features/admin/lib/settings-api';
 
-interface TariffTiersSheetProps {
-  plan: TariffPlanSampleItem | null;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onCreateNewVersion: (plan: TariffPlanSampleItem) => void;
+interface DraftTierRow {
+  key: string;
+  fromQuantity: string;
+  toQuantity: string;
+  unitPriceVnd: string;
 }
 
-function getTierCoverageWarning(
-  plan: TariffPlanSampleItem,
-  sortedTiers: readonly TariffTierSampleItem[],
-): string | null {
-  if (sortedTiers.length === 0) {
-    return 'Biểu giá chưa có bậc nào. Cần thêm ít nhất 1 bậc từ 0 đến ∞ để tính tiền điện/nước.';
+interface TariffTiersSheetProps {
+  plan: ApiTariffPlan | null;
+  open: boolean;
+  canManage: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCreateNewVersion: (plan: ApiTariffPlan) => void;
+  onSaved: (plan: ApiTariffPlan) => void;
+}
+
+function toDraftRows(plan: ApiTariffPlan): DraftTierRow[] {
+  const sorted = [...plan.tiers].sort((a, b) => a.position - b.position);
+  if (sorted.length === 0) {
+    return [
+      {
+        key: 'row-1',
+        fromQuantity: '0',
+        toQuantity: '',
+        unitPriceVnd: plan.utility === 'electricity' ? '3500' : '20000',
+      },
+    ];
   }
-  const first = sortedTiers[0];
-  if (first && first.fromQuantity !== 0) {
-    return 'Bậc đầu tiên phải bắt đầu từ sản lượng 0.';
-  }
-  for (let idx = 1; idx < sortedTiers.length; idx += 1) {
-    const prev = sortedTiers[idx - 1];
-    const curr = sortedTiers[idx];
-    if (!prev || !curr) continue;
-    if (prev.toQuantity === null) {
-      return `Bậc ${prev.position} đã mở tới ∞ nên không thể có bậc tiếp theo.`;
-    }
-    if (Math.abs(curr.fromQuantity - prev.toQuantity) > 0.0001) {
-      return `Đang bị hở khoảng giữa Bậc ${prev.position} (đến ${prev.toQuantity}) và Bậc ${curr.position} (từ ${curr.fromQuantity}).`;
-    }
-  }
-  const last = sortedTiers[sortedTiers.length - 1];
-  if (plan.pricingMethod === 'tiered' && last && last.toQuantity !== null) {
-    return `Bậc cuối (Bậc ${last.position}) đang đóng ở ${last.toQuantity}; nên để trống mức kết thúc (∞) để bao phủ mọi sản lượng phát sinh.`;
-  }
-  return null;
+  return sorted.map((tier, idx) => ({
+    key: tier.id || `row-${idx + 1}`,
+    fromQuantity: String(tier.fromQuantity),
+    toQuantity: tier.toQuantity === null ? '' : String(tier.toQuantity),
+    unitPriceVnd: String(tier.unitPriceVnd),
+  }));
 }
 
 export function TariffTiersSheet({
   plan,
   open,
+  canManage,
   onOpenChange,
   onCreateNewVersion,
+  onSaved,
 }: TariffTiersSheetProps) {
-  const {
-    tariffTiers,
-    createTariffTier,
-    updateTariffTier,
-    deleteTariffTier,
-  } = useAdminSampleStore();
-
-  const [formOpen, setFormOpen] = React.useState(false);
-  const [editingTier, setEditingTier] = React.useState<TariffTierSampleItem | null>(null);
-  const [positionText, setPositionText] = React.useState('1');
-  const [fromQtyText, setFromQtyText] = React.useState('0');
-  const [toQtyText, setToQtyText] = React.useState('');
-  const [unitPriceText, setUnitPriceText] = React.useState('');
+  const [rows, setRows] = React.useState<DraftTierRow[]>([]);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
-  const [feedback, setFeedback] = React.useState<string | null>(null);
-  React.useEffect(() => { if (!feedback) return; const timer = window.setTimeout(() => setFeedback(null), 3000); return () => window.clearTimeout(timer); }, [feedback]);
-
-  const planTiers = React.useMemo(() => {
-    if (!plan) return [];
-    return tariffTiers
-      .filter((t) => t.tariffPlanId === plan.id)
-      .sort((a, b) => a.position - b.position || a.fromQuantity - b.fromQuantity);
-  }, [tariffTiers, plan]);
+  const [isSaving, setIsSaving] = React.useState(false);
 
   React.useEffect(() => {
-    if (!open) {
-      setFormOpen(false);
-      setEditingTier(null);
-      setErrorMsg(null);
-      setFeedback(null);
-    }
-  }, [open, plan?.id]);
+    if (!open || !plan) return;
+    setRows(toDraftRows(plan));
+    setErrorMsg(null);
+  }, [open, plan]);
 
-  if (!plan) {
-    return null;
-  }
+  if (!plan) return null;
 
+  const isLocked = plan.usedOnIssuedInvoice || !canManage;
   const unitLabel = plan.utility === 'electricity' ? 'kWh' : 'm³';
-  const isImmutable = plan.usedOnIssuedInvoice;
-  const coverageWarning = getTierCoverageWarning(plan, planTiers);
+  const isFixed = plan.pricingMethod === 'fixed';
 
-  const openAddForm = () => {
-    setErrorMsg(null);
-    setEditingTier(null);
-    const lastTier = planTiers[planTiers.length - 1];
-    const nextPosition = lastTier ? lastTier.position + 1 : 1;
-    const nextFrom = lastTier?.toQuantity ?? (lastTier ? lastTier.fromQuantity : 0);
-    setPositionText(String(nextPosition));
-    setFromQtyText(String(nextFrom));
-    setToQtyText('');
-    setUnitPriceText(plan.utility === 'electricity' ? '3500' : '22000');
-    setFormOpen(true);
+  const handleRowChange = (
+    index: number,
+    field: 'fromQuantity' | 'toQuantity' | 'unitPriceVnd',
+    value: string,
+  ) => {
+    setRows((current) => {
+      const next = current.map((row, idx) =>
+        idx === index ? { ...row, [field]: value } : row,
+      );
+      if (field === 'toQuantity' && index + 1 < next.length) {
+        next[index + 1] = {
+          ...next[index + 1]!,
+          fromQuantity: value,
+        };
+      }
+      return next;
+    });
   };
 
-  const openEditForm = (tier: TariffTierSampleItem) => {
-    setErrorMsg(null);
-    setEditingTier(tier);
-    setPositionText(String(tier.position));
-    setFromQtyText(String(tier.fromQuantity));
-    setToQtyText(tier.toQuantity === null ? '' : String(tier.toQuantity));
-    setUnitPriceText(String(tier.unitPriceVnd));
-    setFormOpen(true);
+  const handleAddTier = () => {
+    setRows((current) => {
+      const last = current[current.length - 1];
+      const nextFrom = last?.toQuantity.trim()
+        ? last.toQuantity.trim()
+        : last
+          ? String((Number(last.fromQuantity) || 0) + 50)
+          : '0';
+      const updated = current.map((row, idx) =>
+        idx === current.length - 1 && !row.toQuantity.trim()
+          ? { ...row, toQuantity: nextFrom }
+          : row,
+      );
+      return [
+        ...updated,
+        {
+          key: `row-${Date.now()}-${updated.length}`,
+          fromQuantity: nextFrom,
+          toQuantity: '',
+          unitPriceVnd: last?.unitPriceVnd ?? '0',
+        },
+      ];
+    });
   };
 
-  const handleDeleteTier = (tier: TariffTierSampleItem) => {
-    setErrorMsg(null);
-    const result = deleteTariffTier(tier.id);
-    if (!result.ok) {
-      setErrorMsg(result.error);
-      return;
-    }
-    setFeedback(`Đã xóa Bậc ${tier.position}.`);
-    if (editingTier?.id === tier.id) {
-      setFormOpen(false);
-      setEditingTier(null);
-    }
-  };
-
-  const parsedPrice = Number(unitPriceText.replace(/[.,\s]/g, ''));
-  const validPrice = Number.isSafeInteger(parsedPrice) && parsedPrice >= 0;
-  const priceWords =
-    validPrice && unitPriceText.trim() !== '' ? formatVndInWords(parsedPrice) : '';
-
-  const handleSaveTier = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setErrorMsg(null);
-
-    const position = Number(positionText);
-    const fromQuantity = Number(fromQtyText);
-    const toQuantity = toQtyText.trim() === '' ? null : Number(toQtyText);
-
-    if (
-      !Number.isInteger(position) ||
-      !Number.isFinite(fromQuantity) ||
-      (toQuantity !== null && !Number.isFinite(toQuantity)) ||
-      !validPrice
-    ) {
-      setErrorMsg('Vui lòng nhập đầy đủ số hợp lệ cho bậc, sản lượng và đơn giá.');
-      return;
-    }
-
-    if (editingTier) {
-      const result = updateTariffTier(editingTier.id, {
-        position,
-        fromQuantity,
-        toQuantity,
-        unitPriceVnd: parsedPrice,
+  const handleRemoveTier = (index: number) => {
+    setRows((current) => {
+      if (current.length <= 1) return current;
+      const filtered = current.filter((_, idx) => idx !== index);
+      return filtered.map((row, idx) => {
+        if (idx === 0) return { ...row, fromQuantity: '0' };
+        const prevTo = filtered[idx - 1]?.toQuantity ?? '';
+        return { ...row, fromQuantity: prevTo };
       });
-      if (!result.ok) {
-        setErrorMsg(result.error);
+    });
+  };
+
+  const handleSave = async () => {
+    if (isLocked || isSaving) return;
+    setErrorMsg(null);
+
+    const payload: TariffTierPayload[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!;
+      const fromQty = Number(row.fromQuantity);
+      const toRaw = row.toQuantity.trim();
+      const toQty = toRaw === '' ? null : Number(toRaw);
+      const unitPrice = Number(row.unitPriceVnd.replace(/[.,\s]/g, ''));
+
+      if (!Number.isFinite(fromQty) || fromQty < 0) {
+        setErrorMsg(`Bậc ${i + 1}: sản lượng bắt đầu không hợp lệ.`);
         return;
       }
-      setFeedback(`Đã cập nhật Bậc ${result.data.position}.`);
-      setFormOpen(false);
-      setEditingTier(null);
-      return;
+      if (toQty !== null && (!Number.isFinite(toQty) || toQty <= fromQty)) {
+        setErrorMsg(`Bậc ${i + 1}: sản lượng kết thúc phải lớn hơn mức bắt đầu.`);
+        return;
+      }
+      if (!Number.isSafeInteger(unitPrice) || unitPrice < 0) {
+        setErrorMsg(`Bậc ${i + 1}: đơn giá phải là số nguyên không âm.`);
+        return;
+      }
+
+      payload.push({
+        position: i + 1,
+        fromQuantity: fromQty,
+        toQuantity: toQty,
+        unitPriceVnd: unitPrice,
+      });
     }
 
-    const result = createTariffTier({
-      tariffPlanId: plan.id,
-      position,
-      fromQuantity,
-      toQuantity,
-      unitPriceVnd: parsedPrice,
-    });
-    if (!result.ok) {
-      setErrorMsg(result.error);
-      return;
+    setIsSaving(true);
+    try {
+      const updated = await updateTariffPlanApi(plan.id, { tiers: payload });
+      toast.add({
+        type: 'success',
+        title: 'Đã lưu bậc đơn giá',
+        description: updated.name,
+      });
+      onSaved(updated);
+      onOpenChange(false);
+    } catch (error) {
+      setErrorMsg(
+        error instanceof Error ? error.message : 'Không lưu được cấu hình bậc giá.',
+      );
+    } finally {
+      setIsSaving(false);
     }
-    setFeedback(`Đã thêm Bậc ${result.data.position}.`);
-    setFormOpen(false);
   };
-
-  const canAddTier =
-    !isImmutable && !(plan.pricingMethod === 'fixed' && planTiers.length >= 1);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full overflow-y-auto bg-card sm:max-w-2xl">
+      <SheetContent className="sm:max-w-xl">
         <SheetHeader className="border-b border-border pb-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
-            <SheetTitle className="text-base">{plan.name}</SheetTitle>
-            <StatusIndicator
-              label={
-                isImmutable
-                  ? 'Đã lên hóa đơn · Bất biến'
-                  : 'Chưa dùng · Chỉnh sửa được'
-              }
-              tone={isImmutable ? 'occupied' : 'neutral'}
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline">
+              {plan.utility === 'electricity' ? 'Điện' : 'Nước'}
+            </Badge>
+            <Badge variant="secondary">
+              {isFixed ? 'Cố định' : 'Bậc thang'} · v{plan.version}
+            </Badge>
+            {plan.usedOnIssuedInvoice && (
+              <Badge variant="outline">
+                <Lock data-icon="inline-start" aria-hidden="true" />
+                Đã dùng trên hóa đơn
+              </Badge>
+            )}
           </div>
+          <SheetTitle className="mt-1">{plan.name}</SheetTitle>
           <SheetDescription>
-            {plan.utility === 'electricity' ? 'Điện (kWh)' : 'Nước (m³)'} ·{' '}
-            {plan.pricingMethod === 'fixed' ? 'Cố định 1 bậc [0, ∞)' : 'Bậc thang theo sản lượng'}{' '}
-            · Hiệu lực {formatIsoDateToDisplay(plan.validFrom)} –{' '}
-            {formatIsoDateToDisplay(plan.validTo)}
+            Hiệu lực từ {formatIsoDateToDisplay(plan.validFrom)}
+            {plan.validTo ? ` đến ${formatIsoDateToDisplay(plan.validTo)}` : ' · không giới hạn'}
           </SheetDescription>
         </SheetHeader>
 
-        <div className="space-y-5 px-4 pb-4">
-          {isImmutable && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
-              <span className="inline-flex items-center gap-2 text-foreground">
-                <Lock aria-hidden="true" className="size-3.5 shrink-0" />
-                Biểu giá này đã dùng trên hóa đơn phát hành nên không được thêm, sửa hoặc xóa bậc giá (FR.09.3.1).
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={() => {
-                  onOpenChange(false);
-                  onCreateNewVersion(plan);
-                }}
-              >
-                Tạo phiên bản thời hiệu mới
-              </Button>
-            </div>
+        <div className="flex-1 space-y-4 overflow-y-auto px-4 py-2">
+          {plan.usedOnIssuedInvoice && (
+            <Alert>
+              <Lock aria-hidden="true" />
+              <AlertTitle>Biểu giá đã khóa chỉnh sửa</AlertTitle>
+              <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-2">
+                <span>
+                  Biểu giá đã áp dụng cho hóa đơn phát hành. Tạo phiên bản mới nếu cần đổi giá.
+                </span>
+                {canManage && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={() => {
+                      onOpenChange(false);
+                      onCreateNewVersion(plan);
+                    }}
+                  >
+                    <CopyPlus data-icon="inline-start" aria-hidden="true" />
+                    Tạo phiên bản mới
+                  </Button>
+                )}
+              </AlertDescription>
+            </Alert>
           )}
 
-          {coverageWarning && (
-            <p
-              role="alert"
-              className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-[var(--status-attention)]"
-            >
-              {coverageWarning}
-            </p>
-          )}
-
-          {feedback && (
-            <p
-              role="status"
-              className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-foreground"
-            >
-              {feedback}
-            </p>
-          )}
-
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-foreground">
-                Danh sách bậc giá ({planTiers.length})
-              </h3>
-              {canAddTier && !formOpen && (
-                <Button type="button" size="xs" variant="outline" onClick={openAddForm}>
-                  <Plus data-icon="inline-start" aria-hidden="true" />
-                  Thêm bậc giá
-                </Button>
-              )}
-            </div>
-
-            {planTiers.length === 0 ? (
-              <p className="rounded-md border border-border p-4 text-sm text-muted-foreground">
-                Chưa có bậc giá nào trong biểu giá này.
-              </p>
-            ) : (
-              <Table aria-label="Bảng các bậc đơn giá">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Bậc</TableHead>
-                    <TableHead className="text-right">Từ ({unitLabel})</TableHead>
-                    <TableHead className="text-right">Đến ({unitLabel})</TableHead>
-                    <TableHead className="text-right">Đơn giá / {unitLabel}</TableHead>
-                    <TableHead className="text-right">Thao tác</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {planTiers.map((tier) => (
-                    <TableRow key={tier.id}>
-                      <TableCell className="font-medium tabular-nums">
-                        Bậc {tier.position}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {formatNumber(tier.fromQuantity)}
-                      </TableCell>
-                      <TableCell className="text-right text-muted-foreground tabular-nums">
-                        {tier.toQuantity === null ? '∞' : formatNumber(tier.toQuantity)}
-                      </TableCell>
-                      <TableCell className="text-right font-semibold text-foreground tabular-nums">
-                        {formatVnd(tier.unitPriceVnd)}
-                      </TableCell>
+          <div className="overflow-x-auto rounded-lg border border-border">
+            <Table>
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="w-14">Bậc</TableHead>
+                  <TableHead>Từ ({unitLabel})</TableHead>
+                  <TableHead>Đến ({unitLabel})</TableHead>
+                  <TableHead className="text-right">Đơn giá (đ/{unitLabel})</TableHead>
+                  {!isLocked && !isFixed && <TableHead className="w-10" />}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map((row, idx) => (
+                  <TableRow key={row.key}>
+                    <TableCell className="font-medium tabular-nums">
+                      Bậc {idx + 1}
+                    </TableCell>
+                    <TableCell>
+                      {isLocked ? (
+                        <span className="tabular-nums">{row.fromQuantity}</span>
+                      ) : (
+                        <Input
+                          type="number"
+                          min={0}
+                          step="any"
+                          disabled={idx === 0 || isFixed}
+                          value={row.fromQuantity}
+                          onChange={(event) =>
+                            handleRowChange(idx, 'fromQuantity', event.target.value)
+                          }
+                          className="h-8 w-24 tabular-nums"
+                        />
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      {isLocked ? (
+                        <span className="tabular-nums">
+                          {row.toQuantity === '' ? '∞' : row.toQuantity}
+                        </span>
+                      ) : (
+                        <Input
+                          type="number"
+                          min={0}
+                          step="any"
+                          disabled={isFixed}
+                          placeholder="∞"
+                          value={row.toQuantity}
+                          onChange={(event) =>
+                            handleRowChange(idx, 'toQuantity', event.target.value)
+                          }
+                          className="h-8 w-24 tabular-nums"
+                        />
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {isLocked ? (
+                        <span className="font-medium tabular-nums">
+                          {formatVnd(Number(row.unitPriceVnd) || 0)}
+                        </span>
+                      ) : (
+                        <Input
+                          inputMode="numeric"
+                          value={row.unitPriceVnd}
+                          onChange={(event) =>
+                            handleRowChange(idx, 'unitPriceVnd', event.target.value)
+                          }
+                          className="ml-auto h-8 w-28 text-right tabular-nums"
+                        />
+                      )}
+                    </TableCell>
+                    {!isLocked && !isFixed && (
                       <TableCell className="text-right">
-                        <DropdownMenuTrigger>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-xs"
-                            aria-label={`Thao tác bậc ${tier.position}`}
-                          >
-                            <MoreHorizontal />
-                          </Button>
-                          <DropdownMenu>
-                            <DropdownMenuGroup>
-                              <DropdownMenuLabel>Bậc {tier.position}</DropdownMenuLabel>
-                              <DropdownMenuItem
-                                textValue="Sửa bậc giá"
-                                isDisabled={isImmutable}
-                                onAction={() => openEditForm(tier)}
-                              >
-                                <Pencil />
-                                Sửa bậc giá
-                              </DropdownMenuItem>
-                            </DropdownMenuGroup>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuGroup>
-                              <DropdownMenuItem
-                                textValue="Xóa bậc giá"
-                                variant="destructive"
-                                isDisabled={isImmutable}
-                                onAction={() => handleDeleteTier(tier)}
-                              >
-                                <Trash2 />
-                                Xóa bậc giá
-                              </DropdownMenuItem>
-                            </DropdownMenuGroup>
-                          </DropdownMenu>
-                        </DropdownMenuTrigger>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label={`Xóa bậc ${idx + 1}`}
+                          isDisabled={rows.length <= 1}
+                          onClick={() => handleRemoveTier(idx)}
+                        >
+                          <Trash2 className="size-3.5 text-muted-foreground" />
+                        </Button>
                       </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            )}
+                    )}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           </div>
 
-          {formOpen && !isImmutable && (
-            <form
-              onSubmit={handleSaveTier}
-              className="space-y-4 rounded-lg border border-border bg-muted/20 p-4"
+          {!isLocked && !isFixed && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleAddTier}
             >
-              <div className="text-sm font-semibold text-foreground">
-                {editingTier ? `Sửa Bậc ${editingTier.position}` : 'Thêm bậc giá mới'}
-              </div>
-              <FieldSet>
-                <FieldGroup className="gap-3">
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <Field>
-                      <FieldLabel htmlFor="tier-pos">Thứ tự bậc *</FieldLabel>
-                      <Input
-                        id="tier-pos"
-                        type="number"
-                        min="1"
-                        step="1"
-                        placeholder="1"
-                        value={positionText}
-                        onChange={(e) => setPositionText(e.target.value)}
-                        className="bg-card tabular-nums"
-                      />
-                    </Field>
-                    <Field>
-                      <FieldLabel htmlFor="tier-from">Từ mức ({unitLabel}) *</FieldLabel>
-                      <Input
-                        id="tier-from"
-                        type="number"
-                        min="0"
-                        step="0.001"
-                        disabled={plan.pricingMethod === 'fixed'}
-                        placeholder="0"
-                        value={fromQtyText}
-                        onChange={(e) => setFromQtyText(e.target.value)}
-                        className="bg-card tabular-nums"
-                      />
-                    </Field>
-                    <Field>
-                      <FieldLabel htmlFor="tier-to">
-                        Đến mức (trống = ∞)
-                      </FieldLabel>
-                      <Input
-                        id="tier-to"
-                        type="number"
-                        min="0.001"
-                        step="0.001"
-                        disabled={plan.pricingMethod === 'fixed'}
-                        placeholder="∞"
-                        value={toQtyText}
-                        onChange={(e) => setToQtyText(e.target.value)}
-                        className="bg-card tabular-nums"
-                      />
-                    </Field>
-                  </div>
-
-                  <Field>
-                    <FieldLabel htmlFor="tier-price">
-                      Đơn giá (VNĐ / {unitLabel}) *
-                    </FieldLabel>
-                    <Input
-                      id="tier-price"
-                      type="number"
-                      min="0"
-                      step="100"
-                        placeholder="2000"
-                      value={unitPriceText}
-                      onChange={(e) => setUnitPriceText(e.target.value)}
-                      className="bg-card tabular-nums"
-                    />
-                    {validPrice && unitPriceText.trim() !== '' && (
-                      <FieldDescription className="space-y-0.5 tabular-nums">
-                        <span className="block font-medium text-foreground">
-                          {formatVnd(parsedPrice)} / {unitLabel}
-                        </span>
-                        {priceWords && (
-                          <span className="block text-muted-foreground">
-                            Bằng chữ: {priceWords}
-                          </span>
-                        )}
-                      </FieldDescription>
-                    )}
-                  </Field>
-                </FieldGroup>
-              </FieldSet>
-
-              {errorMsg && <FieldError>{errorMsg}</FieldError>}
-
-              <div className="flex justify-end gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setFormOpen(false);
-                    setEditingTier(null);
-                    setErrorMsg(null);
-                  }}
-                >
-                  Hủy
-                </Button>
-                <Button type="submit" size="sm">
-                  {editingTier ? 'Lưu bậc giá' : 'Thêm bậc giá'}
-                </Button>
-              </div>
-            </form>
+              <Plus data-icon="inline-start" aria-hidden="true" />
+              Thêm bậc
+            </Button>
           )}
 
-          {!formOpen && errorMsg && <FieldError>{errorMsg}</FieldError>}
+          {errorMsg && (
+            <Alert variant="destructive">
+              <AlertCircle aria-hidden="true" />
+              <AlertDescription>{errorMsg}</AlertDescription>
+            </Alert>
+          )}
         </div>
 
-        <SheetFooter className="border-t border-border bg-card px-4 py-3">
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-            Đóng
-          </Button>
+        <SheetFooter className="border-t border-border pt-4">
+          <div className="flex w-full justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              isDisabled={isSaving}
+              onClick={() => onOpenChange(false)}
+            >
+              Đóng
+            </Button>
+            {!isLocked && (
+              <Button
+                type="button"
+                size="sm"
+                isDisabled={isSaving}
+                onClick={() => void handleSave()}
+              >
+                {isSaving && <Spinner data-icon="inline-start" aria-hidden="true" />}
+                Lưu bậc giá
+              </Button>
+            )}
+          </div>
         </SheetFooter>
       </SheetContent>
     </Sheet>
   );
 }
-

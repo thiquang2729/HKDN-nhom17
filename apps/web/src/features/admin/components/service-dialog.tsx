@@ -10,32 +10,39 @@ import {
 } from '@/components/ui/dialog';
 import {
   Field,
-  FieldContent,
   FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
-  FieldSeparator,
   FieldSet,
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { NativeSelect } from '@/components/ui/native-select';
-import { useAdminSampleStore } from '@/features/admin/data/admin-sample-store';
-import type {
-  ServiceBillingBasis,
-  ServiceSampleItem,
-} from '@/features/admin/data/sample-portal-data';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Spinner } from '@/components/ui/spinner';
+import { Switch } from '@/components/ui/switch';
 import {
   formatVnd,
   formatVndInWords,
   getCurrentIsoDate,
 } from '@/features/admin/lib/format';
+import {
+  type ApiServiceBillingBasis,
+  type ApiServiceItem,
+  createServiceApi,
+  updateServiceApi,
+} from '@/features/admin/lib/settings-api';
 
 interface ServiceDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  editingService?: ServiceSampleItem | null;
-  onSaved?: (service: ServiceSampleItem, message: string) => void;
+  editingService?: ApiServiceItem | null;
+  onSaved?: (service: ApiServiceItem, message: string) => void;
 }
 
 export function ServiceDialog({
@@ -44,19 +51,17 @@ export function ServiceDialog({
   editingService = null,
   onSaved,
 }: ServiceDialogProps) {
-  const { createService, updateService } = useAdminSampleStore();
-
   const isEditMode = editingService !== null;
 
   const [code, setCode] = React.useState('');
   const [name, setName] = React.useState('');
   const [billingBasis, setBillingBasis] =
-    React.useState<ServiceBillingBasis>('per_room');
+    React.useState<ApiServiceBillingBasis>('per_room');
   const [active, setActive] = React.useState(true);
-  const [initialRateText, setInitialRateText] = React.useState('');
+  const [initialRateText, setInitialRateText] = React.useState('100000');
   const [initialValidFrom, setInitialValidFrom] = React.useState(getCurrentIsoDate());
-  const [initialValidTo, setInitialValidTo] = React.useState<string | null>(null);
   const [formError, setFormError] = React.useState<string | null>(null);
+  const [isSaving, setIsSaving] = React.useState(false);
 
   React.useEffect(() => {
     if (!open) return;
@@ -67,7 +72,6 @@ export function ServiceDialog({
       setName(editingService.name);
       setBillingBasis(editingService.billingBasis);
       setActive(editingService.active);
-      setInitialRateText('');
       return;
     }
 
@@ -77,7 +81,6 @@ export function ServiceDialog({
     setActive(true);
     setInitialRateText('100000');
     setInitialValidFrom(getCurrentIsoDate());
-    setInitialValidTo(null);
   }, [open, editingService]);
 
   const parsedInitRate = Number(initialRateText.replace(/[.,\s]/g, ''));
@@ -86,209 +89,198 @@ export function ServiceDialog({
   const initRateWords =
     hasInitRateText && validInitRate ? formatVndInWords(parsedInitRate) : '';
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isSaving) return;
     setFormError(null);
 
-    if (isEditMode && editingService) {
-      const result = updateService(editingService.id, {
-        code,
-        name,
-        billingBasis,
-        active,
-      });
-      if (!result.ok) {
-        setFormError(result.error);
+    const trimmedName = name.trim();
+    if (trimmedName.length < 2) {
+      setFormError('Tên dịch vụ cần ít nhất 2 ký tự.');
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      if (isEditMode && editingService) {
+        const updated = await updateServiceApi(editingService.id, {
+          name: trimmedName,
+          billingBasis,
+          active,
+        });
+        onSaved?.(updated, `Đã cập nhật dịch vụ "${updated.name}".`);
+        onOpenChange(false);
         return;
       }
-      onSaved?.(
-        result.data,
-        `Đã cập nhật dịch vụ "${result.data.name}" (${result.data.code}).`,
-      );
+
+      const trimmedCode = code.trim().toUpperCase();
+      if (!/^[A-Z0-9_-]{2,40}$/.test(trimmedCode)) {
+        setFormError('Mã dịch vụ từ 2–40 ký tự, chỉ gồm chữ, số, gạch ngang hoặc gạch dưới.');
+        setIsSaving(false);
+        return;
+      }
+      if (!hasInitRateText || !validInitRate) {
+        setFormError('Đơn giá khởi tạo phải là số nguyên không âm.');
+        setIsSaving(false);
+        return;
+      }
+      if (!initialValidFrom) {
+        setFormError('Vui lòng chọn ngày bắt đầu hiệu lực.');
+        setIsSaving(false);
+        return;
+      }
+
+      const created = await createServiceApi({
+        code: trimmedCode,
+        name: trimmedName,
+        billingBasis,
+        initialRateVnd: parsedInitRate,
+        validFrom: initialValidFrom,
+      });
+      onSaved?.(created, `Đã thêm dịch vụ "${created.name}".`);
       onOpenChange(false);
-      return;
+    } catch (error) {
+      setFormError(
+        error instanceof Error ? error.message : 'Không lưu được thông tin dịch vụ.',
+      );
+    } finally {
+      setIsSaving(false);
     }
-
-    if (hasInitRateText && !validInitRate) {
-      setFormError('Đơn giá khởi tạo phải là số nguyên không âm (VNĐ).');
-      return;
-    }
-
-    const result = createService({
-      code,
-      name,
-      billingBasis,
-      active,
-      ...(hasInitRateText
-        ? {
-            initialRateVnd: parsedInitRate,
-            initialValidFrom,
-            initialValidTo,
-          }
-        : {}),
-    });
-
-    if (!result.ok) {
-      setFormError(result.error);
-      return;
-    }
-
-    onSaved?.(
-      result.data,
-      `Đã tạo dịch vụ "${result.data.name}" (${result.data.code}).`,
-    );
-    onOpenChange(false);
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} className="sm:max-w-2xl">
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && isSaving) return;
+        onOpenChange(nextOpen);
+      }}
+      className="max-w-lg"
+    >
       <DialogHeader>
         <DialogTitle>
-          {isEditMode ? `Sửa dịch vụ · ${editingService.code}` : 'Thêm dịch vụ mới'}
+          {isEditMode ? 'Chỉnh sửa dịch vụ' : 'Thêm dịch vụ mới'}
         </DialogTitle>
         <DialogDescription>
-          Dịch vụ được tính theo phòng, nhân khẩu hoặc phương tiện; mức giá quản lý theo từng khoảng thời hiệu (B05).
+          Quản lý danh mục dịch vụ áp dụng trên hợp đồng và hóa đơn hàng tháng.
         </DialogDescription>
       </DialogHeader>
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <FieldSet>
-          <FieldGroup className="gap-3.5">
+          <FieldGroup>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field>
-                <FieldLabel htmlFor="svc-code">
-                  Mã dịch vụ{' '}
-                  <span className="text-[var(--status-overdue)]" aria-hidden="true">
-                    *
-                  </span>
-                </FieldLabel>
+                <FieldLabel htmlFor="service-code">Mã dịch vụ</FieldLabel>
                 <Input
-                  id="svc-code"
-                  placeholder="SVC_INTERNET"
+                  id="service-code"
                   value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                  className="font-mono uppercase"
+                  disabled={isEditMode}
+                  readOnly={isEditMode}
+                  onChange={(event) => setCode(event.target.value.toUpperCase())}
+                  placeholder="WIFI, PARKING, TRASH"
+                  maxLength={40}
+                  required
                 />
               </Field>
 
               <Field>
-                <FieldLabel htmlFor="svc-basis">Cách tính phí</FieldLabel>
-                <NativeSelect
-                  id="svc-basis"
+                <FieldLabel htmlFor="service-basis">Đơn vị tính</FieldLabel>
+                <Select
                   value={billingBasis}
-                  onChange={(e) =>
-                    setBillingBasis(e.target.value as ServiceBillingBasis)
+                  onValueChange={(value) =>
+                    setBillingBasis(value as ApiServiceBillingBasis)
                   }
                 >
-                  <option value="per_room">Theo phòng</option>
-                  <option value="per_resident">Theo nhân khẩu</option>
-                  <option value="per_vehicle">Theo phương tiện</option>
-                </NativeSelect>
+                  <SelectTrigger id="service-basis" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="per_room">Theo phòng</SelectItem>
+                    <SelectItem value="per_resident">Theo nhân khẩu</SelectItem>
+                    <SelectItem value="per_vehicle">Theo phương tiện</SelectItem>
+                  </SelectContent>
+                </Select>
               </Field>
             </div>
 
             <Field>
-              <FieldLabel htmlFor="svc-name">
-                Tên dịch vụ{' '}
-                <span className="text-[var(--status-overdue)]" aria-hidden="true">
-                  *
-                </span>
-              </FieldLabel>
+              <FieldLabel htmlFor="service-name">Tên dịch vụ</FieldLabel>
               <Input
-                id="svc-name"
-                placeholder="Internet cáp quang tòa nhà"
+                id="service-name"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="Internet cáp quang, Gửi xe máy..."
+                maxLength={120}
+                required
               />
             </Field>
 
-            <Field
-              orientation="horizontal"
-              className="items-start rounded-md border border-border px-3 py-2.5"
-            >
-              <input
-                id="svc-active"
-                type="checkbox"
-                checked={active}
-                onChange={(e) => setActive(e.target.checked)}
-                className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]"
-              />
-              <FieldContent>
-                <FieldLabel htmlFor="svc-active" className="cursor-pointer">
-                  Đang cung cấp (cho phép gắn vào hợp đồng mới)
-                </FieldLabel>
-              </FieldContent>
-            </Field>
-
-            {!isEditMode && (
-              <>
-                <FieldSeparator>Mức giá áp dụng ban đầu (tùy chọn)</FieldSeparator>
-
+            {isEditMode ? (
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3.5 py-2.5">
+                <div>
+                  <p className="text-sm font-medium text-foreground">Đang cung cấp</p>
+                  <p className="text-xs text-muted-foreground">
+                    Tạm ngừng sẽ ẩn dịch vụ khỏi danh sách đăng ký mới.
+                  </p>
+                </div>
+                <Switch
+                  checked={active}
+                  onCheckedChange={setActive}
+                  aria-label="Trạng thái cung cấp dịch vụ"
+                />
+              </div>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2">
                 <Field>
-                  <FieldLabel htmlFor="svc-init-rate">Đơn giá (VNĐ)</FieldLabel>
+                  <FieldLabel htmlFor="service-init-rate">Đơn giá ban đầu (VNĐ)</FieldLabel>
                   <Input
-                    id="svc-init-rate"
-                    type="number"
-                    min="0"
-                    step="1000"
-                    placeholder="100000"
+                    id="service-init-rate"
+                    inputMode="numeric"
                     value={initialRateText}
-                    onChange={(e) => setInitialRateText(e.target.value)}
-                    className="tabular-nums"
+                    onChange={(event) => setInitialRateText(event.target.value)}
+                    placeholder="100000"
+                    required
                   />
                   {hasInitRateText && validInitRate && (
-                    <FieldDescription className="space-y-0.5 tabular-nums">
-                      <span className="block font-medium text-foreground">
-                        {formatVnd(parsedInitRate)}
-                      </span>
-                      {initRateWords && (
-                        <span className="block text-muted-foreground">
-                          Bằng chữ: {initRateWords}
-                        </span>
-                      )}
+                    <FieldDescription>
+                      {formatVnd(parsedInitRate)}
+                      {initRateWords ? ` (${initRateWords})` : ''}
                     </FieldDescription>
                   )}
                 </Field>
 
-                {hasInitRateText && (
-                  <div className="grid items-start gap-4 sm:grid-cols-2">
-                    <Field>
-                      <FieldLabel htmlFor="svc-init-from">Hiệu lực từ ngày</FieldLabel>
-                      <DatePicker
-                        id="svc-init-from"
-                        value={initialValidFrom}
-                        onChange={(next) => {
-                          if (next) setInitialValidFrom(next);
-                        }}
-                      />
-                    </Field>
-                    <Field>
-                      <FieldLabel htmlFor="svc-init-to">Đến ngày (tùy chọn)</FieldLabel>
-                      <DatePicker
-                        id="svc-init-to"
-                        value={initialValidTo}
-                        placeholder="Không giới hạn"
-                        clearable
-                        onChange={setInitialValidTo}
-                      />
-                    </Field>
-                  </div>
-                )}
-              </>
+                <Field>
+                  <FieldLabel htmlFor="service-valid-from">Hiệu lực từ ngày</FieldLabel>
+                  <DatePicker
+                    id="service-valid-from"
+                    value={initialValidFrom}
+                    onChange={(next) => setInitialValidFrom(next ?? '')}
+                    placeholder="Chọn ngày bắt đầu"
+                  />
+                </Field>
+              </div>
             )}
           </FieldGroup>
         </FieldSet>
 
         {formError && <FieldError>{formError}</FieldError>}
 
-        <DialogFooter className="border-t border-border pt-4">
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            isDisabled={isSaving}
+            onClick={() => onOpenChange(false)}
+          >
             Hủy
           </Button>
-          <Button type="submit">{isEditMode ? 'Lưu dịch vụ' : 'Tạo dịch vụ'}</Button>
+          <Button type="submit" isDisabled={isSaving}>
+            {isSaving && <Spinner data-icon="inline-start" aria-hidden="true" />}
+            {isEditMode ? 'Lưu thay đổi' : 'Thêm dịch vụ'}
+          </Button>
         </DialogFooter>
       </form>
     </Dialog>
   );
 }
-

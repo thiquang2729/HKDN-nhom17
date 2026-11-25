@@ -2,14 +2,88 @@ import { Router } from 'express';
 import { Prisma } from '@prisma/client';
 import { fail, iso, type PortalContextHelpers } from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
-import { validateTierContinuity } from './pricing.domain.js';
+import {
+  hasEffectiveDateOverlap,
+  validateMethodTiers,
+} from './pricing.domain.js';
 import {
   createServiceRateSchema,
   createServiceSchema,
   createTariffPlanSchema,
+  updateServiceRateSchema,
   updateServiceSchema,
   updateTariffTiersSchema,
 } from './pricing.schemas.js';
+
+function mapTariffPlan(p: {
+  id: string;
+  utility: string;
+  name: string;
+  pricingMethod: string;
+  validFrom: Date;
+  validTo: Date | null;
+  version: number;
+  usedOnIssuedInvoice: boolean;
+  tiers: Array<{
+    id: string;
+    tariffPlanId: string;
+    position: number;
+    fromQuantity: Prisma.Decimal | number;
+    toQuantity: Prisma.Decimal | number | null;
+    unitPriceVnd: Prisma.Decimal | number;
+  }>;
+}) {
+  return {
+    id: p.id,
+    utility: p.utility,
+    name: p.name,
+    pricingMethod: p.pricingMethod,
+    validFrom: iso(p.validFrom)!,
+    validTo: iso(p.validTo),
+    version: p.version,
+    usedOnIssuedInvoice: p.usedOnIssuedInvoice,
+    tiers: p.tiers.map((t) => ({
+      id: t.id,
+      tariffPlanId: t.tariffPlanId,
+      position: t.position,
+      fromQuantity: Number(t.fromQuantity),
+      toQuantity: t.toQuantity === null ? null : Number(t.toQuantity),
+      unitPriceVnd: Number(t.unitPriceVnd),
+    })),
+  };
+}
+
+function mapServiceItem(s: {
+  id: string;
+  code: string;
+  name: string;
+  billingBasis: string;
+  active: boolean;
+  rates: Array<{
+    id: string;
+    serviceId: string;
+    validFrom: Date;
+    validTo: Date | null;
+    amountVnd: Prisma.Decimal | number;
+    usedOnIssuedInvoice: boolean;
+  }>;
+}) {
+  return {
+    id: s.id,
+    code: s.code,
+    name: s.name,
+    billingBasis: s.billingBasis,
+    active: s.active,
+    rates: s.rates.map((r) => ({
+      id: r.id,
+      serviceId: r.serviceId,
+      validFrom: iso(r.validFrom)!,
+      validTo: iso(r.validTo),
+      amountVnd: Number(r.amountVnd),
+      usedOnIssuedInvoice: r.usedOnIssuedInvoice,
+    })),
+  };
+}
 
 export function createPricingRouter(portal: PortalContextHelpers): Router {
   const router = Router();
@@ -23,24 +97,8 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
       orderBy: [{ utility: 'asc' }, { validFrom: 'desc' }],
     });
     res.json({
-      data: plans.map((p) => ({
-        id: p.id,
-        utility: p.utility,
-        name: p.name,
-        pricingMethod: p.pricingMethod,
-        validFrom: iso(p.validFrom),
-        validTo: iso(p.validTo),
-        version: p.version,
-        usedOnIssuedInvoice: p.usedOnIssuedInvoice,
-        tiers: p.tiers.map((t) => ({
-          id: t.id,
-          tariffPlanId: t.tariffPlanId,
-          position: t.position,
-          fromQuantity: Number(t.fromQuantity),
-          toQuantity: t.toQuantity === null ? null : Number(t.toQuantity),
-          unitPriceVnd: Number(t.unitPriceVnd),
-        })),
-      })),
+      data: plans.map(mapTariffPlan),
+      canManage: ctx.member.role === 'landlord',
     });
   });
 
@@ -49,10 +107,27 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
     if (input.validTo && input.validTo < input.validFrom) {
       return fail(422, 'Ngày hết hiệu lực phải lớn hơn hoặc bằng ngày bắt đầu.');
     }
-    const continuityError = validateTierContinuity(input.tiers);
-    if (continuityError) return fail(422, continuityError);
+    const tierError = validateMethodTiers(input.pricingMethod, input.tiers);
+    if (tierError) return fail(422, tierError);
 
     const data = await mutate(req, 'pricing.manage', async (tx, ctx) => {
+      const siblings = await tx.tariffPlan.findMany({
+        where: { tenantId: ctx.tenantId, utility: input.utility },
+        select: { id: true, name: true, validFrom: true, validTo: true },
+      });
+      const overlapping = siblings.find((other) =>
+        hasEffectiveDateOverlap(
+          { validFrom: input.validFrom, validTo: input.validTo ?? null },
+          { validFrom: iso(other.validFrom)!, validTo: iso(other.validTo) },
+        ),
+      );
+      if (overlapping) {
+        return fail(
+          409,
+          `Khoảng hiệu lực bị chồng lấn với biểu giá "${overlapping.name}". Hãy đóng ngày hết hiệu lực của biểu giá cũ trước.`,
+        );
+      }
+
       const plan = await tx.tariffPlan.create({
         data: {
           tenantId: ctx.tenantId,
@@ -76,33 +151,112 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
       return plan;
     });
 
-    res.status(201).json({
-      data: {
-        id: data.id,
-        utility: data.utility,
-        name: data.name,
-        pricingMethod: data.pricingMethod,
-        validFrom: iso(data.validFrom),
-        validTo: iso(data.validTo),
-        version: data.version,
-        usedOnIssuedInvoice: data.usedOnIssuedInvoice,
-        tiers: data.tiers.map((t) => ({
-          id: t.id,
-          tariffPlanId: t.tariffPlanId,
-          position: t.position,
-          fromQuantity: Number(t.fromQuantity),
-          toQuantity: t.toQuantity === null ? null : Number(t.toQuantity),
-          unitPriceVnd: Number(t.unitPriceVnd),
-        })),
-      },
-    });
+    res.status(201).json({ data: mapTariffPlan(data) });
   });
 
   router.patch('/me/pricing/tariffs/:id', async (req, res) => {
     const id = uuid.parse(req.params.id);
     const input = updateTariffTiersSchema.parse(req.body);
-    const continuityError = validateTierContinuity(input.tiers);
-    if (continuityError) return fail(422, continuityError);
+
+    const data = await mutate(req, 'pricing.manage', async (tx, ctx) => {
+      const existing = await tx.tariffPlan.findFirst({
+        where: { id, tenantId: ctx.tenantId },
+        include: { tiers: { orderBy: { position: 'asc' } } },
+      });
+      if (!existing) return fail(404, 'Không tìm thấy biểu giá.');
+      if (existing.usedOnIssuedInvoice) {
+        return fail(
+          409,
+          'Biểu giá đã áp dụng cho hóa đơn phát hành nên không thể sửa trực tiếp. Hãy tạo biểu giá mới với ngày hiệu lực mới.',
+        );
+      }
+
+      const nextMethod = (input.pricingMethod ?? existing.pricingMethod) as
+        | 'fixed'
+        | 'tiered';
+      const nextValidFrom = input.validFrom ?? iso(existing.validFrom)!;
+      const nextValidTo =
+        input.validTo !== undefined ? input.validTo : iso(existing.validTo);
+
+      if (nextValidTo && nextValidTo < nextValidFrom) {
+        return fail(422, 'Ngày hết hiệu lực không được nhỏ hơn ngày bắt đầu.');
+      }
+
+      const nextTiers =
+        input.tiers ??
+        existing.tiers.map((t) => ({
+          position: t.position,
+          fromQuantity: Number(t.fromQuantity),
+          toQuantity: t.toQuantity === null ? null : Number(t.toQuantity),
+          unitPriceVnd: Number(t.unitPriceVnd),
+        }));
+
+      const tierError = validateMethodTiers(nextMethod, nextTiers);
+      if (tierError) return fail(422, tierError);
+
+      const siblings = await tx.tariffPlan.findMany({
+        where: {
+          tenantId: ctx.tenantId,
+          utility: existing.utility,
+          id: { not: id },
+        },
+        select: { id: true, name: true, validFrom: true, validTo: true },
+      });
+      const overlapping = siblings.find((other) =>
+        hasEffectiveDateOverlap(
+          { validFrom: nextValidFrom, validTo: nextValidTo ?? null },
+          { validFrom: iso(other.validFrom)!, validTo: iso(other.validTo) },
+        ),
+      );
+      if (overlapping) {
+        return fail(
+          409,
+          `Khoảng hiệu lực bị chồng lấn với biểu giá "${overlapping.name}".`,
+        );
+      }
+
+      if (input.tiers) {
+        await tx.tariffTier.deleteMany({ where: { tariffPlanId: id } });
+      }
+      const updated = await tx.tariffPlan.update({
+        where: { id },
+        data: {
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.pricingMethod !== undefined
+            ? { pricingMethod: input.pricingMethod }
+            : {}),
+          ...(input.validFrom !== undefined
+            ? { validFrom: new Date(input.validFrom + 'T00:00:00Z') }
+            : {}),
+          ...(input.validTo !== undefined
+            ? { validTo: input.validTo ? new Date(input.validTo + 'T00:00:00Z') : null }
+            : {}),
+          version: { increment: 1 },
+          ...(input.tiers
+            ? {
+                tiers: {
+                  create: input.tiers.map((t) => ({
+                    position: t.position,
+                    fromQuantity: new Prisma.Decimal(t.fromQuantity),
+                    toQuantity:
+                      t.toQuantity === null ? null : new Prisma.Decimal(t.toQuantity),
+                    unitPriceVnd: new Prisma.Decimal(t.unitPriceVnd),
+                  })),
+                },
+              }
+            : {}),
+        },
+        include: { tiers: { orderBy: { position: 'asc' } } },
+      });
+      await audit(tx, ctx, 'pricing.tariff.updated', id);
+      return updated;
+    });
+
+    res.json({ data: mapTariffPlan(data) });
+  });
+
+  router.delete('/me/pricing/tariffs/:id', async (req, res) => {
+    const id = uuid.parse(req.params.id);
 
     const data = await mutate(req, 'pricing.manage', async (tx, ctx) => {
       const existing = await tx.tariffPlan.findFirst({
@@ -112,57 +266,15 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
       if (existing.usedOnIssuedInvoice) {
         return fail(
           409,
-          'Biểu giá đã áp dụng cho hóa đơn phát hành nên không thể sửa trực tiếp. Hãy tạo biểu giá mới với ngày hiệu lực mới.',
+          'Không thể xóa biểu giá đã áp dụng cho hóa đơn phát hành.',
         );
       }
-      if (input.validTo && new Date(input.validTo + 'T00:00:00Z') < existing.validFrom) {
-        return fail(422, 'Ngày hết hiệu lực không được nhỏ hơn ngày bắt đầu.');
-      }
-
-      await tx.tariffTier.deleteMany({ where: { tariffPlanId: id } });
-      const updated = await tx.tariffPlan.update({
-        where: { id },
-        data: {
-          ...(input.name ? { name: input.name } : {}),
-          ...(input.validTo !== undefined
-            ? { validTo: input.validTo ? new Date(input.validTo + 'T00:00:00Z') : null }
-            : {}),
-          version: { increment: 1 },
-          tiers: {
-            create: input.tiers.map((t) => ({
-              position: t.position,
-              fromQuantity: new Prisma.Decimal(t.fromQuantity),
-              toQuantity: t.toQuantity === null ? null : new Prisma.Decimal(t.toQuantity),
-              unitPriceVnd: new Prisma.Decimal(t.unitPriceVnd),
-            })),
-          },
-        },
-        include: { tiers: { orderBy: { position: 'asc' } } },
-      });
-      await audit(tx, ctx, 'pricing.tariff.updated', id);
-      return updated;
+      await tx.tariffPlan.delete({ where: { id } });
+      await audit(tx, ctx, 'pricing.tariff.deleted', id);
+      return { id };
     });
 
-    res.json({
-      data: {
-        id: data.id,
-        utility: data.utility,
-        name: data.name,
-        pricingMethod: data.pricingMethod,
-        validFrom: iso(data.validFrom),
-        validTo: iso(data.validTo),
-        version: data.version,
-        usedOnIssuedInvoice: data.usedOnIssuedInvoice,
-        tiers: data.tiers.map((t) => ({
-          id: t.id,
-          tariffPlanId: t.tariffPlanId,
-          position: t.position,
-          fromQuantity: Number(t.fromQuantity),
-          toQuantity: t.toQuantity === null ? null : Number(t.toQuantity),
-          unitPriceVnd: Number(t.unitPriceVnd),
-        })),
-      },
-    });
+    res.json({ data });
   });
 
   router.get('/me/pricing/services', async (req, res) => {
@@ -173,31 +285,26 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
       orderBy: { code: 'asc' },
     });
     res.json({
-      data: services.map((s) => ({
-        id: s.id,
-        code: s.code,
-        name: s.name,
-        billingBasis: s.billingBasis,
-        active: s.active,
-        rates: s.rates.map((r) => ({
-          id: r.id,
-          serviceId: r.serviceId,
-          validFrom: iso(r.validFrom),
-          validTo: iso(r.validTo),
-          amountVnd: Number(r.amountVnd),
-          usedOnIssuedInvoice: r.usedOnIssuedInvoice,
-        })),
-      })),
+      data: services.map(mapServiceItem),
+      canManage: ctx.member.role === 'landlord',
     });
   });
 
   router.post('/me/pricing/services', async (req, res) => {
     const input = createServiceSchema.parse(req.body);
     const data = await mutate(req, 'pricing.manage', async (tx, ctx) => {
+      const code = input.code.toUpperCase();
+      const duplicate = await tx.serviceItem.findFirst({
+        where: { tenantId: ctx.tenantId, code },
+      });
+      if (duplicate) {
+        return fail(409, `Mã dịch vụ "${code}" đã tồn tại.`);
+      }
+
       const created = await tx.serviceItem.create({
         data: {
           tenantId: ctx.tenantId,
-          code: input.code.toUpperCase(),
+          code,
           name: input.name,
           billingBasis: input.billingBasis,
           rates: {
@@ -212,30 +319,16 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
       await audit(tx, ctx, 'pricing.service.created', created.id);
       return created;
     });
-    res.status(201).json({
-      data: {
-        id: data.id,
-        code: data.code,
-        name: data.name,
-        billingBasis: data.billingBasis,
-        active: data.active,
-        rates: data.rates.map((r) => ({
-          id: r.id,
-          serviceId: r.serviceId,
-          validFrom: iso(r.validFrom),
-          validTo: iso(r.validTo),
-          amountVnd: Number(r.amountVnd),
-          usedOnIssuedInvoice: r.usedOnIssuedInvoice,
-        })),
-      },
-    });
+    res.status(201).json({ data: mapServiceItem(data) });
   });
 
   router.patch('/me/pricing/services/:id', async (req, res) => {
     const id = uuid.parse(req.params.id);
     const input = updateServiceSchema.parse(req.body);
     const data = await mutate(req, 'pricing.manage', async (tx, ctx) => {
-      const existing = await tx.serviceItem.findFirst({ where: { id, tenantId: ctx.tenantId } });
+      const existing = await tx.serviceItem.findFirst({
+        where: { id, tenantId: ctx.tenantId },
+      });
       if (!existing) return fail(404, 'Không tìm thấy dịch vụ.');
       const updated = await tx.serviceItem.update({
         where: { id },
@@ -244,9 +337,31 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
           ...(input.billingBasis !== undefined ? { billingBasis: input.billingBasis } : {}),
           ...(input.active !== undefined ? { active: input.active } : {}),
         },
+        include: { rates: { orderBy: { validFrom: 'desc' } } },
       });
       await audit(tx, ctx, 'pricing.service.updated', id);
       return updated;
+    });
+    res.json({ data: mapServiceItem(data) });
+  });
+
+  router.delete('/me/pricing/services/:id', async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    const data = await mutate(req, 'pricing.manage', async (tx, ctx) => {
+      const existing = await tx.serviceItem.findFirst({
+        where: { id, tenantId: ctx.tenantId },
+        include: { rates: true },
+      });
+      if (!existing) return fail(404, 'Không tìm thấy dịch vụ.');
+      if (existing.rates.some((r) => r.usedOnIssuedInvoice)) {
+        return fail(
+          409,
+          'Không thể xóa dịch vụ đã áp dụng trên hóa đơn phát hành. Hãy chuyển sang Tạm ngừng.',
+        );
+      }
+      await tx.serviceItem.delete({ where: { id } });
+      await audit(tx, ctx, 'pricing.service.deleted', id);
+      return { id };
     });
     res.json({ data });
   });
@@ -258,8 +373,25 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
       return fail(422, 'Ngày hết hiệu lực phải lớn hơn hoặc bằng ngày bắt đầu.');
     }
     const data = await mutate(req, 'pricing.manage', async (tx, ctx) => {
-      const service = await tx.serviceItem.findFirst({ where: { id, tenantId: ctx.tenantId } });
+      const service = await tx.serviceItem.findFirst({
+        where: { id, tenantId: ctx.tenantId },
+        include: { rates: true },
+      });
       if (!service) return fail(404, 'Không tìm thấy dịch vụ.');
+
+      const overlapping = service.rates.find((other) =>
+        hasEffectiveDateOverlap(
+          { validFrom: input.validFrom, validTo: input.validTo ?? null },
+          { validFrom: iso(other.validFrom)!, validTo: iso(other.validTo) },
+        ),
+      );
+      if (overlapping) {
+        return fail(
+          409,
+          'Khoảng hiệu lực bị chồng lấn với mức giá dịch vụ hiện có. Hãy đóng ngày hết hiệu lực của mức giá cũ trước.',
+        );
+      }
+
       const rate = await tx.serviceRate.create({
         data: {
           serviceId: id,
@@ -275,12 +407,110 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
       data: {
         id: data.id,
         serviceId: data.serviceId,
-        validFrom: iso(data.validFrom),
+        validFrom: iso(data.validFrom)!,
         validTo: iso(data.validTo),
         amountVnd: Number(data.amountVnd),
         usedOnIssuedInvoice: data.usedOnIssuedInvoice,
       },
     });
+  });
+
+  router.patch('/me/pricing/services/:id/rates/:rateId', async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    const rateId = uuid.parse(req.params.rateId);
+    const input = updateServiceRateSchema.parse(req.body);
+
+    const data = await mutate(req, 'pricing.manage', async (tx, ctx) => {
+      const service = await tx.serviceItem.findFirst({
+        where: { id, tenantId: ctx.tenantId },
+        include: { rates: true },
+      });
+      if (!service) return fail(404, 'Không tìm thấy dịch vụ.');
+
+      const existing = service.rates.find((r) => r.id === rateId);
+      if (!existing) return fail(404, 'Không tìm thấy mức giá dịch vụ.');
+      if (existing.usedOnIssuedInvoice) {
+        return fail(
+          409,
+          'Mức giá đã dùng trên hóa đơn phát hành không thể sửa. Hãy tạo mức giá mới với ngày hiệu lực mới.',
+        );
+      }
+
+      const nextValidFrom = input.validFrom ?? iso(existing.validFrom)!;
+      const nextValidTo =
+        input.validTo !== undefined ? input.validTo : iso(existing.validTo);
+      if (nextValidTo && nextValidTo < nextValidFrom) {
+        return fail(422, 'Ngày hết hiệu lực phải lớn hơn hoặc bằng ngày bắt đầu.');
+      }
+
+      const overlapping = service.rates.find(
+        (other) =>
+          other.id !== rateId &&
+          hasEffectiveDateOverlap(
+            { validFrom: nextValidFrom, validTo: nextValidTo ?? null },
+            { validFrom: iso(other.validFrom)!, validTo: iso(other.validTo) },
+          ),
+      );
+      if (overlapping) {
+        return fail(409, 'Khoảng hiệu lực bị chồng lấn với mức giá dịch vụ khác.');
+      }
+
+      const updated = await tx.serviceRate.update({
+        where: { id: rateId },
+        data: {
+          ...(input.validFrom !== undefined
+            ? { validFrom: new Date(input.validFrom + 'T00:00:00Z') }
+            : {}),
+          ...(input.validTo !== undefined
+            ? { validTo: input.validTo ? new Date(input.validTo + 'T00:00:00Z') : null }
+            : {}),
+          ...(input.amountVnd !== undefined
+            ? { amountVnd: new Prisma.Decimal(input.amountVnd) }
+            : {}),
+        },
+      });
+      await audit(tx, ctx, 'pricing.service_rate.updated', rateId);
+      return updated;
+    });
+
+    res.json({
+      data: {
+        id: data.id,
+        serviceId: data.serviceId,
+        validFrom: iso(data.validFrom)!,
+        validTo: iso(data.validTo),
+        amountVnd: Number(data.amountVnd),
+        usedOnIssuedInvoice: data.usedOnIssuedInvoice,
+      },
+    });
+  });
+
+  router.delete('/me/pricing/services/:id/rates/:rateId', async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    const rateId = uuid.parse(req.params.rateId);
+
+    const data = await mutate(req, 'pricing.manage', async (tx, ctx) => {
+      const service = await tx.serviceItem.findFirst({
+        where: { id, tenantId: ctx.tenantId },
+        include: { rates: true },
+      });
+      if (!service) return fail(404, 'Không tìm thấy dịch vụ.');
+
+      const existing = service.rates.find((r) => r.id === rateId);
+      if (!existing) return fail(404, 'Không tìm thấy mức giá dịch vụ.');
+      if (existing.usedOnIssuedInvoice) {
+        return fail(409, 'Không thể xóa mức giá đã áp dụng trên hóa đơn phát hành.');
+      }
+      if (service.rates.length <= 1) {
+        return fail(409, 'Dịch vụ cần giữ lại ít nhất một mức giá.');
+      }
+
+      await tx.serviceRate.delete({ where: { id: rateId } });
+      await audit(tx, ctx, 'pricing.service_rate.deleted', rateId);
+      return { id: rateId };
+    });
+
+    res.json({ data });
   });
 
   return router;

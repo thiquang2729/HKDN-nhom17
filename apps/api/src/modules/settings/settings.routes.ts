@@ -1,0 +1,270 @@
+import { Router } from 'express';
+import { fail, type PortalContextHelpers } from '../../portal/context.js';
+import { uuid } from '../../portal/validation.js';
+import {
+  buildFloorDtos,
+  computeMissingFloorNumbers,
+  defaultFloorName,
+  validateFloorDeletion,
+  validateFloorSortOrderChange,
+} from './settings.domain.js';
+import {
+  createFloorSchema,
+  updateFloorSchema,
+  updatePropertySettingsSchema,
+} from './settings.schemas.js';
+
+export function createSettingsRouter(portal: PortalContextHelpers): Router {
+  const router = Router();
+  const { db, context, mutate, audit } = portal;
+
+  router.get('/me/property-settings', async (req, res) => {
+    const ctx = await context(req, 'settings.read');
+    const org = await db.organization.findUnique({
+      where: { id: ctx.tenantId },
+      select: {
+        id: true,
+        name: true,
+        address: true,
+        timezone: true,
+        billingCloseDay: true,
+        dueDays: true,
+        updatedAt: true,
+      },
+    });
+    if (!org) return fail(404, 'Không tìm thấy cấu hình cơ sở.');
+
+    res.json({
+      data: {
+        id: org.id,
+        name: org.name,
+        address: org.address,
+        timezone: org.timezone,
+        billingCloseDay: org.billingCloseDay,
+        dueDays: org.dueDays,
+        updatedAt: org.updatedAt.toISOString(),
+      },
+      canManage: ctx.member.role === 'landlord',
+    });
+  });
+
+  router.patch('/me/property-settings', async (req, res) => {
+    const input = updatePropertySettingsSchema.parse(req.body);
+    const updated = await mutate(req, 'settings.manage', async (tx, ctx) => {
+      const org = await tx.organization.update({
+        where: { id: ctx.tenantId },
+        data: {
+          name: input.name,
+          address: input.address,
+          timezone: input.timezone,
+          billingCloseDay: input.billingCloseDay,
+          dueDays: input.dueDays,
+        },
+        select: {
+          id: true,
+          name: true,
+          address: true,
+          timezone: true,
+          billingCloseDay: true,
+          dueDays: true,
+          updatedAt: true,
+        },
+      });
+      await audit(tx, ctx, 'settings.property.updated', org.id);
+      return org;
+    });
+
+    res.json({
+      data: {
+        id: updated.id,
+        name: updated.name,
+        address: updated.address,
+        timezone: updated.timezone,
+        billingCloseDay: updated.billingCloseDay,
+        dueDays: updated.dueDays,
+        updatedAt: updated.updatedAt.toISOString(),
+      },
+    });
+  });
+
+  router.get('/me/floors', async (req, res) => {
+    const ctx = await context(req, 'settings.read');
+    const [existingFloors, rooms] = await Promise.all([
+      db.floor.findMany({
+        where: { tenantId: ctx.tenantId },
+        orderBy: { sortOrder: 'asc' },
+      }),
+      db.room.findMany({
+        where: { tenantId: ctx.tenantId, operationalStatus: { not: 'inactive' } },
+        select: { floor: true, operationalStatus: true },
+      }),
+    ]);
+
+    const missingFloors = computeMissingFloorNumbers(
+      existingFloors.map((f) => f.sortOrder),
+      rooms,
+    );
+
+    let floors = existingFloors;
+    if (missingFloors.length > 0) {
+      await db.floor.createMany({
+        data: missingFloors.map((floorNum) => ({
+          tenantId: ctx.tenantId,
+          name: defaultFloorName(floorNum),
+          sortOrder: floorNum,
+        })),
+        skipDuplicates: true,
+      });
+      floors = await db.floor.findMany({
+        where: { tenantId: ctx.tenantId },
+        orderBy: { sortOrder: 'asc' },
+      });
+    }
+
+    res.json({
+      data: buildFloorDtos(floors, rooms),
+      canManage: ctx.member.role === 'landlord',
+    });
+  });
+
+  router.post('/me/floors', async (req, res) => {
+    const input = createFloorSchema.parse(req.body);
+    const created = await mutate(req, 'settings.manage', async (tx, ctx) => {
+      const duplicate = await tx.floor.findFirst({
+        where: {
+          tenantId: ctx.tenantId,
+          OR: [{ sortOrder: input.sortOrder }, { name: input.name }],
+        },
+      });
+      if (duplicate) {
+        if (duplicate.sortOrder === input.sortOrder) {
+          return fail(409, `Thứ tự tầng ${input.sortOrder} đã tồn tại.`);
+        }
+        return fail(409, `Tên tầng "${input.name}" đã tồn tại.`);
+      }
+
+      const floor = await tx.floor.create({
+        data: {
+          tenantId: ctx.tenantId,
+          name: input.name,
+          sortOrder: input.sortOrder,
+        },
+      });
+      await audit(tx, ctx, 'settings.floor.created', floor.id);
+      const roomCount = await tx.room.count({
+        where: {
+          tenantId: ctx.tenantId,
+          floor: floor.sortOrder,
+          operationalStatus: { not: 'inactive' },
+        },
+      });
+      return { floor, roomCount };
+    });
+
+    res.status(201).json({
+      data: {
+        id: created.floor.id,
+        name: created.floor.name,
+        sortOrder: created.floor.sortOrder,
+        roomCount: created.roomCount,
+        createdAt: created.floor.createdAt.toISOString(),
+        updatedAt: created.floor.updatedAt.toISOString(),
+      },
+    });
+  });
+
+  router.patch('/me/floors/:id', async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    const input = updateFloorSchema.parse(req.body);
+
+    const updated = await mutate(req, 'settings.manage', async (tx, ctx) => {
+      const existing = await tx.floor.findFirst({
+        where: { id, tenantId: ctx.tenantId },
+      });
+      if (!existing) return fail(404, 'Không tìm thấy tầng.');
+
+      const roomCount = await tx.room.count({
+        where: {
+          tenantId: ctx.tenantId,
+          floor: existing.sortOrder,
+          operationalStatus: { not: 'inactive' },
+        },
+      });
+
+      const nextSortOrder = input.sortOrder ?? existing.sortOrder;
+      const nextName = input.name ?? existing.name;
+
+      const sortOrderError = validateFloorSortOrderChange(
+        existing.sortOrder,
+        nextSortOrder,
+        roomCount,
+      );
+      if (sortOrderError) return fail(409, sortOrderError);
+
+      const duplicate = await tx.floor.findFirst({
+        where: {
+          tenantId: ctx.tenantId,
+          id: { not: id },
+          OR: [{ sortOrder: nextSortOrder }, { name: nextName }],
+        },
+      });
+      if (duplicate) {
+        if (duplicate.sortOrder === nextSortOrder) {
+          return fail(409, `Thứ tự tầng ${nextSortOrder} đã tồn tại.`);
+        }
+        return fail(409, `Tên tầng "${nextName}" đã tồn tại.`);
+      }
+
+      const floor = await tx.floor.update({
+        where: { id },
+        data: {
+          name: nextName,
+          sortOrder: nextSortOrder,
+        },
+      });
+      await audit(tx, ctx, 'settings.floor.updated', floor.id);
+      return { floor, roomCount };
+    });
+
+    res.json({
+      data: {
+        id: updated.floor.id,
+        name: updated.floor.name,
+        sortOrder: updated.floor.sortOrder,
+        roomCount: updated.roomCount,
+        createdAt: updated.floor.createdAt.toISOString(),
+        updatedAt: updated.floor.updatedAt.toISOString(),
+      },
+    });
+  });
+
+  router.delete('/me/floors/:id', async (req, res) => {
+    const id = uuid.parse(req.params.id);
+
+    const deleted = await mutate(req, 'settings.manage', async (tx, ctx) => {
+      const existing = await tx.floor.findFirst({
+        where: { id, tenantId: ctx.tenantId },
+      });
+      if (!existing) return fail(404, 'Không tìm thấy tầng.');
+
+      const roomCount = await tx.room.count({
+        where: {
+          tenantId: ctx.tenantId,
+          floor: existing.sortOrder,
+          operationalStatus: { not: 'inactive' },
+        },
+      });
+
+      const deletionError = validateFloorDeletion(roomCount);
+      if (deletionError) return fail(409, deletionError);
+
+      await tx.floor.delete({ where: { id } });
+      await audit(tx, ctx, 'settings.floor.deleted', id);
+      return { id };
+    });
+
+    res.json({ data: deleted });
+  });
+
+  return router;
+}

@@ -18,6 +18,7 @@ import { createCashLedgerRouter } from '../modules/cash-ledger/index.js';
 import { createReportsRouter } from '../modules/reports/index.js';
 import { createTicketsRouter } from '../modules/tickets/index.js';
 import { createCommunicationsRouter } from '../modules/communications/index.js';
+import { createSettingsRouter } from '../modules/settings/index.js';
 
 export interface PortalOptions {
   origin: string;
@@ -295,6 +296,7 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
   router.use(createReportsRouter(portalCtx));
   router.use(createTicketsRouter(portalCtx));
   router.use(createCommunicationsRouter(portalCtx));
+  router.use(createSettingsRouter(portalCtx));
 
   app.use((_req,res)=>res.status(404).json({detail:'Không tìm thấy tài nguyên.'}));
   const errorHandler:ErrorRequestHandler=(error,_req,res,_next)=>{

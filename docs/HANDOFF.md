@@ -366,3 +366,42 @@ Tài liệu này ghi nhận các phần đã hoàn thành theo quy tắc bàn gi
 
 ### 4. Lưu ý tích hợp
 - Dùng nguyên các endpoint `/api/v1/me/tenant-memberships/*` đang chạy ở `@hkdn/api`, không cần migration hay khởi động lại API.
+
+---
+
+## 2026-11-25 (Cập nhật 4) — Hoàn thiện Backend & nối Frontend Cấu hình cơ sở (`/admin/settings`, `A01 / B05` — `FR.09.2.1` + `FR.09.3.1`)
+
+### 1. Database Schema & Migration (`database/schema.prisma`, `database/migrations/202611250001_property_settings_and_floors/`)
+- Mở rộng bảng `Organization`: bổ sung `timezone` (mặc định `Asia/Ho_Chi_Minh`), `billingCloseDay` (`CHECK 1..28`, mặc định `25`), `dueDays` (`CHECK 0..60`, mặc định `5`), `updatedAt`.
+- Thêm bảng `Floor` (`tenantId`, `name`, `sortOrder`, `createdAt`, `updatedAt`, unique `(tenantId, sortOrder)` và `(tenantId, name)`).
+- Đã chạy `npm run db:validate` (**Pass**) và `npm run db:migrate` áp dụng thành công vào MySQL `hkdn_db`.
+
+### 2. Backend (`apps/api/src/modules/settings/` & `apps/api/src/modules/pricing/`)
+- **Module mới `settings` (`A01 / FR.09.2.1`):**
+  - Thêm quyền `settings.read` (`admin` + `manager`) và `settings.manage` (**chỉ `admin`**) trong `apps/api/src/portal/context.ts`; mount `createSettingsRouter` vào `apps/api/src/portal/app.ts`.
+  - Endpoints:
+    - `GET /api/v1/me/property-settings` (`settings.read`) & `PATCH /api/v1/me/property-settings` (`settings.manage`, audit `settings.property.updated`).
+    - `GET /api/v1/me/floors` (`settings.read`, tự động đồng bộ các tầng đang có từ `Room.floor` kèm đếm số phòng đang hoạt động).
+    - `POST /api/v1/me/floors`, `PATCH /api/v1/me/floors/:id`, `DELETE /api/v1/me/floors/:id` (`settings.manage`): chặn đổi `sortOrder` hoặc xóa tầng khi đang có phòng gắn (`409`), ghi audit `settings.floor.*`.
+- **Gia cố module `pricing` (`B05 / FR.09.3.1`):**
+  - Bổ sung `hasEffectiveDateOverlap` và `validateMethodTiers` (kiểm tra `fixed` đúng 1 bậc `[0, ∞)`, `tiered` nối tiếp không chồng).
+  - Chặn chồng khoảng hiệu lực (`409`) khi tạo/sửa `TariffPlan` cùng loại tiện ích và `ServiceRate` cùng dịch vụ.
+  - Bổ sung `DELETE /api/v1/me/pricing/tariffs/:id`, `DELETE /api/v1/me/pricing/services/:id`, `PATCH/DELETE /api/v1/me/pricing/services/:id/rates/:rateId` — chặn sửa/xóa mọi bản ghi đã dùng trên hóa đơn phát hành (`usedOnIssuedInvoice = true` → `409`), chặn `403` với `manager`/`resident`.
+
+### 3. Frontend Admin (`/admin/settings`)
+- Tạo `apps/web/src/features/admin/lib/settings-api.ts` nối toàn bộ 2 tab sang `/api/v1/me/property-settings`, `/api/v1/me/floors`, `/api/v1/me/pricing/tariffs`, `/api/v1/me/pricing/services`.
+- Nối hoàn toàn 7 file UI bỏ `SampleDataNotice`, `InlineActionFeedback` và `useAdminSampleStore`:
+  - `settings-page.tsx`, `floor-dialog.tsx`
+  - `pricing-management-panel.tsx`, `tariff-plan-dialog.tsx`, `tariff-tiers-sheet.tsx`, `service-dialog.tsx`, `service-rates-sheet.tsx`
+- Dùng chuẩn component theo `AGENTS.md`: `Tabs`, `Card`, `Table`, `Field`, `Select`, `DatePicker`, `Switch`, `ToggleGroup`, `Badge`, `StatusIndicator`, `Dialog`, `Sheet`, `AlertDialog`, `Alert`, `Skeleton`, `Spinner`, `TablePagination`, `toast.add`.
+
+### 4. Kiểm thử đã chạy
+- `npm run db:validate` & `npm run db:migrate`: **Pass**
+- `npm run typecheck -w @hkdn/api` & `npm run build -w @hkdn/api`: **Pass**
+- `npm test -w @hkdn/api` (`vitest run`): **Pass — 20/20 test files, 89/89 tests** (bổ sung `settings.domain.test.ts`, `settings.routes.test.ts`, `pricing.routes.test.ts`).
+- `npm run typecheck -w @hkdn/web` & `npm run build -w @hkdn/web`: **Pass**
+- `npx eslint` trên toàn bộ 18 file backend & frontend tạo/sửa: **Pass (0 lỗi)**.
+
+### 5. Lưu ý tích hợp & Bước tiếp theo
+- **Khởi động lại `@hkdn/api`** (`npm run dev -w @hkdn/api`) để nạp Prisma Client mới (`Organization.timezone/billingCloseDay/dueDays`, `Floor`) và các route `/me/property-settings`, `/me/floors`, `/me/pricing/*`. Nếu trước đó server dev đang giữ khóa DLL trên Windows lúc `db:generate`, dừng server dev và chạy lại `npm run db:generate` rồi khởi động lại.
+- Toàn bộ các trang Admin Bên B đã nối API thật; phần còn lại chính là **Cổng cư dân (`/resident`)**: Hóa đơn (`/me/resident/invoices`), Sự cố sửa chữa (`/me/resident/tickets*`), Bảng tin (`/me/resident/notices*`).

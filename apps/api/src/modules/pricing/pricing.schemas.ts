@@ -29,10 +29,13 @@ export const createTariffPlanSchema = z
 export const updateTariffTiersSchema = z
   .object({
     name: z.string().trim().min(2).max(120).optional(),
+    pricingMethod: pricingMethodSchema.optional(),
+    validFrom: isoDate.optional(),
     validTo: isoDate.nullable().optional(),
-    tiers: z.array(tariffTierInputSchema).min(1).max(20),
+    tiers: z.array(tariffTierInputSchema).min(1).max(20).optional(),
   })
-  .strict();
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, 'Cần ít nhất một trường để cập nhật.');
 
 export const createServiceSchema = z
   .object({
@@ -65,3 +68,12 @@ export const createServiceRateSchema = z
     amountVnd: z.number().int().min(0).max(1_000_000_000),
   })
   .strict();
+
+export const updateServiceRateSchema = z
+  .object({
+    validFrom: isoDate.optional(),
+    validTo: isoDate.nullable().optional(),
+    amountVnd: z.number().int().min(0).max(1_000_000_000).optional(),
+  })
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, 'Cần ít nhất một trường để cập nhật.');

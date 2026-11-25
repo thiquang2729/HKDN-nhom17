@@ -23,6 +23,40 @@ export function roundVnd(amount: number): number {
   return Math.round(amount);
 }
 
+export interface EffectiveDateRange {
+  validFrom: string;
+  validTo: string | null;
+}
+
+export function hasEffectiveDateOverlap(
+  a: EffectiveDateRange,
+  b: EffectiveDateRange,
+): boolean {
+  const aEnd = a.validTo ?? '9999-12-31';
+  const bEnd = b.validTo ?? '9999-12-31';
+  return a.validFrom <= bEnd && b.validFrom <= aEnd;
+}
+
+export function validateMethodTiers(
+  pricingMethod: 'fixed' | 'tiered',
+  tiers: PricingTierInput[],
+): string | null {
+  if (pricingMethod === 'fixed') {
+    if (tiers.length !== 1) {
+      return 'Biểu giá cố định chỉ được có đúng 1 bậc [0, ∞).';
+    }
+    const only = tiers[0]!;
+    if (only.fromQuantity !== 0 || only.toQuantity !== null) {
+      return 'Biểu giá cố định phải áp dụng từ 0 đến không giới hạn.';
+    }
+    if (only.unitPriceVnd < 0) {
+      return 'Đơn giá không được âm.';
+    }
+    return null;
+  }
+  return validateTierContinuity(tiers);
+}
+
 export function validateTierContinuity(tiers: PricingTierInput[]): string | null {
   if (tiers.length === 0) return 'Biểu giá phải có ít nhất một bậc.';
   const sorted = [...tiers].sort((a, b) => a.position - b.position);

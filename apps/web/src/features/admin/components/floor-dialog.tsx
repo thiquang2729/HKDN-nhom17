@@ -16,29 +16,35 @@ import {
   FieldSet,
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { useAdminSampleStore } from '@/features/admin/data/admin-sample-store';
-import type { FloorSampleItem } from '@/features/admin/data/sample-portal-data';
+import { Spinner } from '@/components/ui/spinner';
+import {
+  type ApiFloorItem,
+  createFloorApi,
+  updateFloorApi,
+} from '@/features/admin/lib/settings-api';
 
 export interface FloorDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  editingFloor?: FloorSampleItem | null;
-  onSaved?: (floor: FloorSampleItem, message: string) => void;
+  floors: readonly ApiFloorItem[];
+  editingFloor?: ApiFloorItem | null;
+  onSaved?: (floor: ApiFloorItem, message: string) => void;
 }
 
 export function FloorDialog({
   open,
   onOpenChange,
+  floors,
   editingFloor = null,
   onSaved,
 }: FloorDialogProps) {
-  const { floors, createFloor, updateFloor } = useAdminSampleStore();
-
   const isEditMode = editingFloor !== null;
+  const sortOrderLocked = isEditMode && (editingFloor?.roomCount ?? 0) > 0;
 
   const [name, setName] = React.useState('');
   const [sortOrderText, setSortOrderText] = React.useState('1');
   const [formError, setFormError] = React.useState<string | null>(null);
+  const [isSaving, setIsSaving] = React.useState(false);
 
   React.useEffect(() => {
     if (!open) return;
@@ -59,39 +65,60 @@ export function FloorDialog({
     setSortOrderText(String(nextOrder));
   }, [open, editingFloor, floors]);
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isSaving) return;
     setFormError(null);
 
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setFormError('Vui lòng nhập tên tầng.');
+      return;
+    }
+
     const parsedOrder = Number.parseInt(sortOrderText.trim(), 10);
-    if (!Number.isSafeInteger(parsedOrder)) {
-      setFormError('Thứ tự sắp xếp phải là một số nguyên hợp lệ.');
+    if (!Number.isSafeInteger(parsedOrder) || parsedOrder < -5 || parsedOrder > 100) {
+      setFormError('Thứ tự hiển thị phải là số nguyên từ -5 đến 100.');
       return;
     }
 
-    const result = isEditMode
-      ? updateFloor(editingFloor.id, { name, sortOrder: parsedOrder })
-      : createFloor({ name, sortOrder: parsedOrder });
+    setIsSaving(true);
+    try {
+      const saved = isEditMode
+        ? await updateFloorApi(editingFloor.id, {
+            name: trimmedName,
+            ...(sortOrderLocked ? {} : { sortOrder: parsedOrder }),
+          })
+        : await createFloorApi({ name: trimmedName, sortOrder: parsedOrder });
 
-    if (!result.ok) {
-      setFormError(result.error);
-      return;
+      const message = isEditMode
+        ? `Đã cập nhật tầng "${saved.name}".`
+        : `Đã thêm tầng "${saved.name}".`;
+
+      onSaved?.(saved, message);
+      onOpenChange(false);
+    } catch (error) {
+      setFormError(
+        error instanceof Error ? error.message : 'Không lưu được thông tin tầng.',
+      );
+    } finally {
+      setIsSaving(false);
     }
-
-    const message = isEditMode
-      ? `Đã cập nhật tầng "${result.data.name}" (thứ tự ${result.data.sortOrder}).`
-      : `Đã thêm tầng "${result.data.name}" (thứ tự ${result.data.sortOrder}).`;
-
-    onSaved?.(result.data, message);
-    onOpenChange(false);
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} className="max-w-md">
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && isSaving) return;
+        onOpenChange(nextOpen);
+      }}
+      className="max-w-md"
+    >
       <DialogHeader>
         <DialogTitle>{isEditMode ? 'Chỉnh sửa tầng' : 'Thêm tầng mới'}</DialogTitle>
         <DialogDescription>
-          Quản lý tầng trong tòa nhà duy nhất (A01 / FR.09.2.1). Thứ tự sắp xếp (sort_order) phải duy nhất.
+          Tên tầng và thứ tự hiển thị là duy nhất trong cơ sở.
         </DialogDescription>
       </DialogHeader>
 
@@ -99,7 +126,7 @@ export function FloorDialog({
         <FieldSet>
           <FieldGroup>
             <Field>
-              <FieldLabel htmlFor="floor-name">Tên tầng *</FieldLabel>
+              <FieldLabel htmlFor="floor-name">Tên tầng</FieldLabel>
               <Input
                 id="floor-name"
                 value={name}
@@ -108,26 +135,25 @@ export function FloorDialog({
                 maxLength={80}
                 required
               />
-              <FieldDescription>
-                Tên hiển thị trong Ma trận phòng và danh sách phòng/tầng.
-              </FieldDescription>
             </Field>
 
             <Field>
-              <FieldLabel htmlFor="floor-sort-order">Thứ tự hiển thị (sort_order) *</FieldLabel>
+              <FieldLabel htmlFor="floor-sort-order">Thứ tự tầng</FieldLabel>
               <Input
                 id="floor-sort-order"
                 type="number"
-                step={1}
-                placeholder="1"
+                min={-5}
+                max={100}
                 value={sortOrderText}
+                disabled={sortOrderLocked}
                 onChange={(event) => setSortOrderText(event.target.value)}
-                className="tabular-nums"
                 required
               />
-              <FieldDescription>
-                Số nguyên duy nhất dùng để sắp xếp tầng; tầng trệt có thể đặt 0.
-              </FieldDescription>
+              {sortOrderLocked && (
+                <FieldDescription>
+                  Không thể đổi số thứ tự vì đang có {editingFloor.roomCount} phòng gắn trên tầng này.
+                </FieldDescription>
+              )}
             </Field>
           </FieldGroup>
         </FieldSet>
@@ -135,13 +161,20 @@ export function FloorDialog({
         {formError && <FieldError>{formError}</FieldError>}
 
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+          <Button
+            type="button"
+            variant="outline"
+            isDisabled={isSaving}
+            onClick={() => onOpenChange(false)}
+          >
             Hủy
           </Button>
-          <Button type="submit">{isEditMode ? 'Lưu thay đổi' : 'Thêm tầng'}</Button>
+          <Button type="submit" isDisabled={isSaving}>
+            {isSaving && <Spinner data-icon="inline-start" aria-hidden="true" />}
+            {isEditMode ? 'Lưu thay đổi' : 'Thêm tầng'}
+          </Button>
         </DialogFooter>
       </form>
     </Dialog>
   );
 }
-

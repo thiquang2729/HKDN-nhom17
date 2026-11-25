@@ -13,6 +13,12 @@ import { Button } from "@/components/ui/button"
 
 const DialogTrigger = AriaDialogTrigger
 
+const DialogPortalContainerContext = React.createContext<HTMLElement | null>(null)
+
+function useDialogPortalContainer() {
+  return React.useContext(DialogPortalContainerContext)
+}
+
 export interface DialogProps
   extends Omit<React.ComponentProps<typeof AriaDialog>, "className" | "children"> {
   open?: boolean | undefined
@@ -38,10 +44,23 @@ function Dialog({
 }: DialogProps) {
   const controlledOpen = isOpen ?? open
   const isControlled = controlledOpen !== undefined
+  const [portalContainer, setPortalContainer] = React.useState<HTMLDivElement | null>(
+    null
+  )
 
   const modalContent = (
     <ModalOverlay
       isDismissable={isDismissable}
+      shouldCloseOnInteractOutside={(element) => {
+        if (
+          element.closest(
+            '[data-radix-popper-content-wrapper], [data-slot="select-content"], [data-slot="popover-content"]'
+          )
+        ) {
+          return false
+        }
+        return true
+      }}
       className={({ isEntering, isExiting }) =>
         cn(
           "fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4",
@@ -66,8 +85,9 @@ function Dialog({
           {...props}
         >
           {(renderProps) => (
-            <>
+            <DialogPortalContainerContext.Provider value={portalContainer}>
               {typeof children === "function" ? children(renderProps) : children}
+              <div ref={setPortalContainer} data-slot="dialog-portal-container" />
               {showCloseButton && (
                 <Button
                   slot="close"
@@ -80,7 +100,7 @@ function Dialog({
                   <span className="sr-only">Đóng</span>
                 </Button>
               )}
-            </>
+            </DialogPortalContainerContext.Provider>
           )}
         </AriaDialog>
       </Modal>
@@ -161,4 +181,5 @@ export {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
+  useDialogPortalContainer,
 }

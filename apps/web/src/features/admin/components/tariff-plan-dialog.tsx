@@ -10,35 +10,41 @@ import {
 } from '@/components/ui/dialog';
 import {
   Field,
-  FieldContent,
   FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
-  FieldSeparator,
   FieldSet,
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { NativeSelect } from '@/components/ui/native-select';
-import { useAdminSampleStore } from '@/features/admin/data/admin-sample-store';
-import type {
-  PricingMethod,
-  TariffPlanSampleItem,
-  UtilityKind,
-} from '@/features/admin/data/sample-portal-data';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Spinner } from '@/components/ui/spinner';
 import {
   addOneDayIsoDate,
   formatVnd,
   formatVndInWords,
   getCurrentIsoDate,
 } from '@/features/admin/lib/format';
+import {
+  type ApiPricingMethod,
+  type ApiTariffPlan,
+  type ApiUtilityKind,
+  createTariffPlanApi,
+  updateTariffPlanApi,
+} from '@/features/admin/lib/settings-api';
 
 export interface TariffPlanDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  editingPlan?: TariffPlanSampleItem | null;
-  presetVersionFromPlan?: TariffPlanSampleItem | null;
-  onSaved?: (plan: TariffPlanSampleItem, message: string, shouldOpenTiers: boolean) => void;
+  editingPlan?: ApiTariffPlan | null;
+  presetVersionFromPlan?: ApiTariffPlan | null;
+  onSaved?: (plan: ApiTariffPlan, message: string, shouldOpenTiers: boolean) => void;
 }
 
 export function TariffPlanDialog({
@@ -48,17 +54,16 @@ export function TariffPlanDialog({
   presetVersionFromPlan = null,
   onSaved,
 }: TariffPlanDialogProps) {
-  const { createTariffPlan, updateTariffPlan } = useAdminSampleStore();
-
   const isEditMode = editingPlan !== null;
 
-  const [utility, setUtility] = React.useState<UtilityKind>('electricity');
-  const [pricingMethod, setPricingMethod] = React.useState<PricingMethod>('fixed');
+  const [utility, setUtility] = React.useState<ApiUtilityKind>('electricity');
+  const [pricingMethod, setPricingMethod] = React.useState<ApiPricingMethod>('fixed');
   const [name, setName] = React.useState('');
   const [validFrom, setValidFrom] = React.useState(getCurrentIsoDate());
   const [validTo, setValidTo] = React.useState<string | null>(null);
   const [fixedPriceText, setFixedPriceText] = React.useState('3500');
   const [formError, setFormError] = React.useState<string | null>(null);
+  const [isSaving, setIsSaving] = React.useState(false);
 
   React.useEffect(() => {
     if (!open) return;
@@ -70,7 +75,11 @@ export function TariffPlanDialog({
       setName(editingPlan.name);
       setValidFrom(editingPlan.validFrom);
       setValidTo(editingPlan.validTo);
-      setFixedPriceText('');
+      setFixedPriceText(
+        editingPlan.pricingMethod === 'fixed' && editingPlan.tiers[0]
+          ? String(editingPlan.tiers[0].unitPriceVnd)
+          : '',
+      );
       return;
     }
 
@@ -83,9 +92,10 @@ export function TariffPlanDialog({
       setName(`${presetVersionFromPlan.name} (phiên bản mới)`);
       setValidFrom(nextStart);
       setValidTo(null);
-      setFixedPriceText(
-        presetVersionFromPlan.utility === 'electricity' ? '3500' : '22000',
-      );
+      const basePrice =
+        presetVersionFromPlan.tiers[0]?.unitPriceVnd ??
+        (presetVersionFromPlan.utility === 'electricity' ? 3500 : 22000);
+      setFixedPriceText(String(basePrice));
       return;
     }
 
@@ -98,210 +108,254 @@ export function TariffPlanDialog({
   }, [open, editingPlan, presetVersionFromPlan]);
 
   const parsedFixedPrice = Number(fixedPriceText.replace(/[.,\s]/g, ''));
-  const validFixedPrice =
-    Number.isSafeInteger(parsedFixedPrice) && parsedFixedPrice >= 0;
+  const hasFixedPrice = fixedPriceText.trim() !== '';
+  const validFixedPrice = Number.isSafeInteger(parsedFixedPrice) && parsedFixedPrice >= 0;
   const fixedPriceWords =
-    validFixedPrice && fixedPriceText.trim() !== ''
-      ? formatVndInWords(parsedFixedPrice)
-      : '';
+    hasFixedPrice && validFixedPrice ? formatVndInWords(parsedFixedPrice) : '';
+
   const unitLabel = utility === 'electricity' ? 'kWh' : 'm³';
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isSaving) return;
     setFormError(null);
 
-    if (isEditMode && editingPlan) {
-      const result = updateTariffPlan(editingPlan.id, {
-        name,
-        validFrom,
-        validTo,
-      });
-      if (!result.ok) {
-        setFormError(result.error);
+    const trimmedName = name.trim();
+    if (trimmedName.length < 2) {
+      setFormError('Tên biểu giá cần ít nhất 2 ký tự.');
+      return;
+    }
+
+    if (!validFrom) {
+      setFormError('Vui lòng chọn ngày bắt đầu hiệu lực.');
+      return;
+    }
+
+    if (validTo && validTo < validFrom) {
+      setFormError('Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu.');
+      return;
+    }
+
+    if (pricingMethod === 'fixed' && (!hasFixedPrice || !validFixedPrice)) {
+      setFormError('Đơn giá cố định phải là số nguyên không âm.');
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      if (isEditMode && editingPlan) {
+        const tiersPayload =
+          pricingMethod === 'fixed'
+            ? [
+                {
+                  position: 1,
+                  fromQuantity: 0,
+                  toQuantity: null,
+                  unitPriceVnd: parsedFixedPrice,
+                },
+              ]
+            : editingPlan.tiers.length > 0
+              ? editingPlan.tiers.map((t, index) => ({
+                  position: index + 1,
+                  fromQuantity: t.fromQuantity,
+                  toQuantity: t.toQuantity,
+                  unitPriceVnd: t.unitPriceVnd,
+                }))
+              : [
+                  {
+                    position: 1,
+                    fromQuantity: 0,
+                    toQuantity: null,
+                    unitPriceVnd: utility === 'electricity' ? 3500 : 20000,
+                  },
+                ];
+
+        const updated = await updateTariffPlanApi(editingPlan.id, {
+          name: trimmedName,
+          pricingMethod,
+          validFrom,
+          validTo,
+          tiers: tiersPayload,
+        });
+        onSaved?.(updated, `Đã cập nhật biểu giá "${updated.name}".`, false);
+        onOpenChange(false);
         return;
       }
+
+      const initialTiers =
+        pricingMethod === 'fixed'
+          ? [
+              {
+                position: 1,
+                fromQuantity: 0,
+                toQuantity: null,
+                unitPriceVnd: parsedFixedPrice,
+              },
+            ]
+          : presetVersionFromPlan && presetVersionFromPlan.tiers.length > 0
+            ? presetVersionFromPlan.tiers.map((t, index) => ({
+                position: index + 1,
+                fromQuantity: t.fromQuantity,
+                toQuantity: t.toQuantity,
+                unitPriceVnd: t.unitPriceVnd,
+              }))
+            : [
+                {
+                  position: 1,
+                  fromQuantity: 0,
+                  toQuantity: null,
+                  unitPriceVnd: utility === 'electricity' ? 3500 : 20000,
+                },
+              ];
+
+      const created = await createTariffPlanApi({
+        utility,
+        name: trimmedName,
+        pricingMethod,
+        validFrom,
+        validTo,
+        tiers: initialTiers,
+      });
+
       onSaved?.(
-        result.data,
-        `Đã cập nhật biểu giá "${result.data.name}".`,
-        false,
+        created,
+        `Đã tạo biểu giá "${created.name}".`,
+        created.pricingMethod === 'tiered',
       );
       onOpenChange(false);
-      return;
+    } catch (error) {
+      setFormError(
+        error instanceof Error ? error.message : 'Không lưu được biểu giá.',
+      );
+    } finally {
+      setIsSaving(false);
     }
-
-    if (
-      pricingMethod === 'fixed' &&
-      (fixedPriceText.trim() === '' || !validFixedPrice)
-    ) {
-      setFormError('Vui lòng nhập đơn giá cố định hợp lệ (số nguyên >= 0 VNĐ).');
-      return;
-    }
-
-    const result = createTariffPlan({
-      utility,
-      name,
-      pricingMethod,
-      validFrom,
-      validTo,
-      ...(pricingMethod === 'fixed' ? { fixedUnitPriceVnd: parsedFixedPrice } : {}),
-    });
-
-    if (!result.ok) {
-      setFormError(result.error);
-      return;
-    }
-
-    onSaved?.(
-      result.data,
-      `Đã tạo biểu giá "${result.data.name}" (${result.data.pricingMethod === 'fixed' ? 'cố định' : 'bậc thang'}).`,
-      result.data.pricingMethod === 'tiered',
-    );
-    onOpenChange(false);
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} className="sm:max-w-2xl">
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && isSaving) return;
+        onOpenChange(nextOpen);
+      }}
+      className="max-w-lg"
+    >
       <DialogHeader>
         <DialogTitle>
           {isEditMode
-            ? `Sửa biểu giá · ${editingPlan.name}`
+            ? 'Chỉnh sửa biểu giá'
             : presetVersionFromPlan
-              ? 'Tạo phiên bản thời hiệu biểu giá mới'
-              : 'Tạo biểu giá điện / nước mới'}
+              ? 'Tạo phiên bản biểu giá mới'
+              : 'Thêm biểu giá điện / nước'}
         </DialogTitle>
         <DialogDescription>
-          Khoảng thời hiệu cùng loại điện/nước không được chồng nhau; biểu giá đã lên hóa đơn phát hành không thể sửa trực tiếp (FR.09.3.1).
+          Khoảng hiệu lực không được chồng lấn với biểu giá cùng loại tiện ích.
         </DialogDescription>
       </DialogHeader>
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <FieldSet>
-          <FieldGroup className="gap-3.5">
+          <FieldGroup>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field>
-                <FieldLabel htmlFor="tp-utility">Loại tiện ích</FieldLabel>
-                <NativeSelect
-                  id="tp-utility"
+                <FieldLabel htmlFor="tariff-utility">Loại tiện ích</FieldLabel>
+                <Select
                   value={utility}
-                  disabled={isEditMode}
-                  onChange={(e) => {
-                    const next = e.target.value as UtilityKind;
-                    setUtility(next);
-                    if (!isEditMode && !presetVersionFromPlan) {
-                      setFixedPriceText(next === 'electricity' ? '3500' : '22000');
+                  disabled={isEditMode || presetVersionFromPlan !== null}
+                  onValueChange={(value) => {
+                    const nextUtility = value as ApiUtilityKind;
+                    setUtility(nextUtility);
+                    if (!isEditMode && pricingMethod === 'fixed') {
+                      setFixedPriceText(nextUtility === 'electricity' ? '3500' : '22000');
                     }
                   }}
                 >
-                  <option value="electricity">Điện (kWh)</option>
-                  <option value="water">Nước (m³)</option>
-                </NativeSelect>
+                  <SelectTrigger id="tariff-utility" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="electricity">Điện (kWh)</SelectItem>
+                    <SelectItem value="water">Nước (m³)</SelectItem>
+                  </SelectContent>
+                </Select>
               </Field>
 
               <Field>
-                <FieldLabel htmlFor="tp-method">Phương pháp tính</FieldLabel>
-                <NativeSelect
-                  id="tp-method"
+                <FieldLabel htmlFor="tariff-method">Phương thức tính</FieldLabel>
+                <Select
                   value={pricingMethod}
-                  disabled={isEditMode}
-                  onChange={(e) => setPricingMethod(e.target.value as PricingMethod)}
+                  onValueChange={(value) => setPricingMethod(value as ApiPricingMethod)}
                 >
-                  <option value="fixed">Đơn giá cố định [0, ∞)</option>
-                  <option value="tiered">Đơn giá bậc thang</option>
-                </NativeSelect>
+                  <SelectTrigger id="tariff-method" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="fixed">Giá cố định (1 bậc)</SelectItem>
+                    <SelectItem value="tiered">Bậc thang lũy tiến</SelectItem>
+                  </SelectContent>
+                </Select>
               </Field>
             </div>
 
             <Field>
-              <FieldLabel htmlFor="tp-name">
-                Tên biểu giá{' '}
-                <span className="text-[var(--status-overdue)]" aria-hidden="true">
-                  *
-                </span>
-              </FieldLabel>
+              <FieldLabel htmlFor="tariff-name">Tên biểu giá</FieldLabel>
               <Input
-                id="tp-name"
-                placeholder="Biểu giá điện sinh hoạt 2027"
+                id="tariff-name"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(event) => setName(event.target.value)}
+                placeholder={
+                  utility === 'electricity'
+                    ? 'Biểu giá điện sinh hoạt 2026'
+                    : 'Biểu giá nước sạch 2026'
+                }
+                maxLength={120}
+                required
               />
             </Field>
 
-            <FieldSeparator>Khoảng thời hiệu áp dụng</FieldSeparator>
-
-            <div className="grid items-start gap-4 sm:grid-cols-2">
+            <div className="grid gap-4 sm:grid-cols-2">
               <Field>
-                <FieldLabel htmlFor="tp-valid-from">
-                  Hiệu lực từ ngày{' '}
-                  <span className="text-[var(--status-overdue)]" aria-hidden="true">
-                    *
-                  </span>
-                </FieldLabel>
+                <FieldLabel htmlFor="tariff-valid-from">Hiệu lực từ ngày</FieldLabel>
                 <DatePicker
-                  id="tp-valid-from"
+                  id="tariff-valid-from"
                   value={validFrom}
-                  onChange={(next) => {
-                    if (next) setValidFrom(next);
-                  }}
+                  onChange={(next) => setValidFrom(next ?? '')}
+                  placeholder="Chọn ngày bắt đầu"
                 />
               </Field>
 
               <Field>
-                <FieldLabel htmlFor="tp-valid-to">
-                  Đến ngày{' '}
-                  <span className="text-xs font-normal text-muted-foreground">
-                    (để trống = vô thời hạn)
-                  </span>
-                </FieldLabel>
+                <FieldLabel htmlFor="tariff-valid-to">Đến ngày (tùy chọn)</FieldLabel>
                 <DatePicker
-                  id="tp-valid-to"
-                  value={validTo}
+                  id="tariff-valid-to"
+                  value={validTo ?? ''}
+                  onChange={(next) => setValidTo(next || null)}
                   placeholder="Không giới hạn"
                   clearable
-                  onChange={setValidTo}
                 />
               </Field>
             </div>
 
-            {!isEditMode && pricingMethod === 'fixed' && (
+            {pricingMethod === 'fixed' && (
               <Field>
-                <FieldLabel htmlFor="tp-fixed-price">
-                  Đơn giá cố định (VNĐ / {unitLabel}){' '}
-                  <span className="text-[var(--status-overdue)]" aria-hidden="true">
-                    *
-                  </span>
+                <FieldLabel htmlFor="tariff-fixed-price">
+                  Đơn giá cố định (VNĐ / {unitLabel})
                 </FieldLabel>
                 <Input
-                  id="tp-fixed-price"
-                  type="number"
-                  min="0"
-                  step="100"
-                  placeholder="3500"
+                  id="tariff-fixed-price"
+                  inputMode="numeric"
                   value={fixedPriceText}
-                  onChange={(e) => setFixedPriceText(e.target.value)}
-                  className="tabular-nums"
+                  onChange={(event) => setFixedPriceText(event.target.value)}
+                  placeholder="3500"
+                  required
                 />
-                {validFixedPrice && fixedPriceText.trim() !== '' && (
-                  <FieldDescription className="space-y-0.5 tabular-nums">
-                    <span className="block font-medium text-foreground">
-                      {formatVnd(parsedFixedPrice)} / {unitLabel}
-                    </span>
-                    {fixedPriceWords && (
-                      <span className="block text-muted-foreground">
-                        Bằng chữ: {fixedPriceWords}
-                      </span>
-                    )}
+                {hasFixedPrice && validFixedPrice && (
+                  <FieldDescription>
+                    {formatVnd(parsedFixedPrice)} / {unitLabel}
+                    {fixedPriceWords ? ` (${fixedPriceWords})` : ''}
                   </FieldDescription>
                 )}
-              </Field>
-            )}
-
-            {!isEditMode && pricingMethod === 'tiered' && (
-              <Field>
-                <FieldContent>
-                  <FieldDescription>
-                    Sau khi tạo biểu giá bậc thang, hệ thống sẽ mở danh sách bậc để bạn cấu hình các dải sản lượng liên tục từ 0 đến ∞ (không chồng chéo).
-                  </FieldDescription>
-                </FieldContent>
               </Field>
             )}
           </FieldGroup>
@@ -309,16 +363,25 @@ export function TariffPlanDialog({
 
         {formError && <FieldError>{formError}</FieldError>}
 
-        <DialogFooter className="border-t border-border pt-4">
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            isDisabled={isSaving}
+            onClick={() => onOpenChange(false)}
+          >
             Hủy
           </Button>
-          <Button type="submit">
-            {isEditMode ? 'Lưu thay đổi' : 'Tạo biểu giá'}
+          <Button type="submit" isDisabled={isSaving}>
+            {isSaving && <Spinner data-icon="inline-start" aria-hidden="true" />}
+            {isEditMode
+              ? 'Lưu thay đổi'
+              : pricingMethod === 'tiered'
+                ? 'Tạo & cấu hình bậc thang'
+                : 'Tạo biểu giá'}
           </Button>
         </DialogFooter>
       </form>
     </Dialog>
   );
 }
-
