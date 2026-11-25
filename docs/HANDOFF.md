@@ -223,3 +223,84 @@ Tài liệu này ghi nhận các phần đã hoàn thành theo quy tắc bàn gi
 ### 5. Lưu ý tích hợp & Bước tiếp theo
 - **Khởi động lại server API** (`npm run dev -w @hkdn/api`) để nạp Prisma Client mới (schema đã mở rộng 3 bảng `NoticeRecipient`, `NoticeAttachment`, `NoticeRevision`) và các endpoint mới. Nếu trước đó bị khóa file DLL trên Windows khi chạy `prisma generate`, chạy lại `npm run db:generate` sau khi dừng `npm run dev` rồi khởi động lại.
 - Tiếp theo: nối mục bảng tin ở cổng cư dân (`/resident`) sang `/me/resident/notices`, và tiếp tục các slice còn lại: **Báo cáo tháng (`/admin/reports`)**, **Đơn giá & Dịch vụ (`/admin/settings`)**, **Ticket (`/admin/tickets`)**.
+
+---
+
+## 2026-11-24 (Cập nhật 6) — Bên B: Hoàn thiện Backend module Sự cố sửa chữa / Ticket (`FR.05.1.1` + `FR.05.2.1`)
+
+### 1. Database Schema & Migration (`database/schema.prisma`, `database/migrations/202611240004_tickets_full_lifecycle/`)
+- Mở rộng bảng `Ticket`:
+  - Cho phép `residentId` nhận `NULL` để hỗ trợ Admin/Manager tạo yêu cầu vận hành cho cả phòng trống hoặc phòng đang có cư dân.
+  - Bổ sung `contractId` (liên kết hợp đồng hiệu lực/chưa thanh lý để gắn phụ thu sửa chữa), `version` (khóa lạc quan + `ETag`), `externalContractorNote` (thông tin thợ ngoài — không tạo role technician), `surchargeStatus` (`none` | `unbilled` | `billed`), `surchargeInvoiceId`, `reportedById`/`reportedByName`/`reportedByRole`, `cancelledReason`, và index `(tenantId, contractId, surchargeStatus)`.
+- Thêm bảng `TicketAttachment` (`mediaKind`: `image` | `video`, `evidenceCode`, `fileName`, `mimeType`, `dataUrl`, `byteSize`, `durationSeconds` có `CHECK` `<= 30` giây).
+- Đã chạy `npm run db:validate` (**Pass**) và `npm run db:migrate` áp dụng thành công migration `202611240004_tickets_full_lifecycle` vào MySQL `hkdn_db`.
+
+### 2. Backend module Sự cố sửa chữa (`apps/api/src/modules/tickets/`)
+- **Domain logic thuần (`tickets.domain.ts`):**
+  - `buildTicketEtag`, `parseIfMatchVersion`, `checkTicketVersionMatch`: kiểm tra version chặt qua `If-Match` (`412`) và `expectedVersion` (`409`).
+  - `canOperatorTransition`: kiểm soát luồng Kanban (`new` / `reopened` → `assigned` / `in_progress` → `awaiting_acceptance` / `cancelled`), **chặn tuyệt đối** Admin/Manager tự đặt `completed`/`reopened` hoặc sửa ticket đã kết thúc (`completed`/`cancelled`).
+  - `canResidentAcceptOrReopen`: chỉ cho phép cư dân nghiệm thu/xử lý lại khi ở trạng thái `awaiting_acceptance`.
+  - `validateTicketAttachments`: giới hạn tối đa **5 ảnh** (`JPEG/PNG/WebP`) và **1 video ≤ 30 giây** (`MP4/WebM`) theo `FR.05.1.1`.
+  - `validateCostUpdate`: chặn ghi đè chi phí đã hạch toán sang `CashLedgerEntry` (`409`) hoặc phụ thu đã lập hóa đơn (`409`); bắt buộc có hợp đồng hiệu lực khi phân bổ `surcharge` (`409`); không sửa hóa đơn cũ.
+  - `summarizeTickets`: chỉ trả số đếm vận hành & điểm đánh giá trung bình, **không trả tổng tiền/sổ quỹ** để tuân thủ `docs/ROLES.md` cho `manager`.
+- **API Endpoints (`tickets.routes.ts` & `tickets.schemas.ts`):**
+  - `GET /api/v1/me/ticket-assignees` (`tickets.read`): danh sách nhân sự xử lý (`admin`/`manager` đang hoạt động).
+  - `GET /api/v1/me/tickets` (`tickets.read`): danh sách sự cố lọc theo `status`, `priority`, `roomId`, `assigneeId`, `search`; trả kèm `summary`, `assignees`, `rooms`.
+  - `GET /api/v1/me/tickets/:id` (`tickets.read`): chi tiết sự cố kèm header `ETag`.
+  - `POST /api/v1/me/tickets` (`tickets.manage`): Admin/Manager tạo yêu cầu vận hành (tự gắn hợp đồng/cư dân nếu phòng đang thuê; tự chuyển `assigned` nếu có `assigneeId`), tạo `OutboxJob` (`ticket_notification`) và audit `tickets.created`.
+  - `PATCH /api/v1/me/tickets/:id` (`tickets.manage`): phân công, chuyển Kanban, cập nhật thợ ngoài, ghi nhận chi phí (`expense` ghi đúng 1 phiếu chi `CashLedgerEntry` theo `sourceTicketId`; `surcharge` gắn `surchargeStatus = 'unbilled'` vào hợp đồng), tự động ghi `TicketWorkLog` cho mọi thay đổi, tăng `version`, trả `ETag`.
+  - `POST /api/v1/me/tickets/:id/work-logs` (`tickets.manage`): ghi thêm nhật ký công việc, tăng `version`, ghi audit `tickets.work_log.added`.
+  - `POST /api/v1/me/tickets/:id/costs` (`tickets.manage`): endpoint hạch toán chi phí sửa chữa chuyên biệt (theo OpenAPI `/tickets/{id}/costs`), tăng `version`, ghi audit `tickets.cost.recorded`.
+  - `GET /api/v1/me/resident/tickets` & `GET /api/v1/me/resident/tickets/:id` (`resident.tickets.manage`): chỉ trả ticket thuộc chính cư dân đang đăng nhập (chống IDOR trả `404`).
+  - `POST /api/v1/me/resident/tickets` (`resident.tickets.manage`): cư dân gửi báo hỏng cho phòng đang có hợp đồng chưa thanh lý (`active`/`expiring`/`expired`/`settling`), tạo `OutboxJob` (`ticket_notification`), trả `201` + `ETag`.
+  - `POST /api/v1/me/resident/tickets/:id/acceptance` (`resident.tickets.manage`): cư dân nghiệm thu (`completed` kèm đánh giá 1–5 sao) hoặc yêu cầu xử lý lại (`reopened` bắt buộc ghi lý do ≥ 3 ký tự, không chấm sao), kiểm tra `If-Match`/`expectedVersion`, ghi audit `tickets.completed` / `tickets.reopened`.
+- **Public Interface (`apps/api/src/modules/tickets/index.ts`):**
+  - Export `getContractUnbilledTicketSurcharges(db, tenantId, contractId)` phục vụ Billing & Quyết toán trả phòng (A6) lấy phụ thu sửa chữa chưa lập hóa đơn.
+- **CORS (`apps/api/src/portal/app.ts`):** bổ sung `ETag` vào `exposedHeaders` để trình duyệt đọc được phiên bản tài nguyên.
+
+### 3. Kiểm thử đã chạy
+- `npm run db:validate` & `npm run db:migrate`: **Pass**
+- `npm run typecheck -w @hkdn/api` & `npm run build -w @hkdn/api`: **Pass**
+- `npm test -w @hkdn/api` (`vitest run`): **Pass — 15/15 test files, 72/72 tests** (bổ sung `tickets.domain.test.ts` và `tickets.routes.test.ts`).
+- `npx eslint` trên toàn bộ 6 file trong `apps/api/src/modules/tickets/`: **Pass (0 lỗi)**.
+
+### 4. Lưu ý tích hợp & Bước tiếp theo
+- **Khởi động lại server API** (`npm run dev -w @hkdn/api`) để nạp Prisma Client mới (`Ticket` mở rộng + `TicketAttachment`). Nếu trên Windows gặp lỗi `EPERM` khóa file `query_engine-windows.dll.node` khi chạy `npm run db:generate`, dừng tiến trình API đang chạy rồi chạy lại `npm run db:generate`.
+- **Bước tiếp theo:** nối UI Admin (`/admin/tickets`) và Cổng cư dân (`/resident`) sang các endpoint `/api/v1/me/tickets*` và `/api/v1/me/resident/tickets*`.
+
+---
+
+## 2026-11-25 — Bên B: Nối Frontend Admin Sự cố & sửa chữa (`/admin/tickets`) với Backend `/api/v1/me/tickets` (`FR.05.1.1` + `FR.05.2.1`)
+
+### 1. API Client & Hỗ trợ Media
+- **`apps/web/src/features/admin/lib/tickets-api.ts`**:
+  - Nối các endpoint quản trị: `GET /api/v1/me/tickets`, `GET /api/v1/me/tickets/:id`, `POST /api/v1/me/tickets`, `PATCH /api/v1/me/tickets/:id` (kèm header `If-Match` và `expectedVersion`), `POST /api/v1/me/tickets/:id/work-logs` (kèm `If-Match` và `expectedVersion`).
+  - Chuẩn hóa lỗi qua `TicketsApiError` và helper `isTicketConflictError` để tách rõ xung đột phiên bản (`409` / `412`) khỏi lỗi thường.
+- **`apps/web/src/features/admin/components/evidence-preview-dialog.tsx`**:
+  - Mở rộng `PreviewEvidenceItem` thêm `mediaKind?: 'image' | 'video'`, hỗ trợ xem trước trực tiếp tệp video (`<video controls>`) bên cạnh ảnh hiện trạng.
+- **`apps/api/src/portal/app.ts`**:
+  - Nâng giới hạn JSON body từ `2mb` lên `10mb` để tương thích khi gửi nhiều ảnh/video đính kèm theo `FR.05.1.1`.
+
+### 2. Frontend Admin (`/admin/tickets`)
+- **`apps/web/src/features/admin/pages/tickets-page.tsx`**:
+  - Gỡ hoàn toàn `useAdminSampleStore` và dữ liệu mẫu; tải danh sách sự cố, nhân sự phụ trách (`assignees`) và danh sách phòng (`rooms`) trực tiếp từ `GET /api/v1/me/tickets`.
+  - Hỗ trợ trạng thái tải (`<Skeleton />`), lỗi kèm nút **Thử lại**, nút **Làm mới**, chuyển trạng thái nhanh trên Kanban & bảng danh sách (`PATCH /me/tickets/:id`) có `<Spinner />` và tự động làm mới lại danh sách khi gặp lỗi xung đột `409`/`412`.
+  - Phản hồi thao tác qua `toast.add(...)`; chỉ hiển thị chỉ số vận hành & điểm đánh giá trung bình, không hiển thị tổng chi phí/sổ quỹ toàn cơ sở (tuân thủ `docs/ROLES.md` cho `manager`).
+- **`apps/web/src/features/admin/components/ticket-composer-dialog.tsx`**:
+  - Nối form tạo yêu cầu vận hành sang `POST /api/v1/me/tickets` với danh sách phòng và nhân sự thật từ API, hỗ trợ đính kèm ảnh hiện trạng và hiển thị `<Spinner />` khi gửi.
+- **`apps/web/src/features/admin/components/ticket-detail-sheet.tsx`**:
+  - Nối tab **Xử lý & chi phí** sang `PATCH /api/v1/me/tickets/:id` và tab **Nhật ký** sang `POST /api/v1/me/tickets/:id/work-logs`.
+  - Khóa các nút chuyển trạng thái không hợp lệ theo luồng `ALLOWED_OPERATOR_TRANSITIONS` (không cho Admin/Manager tự đặt `completed`/`reopened`, không quay ngược trạng thái sai luồng).
+  - Xử lý **stale-state conflict (`409` / `412`)**: giữ nguyên nội dung người dùng đang nhập và hiển thị nút **Tải bản mới nhất** (`GET /api/v1/me/tickets/:id`) để rà soát trước khi lưu lại.
+  - Hiển thị danh sách tệp đính kèm có phân biệt ảnh/video (kèm thời lượng giây) và mở xem trước qua `EvidencePreviewDialog`.
+
+### 3. Kiểm thử đã chạy
+- `npm run typecheck -w @hkdn/api` & `npm run build -w @hkdn/api`: **Pass**
+- `npm test -w @hkdn/api` (`vitest run`): **Pass — 15/15 test files, 72/72 tests**
+- `npm run typecheck -w @hkdn/web` & `npm run build -w @hkdn/web`: **Pass**
+- `npx eslint` trên toàn bộ 6 file frontend & backend liên quan (`tickets-api.ts`, `tickets-page.tsx`, `ticket-detail-sheet.tsx`, `ticket-composer-dialog.tsx`, `evidence-preview-dialog.tsx`, `app.ts`): **Pass (0 lỗi)**.
+
+### 4. Lưu ý tích hợp & Bước tiếp theo
+- Khởi động lại `@hkdn/api` (`npm run dev -w @hkdn/api`) để nạp giới hạn JSON `10mb` và Prisma Client mới nhất.
+- Cổng cư dân (`/resident`) chưa nối phần Ticket trong đợt này theo yêu cầu — sẽ triển khai ở bước tiếp theo cùng các mục khác của Cổng cư dân (`/me/resident/tickets*`, `/me/resident/notices*`, `/me/resident/invoices`).
+- Các trang Admin Bên B tiếp theo cần nối API thật: **Báo cáo tháng (`/admin/reports`)** và **Đơn giá & Dịch vụ (`/admin/settings`)**.

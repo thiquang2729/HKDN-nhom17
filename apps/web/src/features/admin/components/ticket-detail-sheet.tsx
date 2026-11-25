@@ -1,8 +1,10 @@
 import * as React from 'react';
 import {
   ClipboardList,
+  Film,
   History,
   Paperclip,
+  RefreshCw,
   Send,
   Star,
   Wrench,
@@ -19,6 +21,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
+import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import {
@@ -29,37 +32,39 @@ import {
   StatusIndicator,
   type StatusTone,
 } from '@/features/admin/components/status-indicator';
-import {
-  getActorDisplayName,
-  useAdminSampleStore,
-  type OperatorTicketStatus,
-} from '@/features/admin/data/admin-sample-store';
-import {
-  SAMPLE_STAFF_ASSIGNEES,
-  type TicketCostAllocation,
-  type TicketPriority,
-  type TicketSampleItem,
-  type TicketStatus,
+import type {
+  TicketCostAllocation,
+  TicketPriority,
 } from '@/features/admin/data/sample-portal-data';
 import { formatVnd } from '@/features/admin/lib/format';
-import type { AdminPortalRole } from '@/features/admin/navigation/admin-navigation';
+import {
+  addTicketWorkLogApi,
+  fetchTicketByIdApi,
+  isTicketConflictError,
+  updateTicketApi,
+  type AdminTicketAssignee,
+  type AdminTicketItem,
+  type AdminTicketStatus,
+  type OperatorTicketStatus,
+} from '@/features/admin/lib/tickets-api';
 import { cn } from '@/lib/utils';
 
 interface TicketDetailSheetProps {
-  ticket: TicketSampleItem | null;
+  ticket: AdminTicketItem | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  role: AdminPortalRole;
-  onUpdated: (message: string) => void;
+  assignees: AdminTicketAssignee[];
+  onUpdated: (ticket: AdminTicketItem, message: string) => void;
 }
 
-export const TICKET_STATUS_META: Record<TicketStatus, { label: string; tone: StatusTone }> = {
+export const TICKET_STATUS_META: Record<AdminTicketStatus, { label: string; tone: StatusTone }> = {
   new: { label: 'Mới tiếp nhận', tone: 'expiring' },
   assigned: { label: 'Đã phân công', tone: 'reserved' },
   in_progress: { label: 'Đang xử lý', tone: 'maintenance' },
   awaiting_acceptance: { label: 'Chờ nghiệm thu', tone: 'occupied' },
   reopened: { label: 'Xử lý lại', tone: 'overdue' },
   completed: { label: 'Hoàn tất', tone: 'occupied' },
+  cancelled: { label: 'Đã hủy', tone: 'neutral' },
 };
 
 export const TICKET_PRIORITY_META: Record<
@@ -77,7 +82,18 @@ const OPERATOR_STATUS_STEPS: readonly { value: OperatorTicketStatus; label: stri
   { value: 'assigned', label: 'Phân công' },
   { value: 'in_progress', label: 'Đang xử lý' },
   { value: 'awaiting_acceptance', label: 'Chờ nghiệm thu' },
+  { value: 'cancelled', label: 'Hủy' },
 ];
+
+const ALLOWED_OPERATOR_TRANSITIONS: Record<AdminTicketStatus, readonly OperatorTicketStatus[]> = {
+  new: ['new', 'assigned', 'in_progress', 'awaiting_acceptance', 'cancelled'],
+  reopened: ['assigned', 'in_progress', 'awaiting_acceptance', 'cancelled'],
+  assigned: ['assigned', 'in_progress', 'awaiting_acceptance', 'cancelled'],
+  in_progress: ['assigned', 'in_progress', 'awaiting_acceptance', 'cancelled'],
+  awaiting_acceptance: ['in_progress', 'awaiting_acceptance', 'cancelled'],
+  completed: [],
+  cancelled: [],
+};
 
 const COST_ALLOCATION_OPTIONS: readonly { value: TicketCostAllocation; label: string }[] = [
   { value: 'none', label: 'Không phát sinh' },
@@ -96,11 +112,9 @@ export function TicketDetailSheet({
   ticket,
   open,
   onOpenChange,
-  role,
+  assignees,
   onUpdated,
 }: TicketDetailSheetProps) {
-  const { updateTicket, addTicketWorkLog } = useAdminSampleStore();
-
   const [activeTab, setActiveTab] = React.useState('overview');
   const [previewAttachment, setPreviewAttachment] =
     React.useState<PreviewEvidenceItem | null>(null);
@@ -111,13 +125,43 @@ export function TicketDetailSheet({
   const [costAllocation, setCostAllocation] = React.useState<TicketCostAllocation>('none');
   const [costVndInput, setCostVndInput] = React.useState('0');
   const [workLogNote, setWorkLogNote] = React.useState('');
+  const [cancelledReason, setCancelledReason] = React.useState('');
   const [formError, setFormError] = React.useState<string | null>(null);
+  const [hasConflict, setHasConflict] = React.useState(false);
+  const [isReloadingLatest, setIsReloadingLatest] = React.useState(false);
+  const [isSaving, setIsSaving] = React.useState(false);
 
   const [quickLogNote, setQuickLogNote] = React.useState('');
   const [quickLogError, setQuickLogError] = React.useState<string | null>(null);
+  const [isAddingLog, setIsAddingLog] = React.useState(false);
+
+  const syncedTicketIdRef = React.useRef<string | null>(null);
+  const syncedVersionRef = React.useRef<number | null>(null);
+  const preserveDraftOnReloadRef = React.useRef(false);
 
   React.useEffect(() => {
-    if (!open || !ticket) return;
+    if (!open || !ticket) {
+      syncedTicketIdRef.current = null;
+      syncedVersionRef.current = null;
+      preserveDraftOnReloadRef.current = false;
+      return;
+    }
+
+    const isSameTicket = syncedTicketIdRef.current === ticket.id;
+    const isSameVersion = syncedVersionRef.current === ticket.version;
+    if (isSameTicket && isSameVersion) return;
+
+    syncedTicketIdRef.current = ticket.id;
+    syncedVersionRef.current = ticket.version;
+
+    if (preserveDraftOnReloadRef.current && isSameTicket) {
+      preserveDraftOnReloadRef.current = false;
+      setHasConflict(false);
+      setFormError(null);
+      setQuickLogError(null);
+      return;
+    }
+
     setActiveTab('overview');
     setPreviewAttachment(null);
     setStatus(
@@ -130,9 +174,14 @@ export function TicketDetailSheet({
     setCostAllocation(ticket.costAllocation);
     setCostVndInput(String(ticket.costVnd));
     setWorkLogNote('');
+    setCancelledReason(ticket.cancelledReason ?? '');
     setFormError(null);
+    setHasConflict(false);
+    setIsReloadingLatest(false);
+    setIsSaving(false);
     setQuickLogNote('');
     setQuickLogError(null);
+    setIsAddingLog(false);
   }, [open, ticket]);
 
   if (!ticket) {
@@ -141,49 +190,98 @@ export function TicketDetailSheet({
 
   const statusMeta = TICKET_STATUS_META[ticket.status];
   const priorityMeta = TICKET_PRIORITY_META[ticket.priority];
-  const isCompleted = ticket.status === 'completed';
+  const isTerminal = ticket.status === 'completed' || ticket.status === 'cancelled';
+  const allowedNextStatuses = ALLOWED_OPERATOR_TRANSITIONS[ticket.status];
+  const isCostLocked =
+    (ticket.costAllocation === 'expense' && ticket.costVnd > 0) ||
+    ticket.surchargeStatus === 'billed';
 
-  const handleSaveDispatch = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setFormError(null);
-
-    const parsedCost = costAllocation === 'none' ? 0 : Number(costVndInput.replace(/[^\d]/g, ''));
-    const result = updateTicket(ticket.id, {
-      expectedVersion: ticket.version,
-      status,
-      assigneeId: assigneeId || null,
-      externalContractorNote,
-      costAllocation,
-      costVnd: parsedCost,
-      workLogNote: workLogNote || undefined,
-      actorName: getActorDisplayName(role),
-    });
-
-    if (!result.ok) {
-      setFormError(result.error);
-      return;
+  const handleReloadLatest = async () => {
+    if (isReloadingLatest) return;
+    setIsReloadingLatest(true);
+    try {
+      const latest = await fetchTicketByIdApi(ticket.id);
+      preserveDraftOnReloadRef.current = true;
+      onUpdated(
+        latest,
+        `Đã tải phiên bản mới nhất (${latest.ticketNumber} · v${latest.version}). Vui lòng rà soát trước khi lưu lại.`,
+      );
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Không thể tải lại yêu cầu sửa chữa.');
+    } finally {
+      setIsReloadingLatest(false);
     }
-
-    setWorkLogNote('');
-    onUpdated(`Đã cập nhật sự cố ${result.data.ticketNumber} (${TICKET_STATUS_META[result.data.status].label}).`);
   };
 
-  const handleAddQuickLog = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSaveDispatch = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setQuickLogError(null);
+    setFormError(null);
+    setHasConflict(false);
 
-    const result = addTicketWorkLog(ticket.id, {
-      note: quickLogNote,
-      actorName: getActorDisplayName(role),
-    });
-
-    if (!result.ok) {
-      setQuickLogError(result.error);
+    if (status === 'cancelled' && cancelledReason.trim().length < 3) {
+      setFormError('Vui lòng nhập lý do hủy yêu cầu (tối thiểu 3 ký tự).');
       return;
     }
 
-    setQuickLogNote('');
-    onUpdated(`Đã ghi nhận nhật ký công việc cho ${result.data.ticketNumber}.`);
+    const parsedCost =
+      costAllocation === 'none' ? 0 : Number(costVndInput.replace(/[^\d]/g, '') || '0');
+    const costChanged =
+      !isCostLocked &&
+      (costAllocation !== ticket.costAllocation || parsedCost !== ticket.costVnd);
+
+    setIsSaving(true);
+    try {
+      const updated = await updateTicketApi(ticket.id, {
+        expectedVersion: ticket.version,
+        status,
+        assigneeId: assigneeId || null,
+        externalContractorNote: externalContractorNote.trim() || null,
+        ...(costChanged ? { costAllocation, costVnd: parsedCost } : {}),
+        ...(workLogNote.trim() ? { workLogNote: workLogNote.trim() } : {}),
+        ...(status === 'cancelled' ? { cancelledReason: cancelledReason.trim() } : {}),
+      });
+
+      setWorkLogNote('');
+      onUpdated(
+        updated,
+        `Đã cập nhật sự cố ${updated.ticketNumber} (${TICKET_STATUS_META[updated.status].label}).`,
+      );
+    } catch (err) {
+      if (isTicketConflictError(err)) {
+        setHasConflict(true);
+      }
+      setFormError(err instanceof Error ? err.message : 'Không thể cập nhật yêu cầu sửa chữa.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleAddQuickLog = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setQuickLogError(null);
+    setHasConflict(false);
+
+    if (quickLogNote.trim().length < 2) {
+      setQuickLogError('Vui lòng nhập nội dung ghi chú (tối thiểu 2 ký tự).');
+      return;
+    }
+
+    setIsAddingLog(true);
+    try {
+      const updated = await addTicketWorkLogApi(ticket.id, {
+        expectedVersion: ticket.version,
+        note: quickLogNote.trim(),
+      });
+      setQuickLogNote('');
+      onUpdated(updated, `Đã ghi nhận nhật ký công việc cho ${updated.ticketNumber}.`);
+    } catch (err) {
+      if (isTicketConflictError(err)) {
+        setHasConflict(true);
+      }
+      setQuickLogError(err instanceof Error ? err.message : 'Không thể ghi nhật ký công việc.');
+    } finally {
+      setIsAddingLog(false);
+    }
   };
 
   return (
@@ -204,7 +302,7 @@ export function TicketDetailSheet({
             </SheetTitle>
 
             <SheetDescription className="text-xs tabular-nums">
-              Phòng {ticket.roomCode} · {ticket.residentName} · {ticket.createdAt}
+              Phòng {ticket.roomCode} · {ticket.residentName ?? 'Phòng trống'} · {ticket.createdAt}
             </SheetDescription>
           </SheetHeader>
 
@@ -215,6 +313,13 @@ export function TicketDetailSheet({
                   Cư dân yêu cầu xử lý lại
                 </div>
                 <p className="mt-0.5 text-foreground">{ticket.acceptanceNote}</p>
+              </div>
+            )}
+
+            {ticket.status === 'cancelled' && ticket.cancelledReason && (
+              <div className="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-xs">
+                <div className="font-medium text-foreground">Lý do hủy</div>
+                <p className="mt-0.5 text-muted-foreground">{ticket.cancelledReason}</p>
               </div>
             )}
 
@@ -256,12 +361,14 @@ export function TicketDetailSheet({
                     <dt className="text-muted-foreground">Chi phí sửa chữa</dt>
                     <dd className="mt-0.5 font-medium text-foreground tabular-nums">
                       {ticket.costVnd > 0 ? (
-                        <span className="inline-flex items-center gap-1.5">
+                        <span className="inline-flex flex-wrap items-center gap-1.5">
                           <span>{formatVnd(ticket.costVnd)}</span>
                           <Badge variant="outline">
                             {ticket.costAllocation === 'expense'
                               ? 'Chi tòa nhà'
-                              : 'Phụ thu cư dân'}
+                              : ticket.surchargeStatus === 'billed'
+                                ? 'Phụ thu · Đã lập HĐ'
+                                : 'Phụ thu · Chờ lập HĐ'}
                           </Badge>
                         </span>
                       ) : (
@@ -321,19 +428,30 @@ export function TicketDetailSheet({
                           className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
                         >
                           <div className="flex min-w-0 items-center gap-2">
-                            <Paperclip
-                              aria-hidden="true"
-                              className="size-3.5 shrink-0 text-muted-foreground"
-                            />
+                            {file.mediaKind === 'video' ? (
+                              <Film
+                                aria-hidden="true"
+                                className="size-3.5 shrink-0 text-muted-foreground"
+                              />
+                            ) : (
+                              <Paperclip
+                                aria-hidden="true"
+                                className="size-3.5 shrink-0 text-muted-foreground"
+                              />
+                            )}
                             <div className="min-w-0">
                               <div className="truncate font-medium text-foreground">
                                 {file.fileName}
                               </div>
-                              {file.byteSize && (
-                                <div className="text-[11px] text-muted-foreground tabular-nums">
-                                  {formatBytes(file.byteSize)}
-                                </div>
-                              )}
+                              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
+                                {file.mediaKind === 'video' && (
+                                  <span>
+                                    Video
+                                    {file.durationSeconds ? ` · ${file.durationSeconds}s` : ''}
+                                  </span>
+                                )}
+                                {file.byteSize && <span>{formatBytes(file.byteSize)}</span>}
+                              </div>
                             </div>
                           </div>
                           <Button
@@ -346,6 +464,7 @@ export function TicketDetailSheet({
                                 code: file.evidenceCode,
                                 subtitle: file.fileName,
                                 previewUrl: file.previewUrl,
+                                mediaKind: file.mediaKind,
                               })
                             }
                           >
@@ -359,9 +478,11 @@ export function TicketDetailSheet({
               </TabsContent>
 
               <TabsContent value="dispatch" className="mt-4">
-                {isCompleted ? (
+                {isTerminal ? (
                   <div className="rounded-lg border border-border bg-muted/30 p-4 text-xs text-muted-foreground">
-                    Yêu cầu này đã được cư dân nghiệm thu hoàn tất nên không thể thay đổi trạng thái hoặc chi phí.
+                    {ticket.status === 'completed'
+                      ? 'Yêu cầu này đã được cư dân nghiệm thu hoàn tất nên không thể thay đổi trạng thái hoặc chi phí.'
+                      : 'Yêu cầu này đã bị hủy nên không thể cập nhật thêm.'}
                   </div>
                 ) : (
                   <form onSubmit={handleSaveDispatch} className="space-y-4">
@@ -370,20 +491,24 @@ export function TicketDetailSheet({
                       <div
                         role="group"
                         aria-label="Chọn trạng thái xử lý"
-                        className="grid grid-cols-2 gap-1 rounded-md border border-border bg-muted/60 p-0.5 sm:grid-cols-4"
+                        className="grid grid-cols-2 gap-1 rounded-md border border-border bg-muted/60 p-0.5 sm:grid-cols-5"
                       >
                         {OPERATOR_STATUS_STEPS.map((step) => {
                           const selected = status === step.value;
+                          const isAllowed = allowedNextStatuses.includes(step.value);
                           return (
                             <button
                               key={step.value}
                               type="button"
+                              disabled={isSaving || !isAllowed}
                               aria-pressed={selected}
                               onClick={() => setStatus(step.value)}
                               className={cn(
-                                'rounded-[5px] px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                                'rounded-[5px] px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40',
                                 selected
-                                  ? 'bg-card text-foreground shadow-xs'
+                                  ? step.value === 'cancelled'
+                                    ? 'bg-card text-[var(--status-overdue)] shadow-xs'
+                                    : 'bg-card text-foreground shadow-xs'
                                   : 'text-muted-foreground hover:text-foreground',
                               )}
                             >
@@ -394,17 +519,33 @@ export function TicketDetailSheet({
                       </div>
                     </Field>
 
+                    {status === 'cancelled' && (
+                      <Field>
+                        <FieldLabel htmlFor="detail-cancel-reason">Lý do hủy</FieldLabel>
+                        <Textarea
+                          id="detail-cancel-reason"
+                          rows={2}
+                          value={cancelledReason}
+                          onChange={(event) => setCancelledReason(event.target.value)}
+                          placeholder="Ví dụ: Tạo trùng yêu cầu hoặc sự cố đã tự khắc phục..."
+                          disabled={isSaving}
+                          required
+                        />
+                      </Field>
+                    )}
+
                     <Field>
                       <FieldLabel htmlFor="detail-assignee">Người phụ trách</FieldLabel>
                       <NativeSelect
                         id="detail-assignee"
                         value={assigneeId}
                         onChange={(event) => setAssigneeId(event.target.value)}
+                        disabled={isSaving}
                       >
                         <option value="">Chưa phân công</option>
-                        {SAMPLE_STAFF_ASSIGNEES.map((staff) => (
+                        {assignees.map((staff) => (
                           <option key={staff.id} value={staff.id}>
-                            {staff.name} ({staff.roleLabel})
+                            {staff.displayName} ({staff.role === 'admin' ? 'Admin' : 'Manager'})
                           </option>
                         ))}
                       </NativeSelect>
@@ -417,6 +558,7 @@ export function TicketDetailSheet({
                         value={externalContractorNote}
                         onChange={(event) => setExternalContractorNote(event.target.value)}
                         placeholder="Tên đơn vị / SĐT thợ thuê ngoài"
+                        disabled={isSaving}
                       />
                     </Field>
 
@@ -434,10 +576,11 @@ export function TicketDetailSheet({
                               <button
                                 key={option.value}
                                 type="button"
+                                disabled={isSaving || isCostLocked}
                                 aria-pressed={selected}
                                 onClick={() => setCostAllocation(option.value)}
                                 className={cn(
-                                  'rounded-[5px] px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                                  'rounded-[5px] px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50',
                                   selected
                                     ? 'bg-card text-foreground shadow-xs'
                                     : 'text-muted-foreground hover:text-foreground',
@@ -448,16 +591,19 @@ export function TicketDetailSheet({
                             );
                           })}
                         </div>
-                        {costAllocation === 'expense' && (
+                        {isCostLocked ? (
+                          <FieldDescription>
+                            Chi phí đã hạch toán/lập hóa đơn nên đã khóa chỉnh sửa trực tiếp.
+                          </FieldDescription>
+                        ) : costAllocation === 'expense' ? (
                           <FieldDescription>
                             Tự động ghi phiếu chi sửa chữa vào sổ quỹ tòa nhà khi lưu.
                           </FieldDescription>
-                        )}
-                        {costAllocation === 'surcharge' && (
+                        ) : costAllocation === 'surcharge' ? (
                           <FieldDescription>
-                            Ghi nhận phụ thu cho kỳ hóa đơn tiếp theo, không sửa hóa đơn đã phát hành.
+                            Gắn phụ thu chưa lập hóa đơn vào hợp đồng phòng, không sửa hóa đơn cũ.
                           </FieldDescription>
-                        )}
+                        ) : null}
                       </Field>
 
                       {costAllocation !== 'none' && (
@@ -470,6 +616,7 @@ export function TicketDetailSheet({
                             step={1000}
                             value={costVndInput}
                             onChange={(event) => setCostVndInput(event.target.value)}
+                            disabled={isSaving || isCostLocked}
                             className="tabular-nums"
                           />
                         </Field>
@@ -484,13 +631,37 @@ export function TicketDetailSheet({
                         value={workLogNote}
                         onChange={(event) => setWorkLogNote(event.target.value)}
                         placeholder="Ghi nhận vật tư đã thay, kết quả kiểm tra..."
+                        disabled={isSaving}
                       />
                     </Field>
 
                     {formError && <FieldError>{formError}</FieldError>}
 
+                    {hasConflict && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--status-overdue)]/30 bg-[var(--status-overdue)]/5 px-3 py-2 text-xs">
+                        <span className="text-foreground">
+                          Dữ liệu đã thay đổi ở phiên khác. Nội dung bạn nhập vẫn được giữ lại.
+                        </span>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          isDisabled={isReloadingLatest}
+                          onClick={() => void handleReloadLatest()}
+                        >
+                          {isReloadingLatest ? (
+                            <Spinner data-icon="inline-start" />
+                          ) : (
+                            <RefreshCw data-icon="inline-start" aria-hidden="true" />
+                          )}
+                          Tải bản mới nhất
+                        </Button>
+                      </div>
+                    )}
+
                     <div className="flex justify-end gap-2 pt-1">
-                      <Button type="submit" size="sm">
+                      <Button type="submit" size="sm" isDisabled={isSaving}>
+                        {isSaving && <Spinner data-icon="inline-start" />}
                         Lưu cập nhật
                       </Button>
                     </div>
@@ -517,7 +688,7 @@ export function TicketDetailSheet({
                   ))}
                 </ol>
 
-                {!isCompleted && (
+                {!isTerminal && (
                   <form onSubmit={handleAddQuickLog} className="space-y-2 border-t border-border pt-4">
                     <Field>
                       <FieldLabel htmlFor="quick-worklog">Thêm ghi chú công việc</FieldLabel>
@@ -527,15 +698,41 @@ export function TicketDetailSheet({
                           value={quickLogNote}
                           onChange={(event) => setQuickLogNote(event.target.value)}
                           placeholder="Ví dụ: Đã hẹn thợ 14:00 kiểm tra lại ống thoát nước..."
+                          disabled={isAddingLog}
                           className="h-8 text-xs"
                         />
-                        <Button type="submit" size="sm" variant="outline">
-                          <Send className="size-3.5" aria-hidden="true" />
+                        <Button type="submit" size="sm" variant="outline" isDisabled={isAddingLog}>
+                          {isAddingLog ? (
+                            <Spinner data-icon="inline-start" />
+                          ) : (
+                            <Send className="size-3.5" aria-hidden="true" />
+                          )}
                           Ghi
                         </Button>
                       </div>
                     </Field>
                     {quickLogError && <FieldError>{quickLogError}</FieldError>}
+                    {hasConflict && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--status-overdue)]/30 bg-[var(--status-overdue)]/5 px-3 py-2 text-xs">
+                        <span className="text-foreground">
+                          Phiên bản yêu cầu đã thay đổi.
+                        </span>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          isDisabled={isReloadingLatest}
+                          onClick={() => void handleReloadLatest()}
+                        >
+                          {isReloadingLatest ? (
+                            <Spinner data-icon="inline-start" />
+                          ) : (
+                            <RefreshCw data-icon="inline-start" aria-hidden="true" />
+                          )}
+                          Tải bản mới nhất
+                        </Button>
+                      </div>
+                    )}
                   </form>
                 )}
               </TabsContent>

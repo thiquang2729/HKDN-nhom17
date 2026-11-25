@@ -101,6 +101,7 @@ model Contract {
   resident Resident @relation(fields:[residentId,tenantId],references:[id,tenantId])
   meterReadings MeterReading[]
   invoices Invoice[]
+  tickets Ticket[]
   @@unique([id,tenantId])
   @@index([roomId,status])
   @@index([residentId,status])
@@ -363,28 +364,55 @@ model Ticket {
   tenantId String @db.Char(36)
   ticketNumber String @db.VarChar(40)
   roomId String @db.Char(36)
-  residentId String @db.Char(36)
+  residentId String? @db.Char(36)
+  contractId String? @db.Char(36)
   title String @db.VarChar(160)
   description String @db.Text
   category String @db.VarChar(60)
   priority String @default("normal") @db.VarChar(20)
   status String @default("new") @db.VarChar(30)
+  version Int @default(1)
   assigneeId String? @db.Char(36)
   assigneeName String? @db.VarChar(120)
+  externalContractorNote String? @db.VarChar(500)
   evidenceDataUrl String? @db.MediumText
   costVnd Decimal @default(0) @db.Decimal(18,0)
   costAllocation String @default("none") @db.VarChar(20)
+  surchargeStatus String @default("none") @db.VarChar(20)
+  surchargeInvoiceId String? @db.Char(36)
+  reportedById String? @db.Char(36)
+  reportedByName String? @db.VarChar(120)
+  reportedByRole String? @db.VarChar(20)
   rating Int?
   acceptanceNote String? @db.VarChar(500)
+  cancelledReason String? @db.VarChar(500)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   tenant Organization @relation(fields:[tenantId], references:[id])
   room Room @relation(fields:[roomId, tenantId], references:[id, tenantId])
-  resident Resident @relation(fields:[residentId, tenantId], references:[id, tenantId])
+  resident Resident? @relation(fields:[residentId, tenantId], references:[id, tenantId])
+  contract Contract? @relation(fields:[contractId, tenantId], references:[id, tenantId])
   workLogs TicketWorkLog[]
+  attachments TicketAttachment[]
   @@unique([tenantId, ticketNumber])
   @@index([tenantId, status, createdAt])
   @@index([tenantId, residentId])
+  @@index([tenantId, contractId, surchargeStatus])
+}
+
+model TicketAttachment {
+  id String @id @default(uuid()) @db.Char(36)
+  ticketId String @db.Char(36)
+  mediaKind String @default("image") @db.VarChar(16)
+  evidenceCode String @db.VarChar(64)
+  fileName String @db.VarChar(255)
+  mimeType String @db.VarChar(80)
+  dataUrl String? @db.MediumText
+  byteSize Int?
+  durationSeconds Int?
+  createdAt DateTime @default(now())
+  ticket Ticket @relation(fields:[ticketId], references:[id], onDelete: Cascade)
+  @@index([ticketId])
 }
 
 model TicketWorkLog {

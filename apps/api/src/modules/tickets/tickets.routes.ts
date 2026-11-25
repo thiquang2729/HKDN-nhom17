@@ -1,45 +1,137 @@
 import { Router } from 'express';
 import { Prisma } from '@prisma/client';
-import { currentLease, fail, type PortalContextHelpers } from '../../portal/context.js';
+import { fail, type PortalContextHelpers, type Tx } from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
 import {
+  buildTicketEtag,
+  buildTicketNumber,
+  canOperatorTransition,
+  canResidentAcceptOrReopen,
+  checkTicketVersionMatch,
+  isTerminalTicketStatus,
+  summarizeTickets,
+  validateCostUpdate,
+  validateTicketAttachments,
+  type TicketCostAllocation,
+  type TicketStatus,
+} from './tickets.domain.js';
+import {
+  addWorkLogSchema,
+  createAdminTicketSchema,
   createResidentTicketSchema,
+  listTicketsQuerySchema,
+  recordTicketCostSchema,
   residentTicketAcceptanceSchema,
   updateTicketSchema,
 } from './tickets.schemas.js';
 
+const ELIGIBLE_CONTRACT_STATUSES = ['active', 'expiring', 'expired', 'settling'];
+
 const ticketInclude = {
-  room: true,
-  resident: { include: { user: true } },
+  room: { select: { id: true, code: true, floor: true } },
+  resident: { include: { user: { select: { displayName: true } } } },
   workLogs: { orderBy: { createdAt: 'asc' as const } },
+  attachments: { orderBy: { createdAt: 'asc' as const } },
 } as const;
 
-type FullTicket = Prisma.TicketGetPayload<{ include: typeof ticketInclude }>;
+type TicketRow = {
+  id: string;
+  ticketNumber: string;
+  roomId: string;
+  residentId: string | null;
+  contractId: string | null;
+  title: string;
+  description: string;
+  category: string;
+  priority: string;
+  status: string;
+  version: number;
+  assigneeId: string | null;
+  assigneeName: string | null;
+  externalContractorNote: string | null;
+  evidenceDataUrl: string | null;
+  costVnd: Prisma.Decimal | number;
+  costAllocation: string;
+  surchargeStatus: string;
+  surchargeInvoiceId: string | null;
+  reportedById: string | null;
+  reportedByName: string | null;
+  reportedByRole: string | null;
+  rating: number | null;
+  acceptanceNote: string | null;
+  cancelledReason: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+  room: { id: string; code: string; floor: number };
+  resident: { user: { displayName: string } } | null;
+  workLogs: {
+    id: string;
+    actorId: string;
+    actorName: string;
+    action: string;
+    note: string;
+    createdAt: Date;
+  }[];
+  attachments: {
+    id: string;
+    mediaKind: string;
+    evidenceCode: string;
+    fileName: string;
+    mimeType: string;
+    dataUrl: string | null;
+    byteSize: number | null;
+    durationSeconds: number | null;
+    createdAt: Date;
+  }[];
+};
 
-function serializeTicket(t: FullTicket) {
+function serializeTicket(t: TicketRow) {
+  const firstImage = t.attachments.find((a) => a.mediaKind === 'image' && a.dataUrl)?.dataUrl;
   return {
     id: t.id,
     ticketNumber: t.ticketNumber,
     roomId: t.roomId,
     roomCode: t.room.code,
+    roomFloor: t.room.floor,
     residentId: t.residentId,
-    residentName: t.resident.user.displayName,
+    residentName: t.resident?.user.displayName ?? null,
+    contractId: t.contractId,
     title: t.title,
     description: t.description,
     category: t.category,
     priority: t.priority,
     status: t.status,
+    version: t.version,
     assigneeId: t.assigneeId,
     assigneeName: t.assigneeName,
-    evidencePreviewUrl: t.evidenceDataUrl,
+    externalContractorNote: t.externalContractorNote,
+    reportedById: t.reportedById,
+    reportedByName: t.reportedByName,
+    reportedByRole: t.reportedByRole,
+    evidencePreviewUrl: t.evidenceDataUrl ?? firstImage ?? null,
+    attachments: t.attachments.map((a) => ({
+      id: a.id,
+      mediaKind: a.mediaKind,
+      evidenceCode: a.evidenceCode,
+      fileName: a.fileName,
+      mimeType: a.mimeType,
+      previewUrl: a.dataUrl,
+      byteSize: a.byteSize,
+      durationSeconds: a.durationSeconds,
+      createdAt: a.createdAt.toISOString(),
+    })),
     costVnd: Number(t.costVnd),
     costAllocation: t.costAllocation,
+    surchargeStatus: t.surchargeStatus,
+    surchargeInvoiceId: t.surchargeInvoiceId,
     rating: t.rating,
     acceptanceNote: t.acceptanceNote,
+    cancelledReason: t.cancelledReason,
     createdAt: t.createdAt.toISOString(),
     updatedAt: t.updatedAt.toISOString(),
     workLogs: t.workLogs.map((w) => ({
       id: w.id,
+      actorId: w.actorId,
       actorName: w.actorName,
       action: w.action,
       note: w.note,
@@ -48,35 +140,380 @@ function serializeTicket(t: FullTicket) {
   };
 }
 
+async function loadAssignableOperators(
+  client: Pick<Tx, 'membership'>,
+  tenantId: string,
+) {
+  const members = await client.membership.findMany({
+    where: {
+      tenantId,
+      role: { in: ['landlord', 'manager'] },
+      status: 'active',
+    },
+    include: { user: { select: { id: true, displayName: true } } },
+    orderBy: [{ role: 'asc' }],
+  });
+
+  return members.map((m) => ({
+    id: m.user.id,
+    displayName: m.user.displayName,
+    role: m.role === 'landlord' ? 'admin' : m.role,
+  }));
+}
+
+async function loadRoomOptions(client: Pick<Tx, 'room'>, tenantId: string) {
+  const rooms = await client.room.findMany({
+    where: { tenantId },
+    include: {
+      contracts: {
+        where: { status: { in: ELIGIBLE_CONTRACT_STATUSES } },
+        include: { resident: { include: { user: { select: { displayName: true } } } } },
+        orderBy: [{ startsOn: 'desc' }],
+        take: 1,
+      },
+    },
+    orderBy: [{ floor: 'asc' }, { code: 'asc' }],
+  });
+
+  return rooms.map((r) => {
+    const activeContract = r.contracts[0] ?? null;
+    return {
+      id: r.id,
+      code: r.code,
+      floor: r.floor,
+      contractId: activeContract?.id ?? null,
+      residentId: activeContract?.residentId ?? null,
+      residentName: activeContract?.resident.user.displayName ?? null,
+    };
+  });
+}
+
+async function generateNextTicketNumber(tx: Pick<Tx, 'ticket'>, tenantId: string): Promise<string> {
+  const now = new Date();
+  const count = await tx.ticket.count({ where: { tenantId } });
+  const base = buildTicketNumber(now, count + 1);
+  const exists = await tx.ticket.findFirst({
+    where: { tenantId, ticketNumber: base },
+    select: { id: true },
+  });
+  if (!exists) return base;
+  return `SC-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}-${Date.now().toString(36).toUpperCase().slice(-5)}`;
+}
+
+function normalizeAttachmentsInput(
+  attachments:
+    | readonly {
+        mediaKind: 'image' | 'video';
+        evidenceCode: string;
+        fileName: string;
+        mimeType: string;
+        dataUrl?: string | undefined;
+        byteSize?: number | undefined;
+        durationSeconds?: number | null | undefined;
+      }[]
+    | undefined,
+  legacyEvidenceDataUrl: string | undefined,
+) {
+  const list = attachments ? [...attachments] : [];
+  if (list.length === 0 && legacyEvidenceDataUrl) {
+    const mimeMatch = legacyEvidenceDataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,/);
+    const mimeType = mimeMatch?.[1] ?? 'image/png';
+    const ext = mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/webp' ? 'webp' : 'png';
+    list.push({
+      mediaKind: 'image' as const,
+      evidenceCode: `SC-${Date.now().toString(36).toUpperCase().slice(-6)}`,
+      fileName: `hien-trang.${ext}`,
+      mimeType,
+      dataUrl: legacyEvidenceDataUrl,
+      byteSize: Math.round((legacyEvidenceDataUrl.length * 3) / 4),
+      durationSeconds: null,
+    });
+  }
+  return list;
+}
+
+export async function getContractUnbilledTicketSurcharges(
+  db: Pick<Tx, 'ticket'>,
+  tenantId: string,
+  contractId: string,
+) {
+  const tickets = await db.ticket.findMany({
+    where: {
+      tenantId,
+      contractId,
+      costAllocation: 'surcharge',
+      surchargeStatus: 'unbilled',
+      status: { not: 'cancelled' },
+    },
+    select: {
+      id: true,
+      ticketNumber: true,
+      title: true,
+      costVnd: true,
+      createdAt: true,
+    },
+    orderBy: [{ createdAt: 'asc' }],
+  });
+
+  const items = tickets.map((t) => ({
+    ticketId: t.id,
+    ticketNumber: t.ticketNumber,
+    title: t.title,
+    amountVnd: Number(t.costVnd),
+    createdAt: t.createdAt.toISOString(),
+  }));
+
+  return {
+    items,
+    totalUnbilledSurchargeVnd: items.reduce((sum, item) => sum + item.amountVnd, 0),
+  };
+}
+
 export function createTicketsRouter(portal: PortalContextHelpers): Router {
   const router = Router();
   const { db, context, mutate, audit } = portal;
 
-  // Admin / Manager ticket list
-  router.get('/me/tickets', async (req, res) => {
+  // Admin / Manager: list assignable operators (only id, displayName, role)
+  router.get('/me/ticket-assignees', async (req, res) => {
     const ctx = await context(req, 'tickets.read');
-    const status = typeof req.query.status === 'string' && req.query.status ? req.query.status : undefined;
-    const tickets = await db.ticket.findMany({
-      where: { tenantId: ctx.tenantId, ...(status ? { status } : {}) },
-      include: ticketInclude,
-      orderBy: [{ createdAt: 'desc' }],
-    });
-    res.json({ data: tickets.map(serializeTicket) });
+    const assignees = await loadAssignableOperators(db, ctx.tenantId);
+    res.json({ data: assignees });
   });
 
-  // Admin / Manager assign, update progress, log work, record cost -> expense/surcharge
+  // Admin / Manager: list tickets with operational summary + assignees + rooms
+  router.get('/me/tickets', async (req, res) => {
+    const ctx = await context(req, 'tickets.read');
+    const query = listTicketsQuerySchema.parse(req.query);
+
+    const [allTickets, assignees, rooms] = await Promise.all([
+      db.ticket.findMany({
+        where: {
+          tenantId: ctx.tenantId,
+          ...(query.status ? { status: query.status } : {}),
+          ...(query.priority ? { priority: query.priority } : {}),
+          ...(query.roomId ? { roomId: query.roomId } : {}),
+          ...(query.assigneeId ? { assigneeId: query.assigneeId } : {}),
+        },
+        include: ticketInclude,
+        orderBy: [{ createdAt: 'desc' }],
+      }),
+      loadAssignableOperators(db, ctx.tenantId),
+      loadRoomOptions(db, ctx.tenantId),
+    ]);
+
+    const search = query.search?.trim().toLowerCase() ?? '';
+    const filtered = search
+      ? allTickets.filter((t) => {
+          const haystack = [
+            t.ticketNumber,
+            t.title,
+            t.description,
+            t.category,
+            t.room.code,
+            t.resident?.user.displayName ?? '',
+            t.assigneeName ?? '',
+            t.externalContractorNote ?? '',
+          ]
+            .join(' ')
+            .toLowerCase();
+          return haystack.includes(search);
+        })
+      : allTickets;
+
+    const serialized = filtered.map((t) => serializeTicket(t as unknown as TicketRow));
+    const summary = summarizeTickets(
+      allTickets.map((t) => ({ status: t.status, priority: t.priority, rating: t.rating })),
+    );
+
+    res.json({
+      data: serialized,
+      summary,
+      assignees,
+      rooms,
+    });
+  });
+
+  // Admin / Manager: ticket detail with ETag
+  router.get('/me/tickets/:id', async (req, res) => {
+    const ctx = await context(req, 'tickets.read');
+    const id = uuid.parse(req.params.id);
+
+    const ticket = await db.ticket.findFirst({
+      where: { id, tenantId: ctx.tenantId },
+      include: ticketInclude,
+    });
+    if (!ticket) return fail(404, 'Không tìm thấy yêu cầu sửa chữa.');
+
+    res.setHeader('ETag', buildTicketEtag(ticket.id, ticket.version));
+    res.json({ data: serializeTicket(ticket as unknown as TicketRow) });
+  });
+
+  // Admin / Manager: create operational repair ticket
+  router.post('/me/tickets', async (req, res) => {
+    const input = createAdminTicketSchema.parse(req.body);
+    const normalizedAttachments = normalizeAttachmentsInput(
+      input.attachments,
+      input.evidenceDataUrl,
+    );
+    const mediaCheck = validateTicketAttachments(normalizedAttachments);
+    if (!mediaCheck.ok) return fail(422, mediaCheck.message);
+
+    const created = await mutate(req, 'tickets.manage', async (tx, ctx) => {
+      const room = await tx.room.findFirst({
+        where: { id: input.roomId, tenantId: ctx.tenantId },
+        include: {
+          contracts: {
+            where: { status: { in: ELIGIBLE_CONTRACT_STATUSES } },
+            orderBy: [{ startsOn: 'desc' }],
+            take: 1,
+          },
+        },
+      });
+      if (!room) return fail(404, 'Không tìm thấy phòng trong cơ sở.');
+
+      let assigneeId: string | null = null;
+      let assigneeName: string | null = null;
+      if (input.assigneeId) {
+        const staff = await tx.membership.findFirst({
+          where: {
+            tenantId: ctx.tenantId,
+            userId: input.assigneeId,
+            role: { in: ['landlord', 'manager'] },
+            status: 'active',
+          },
+          include: { user: { select: { displayName: true } } },
+        });
+        if (!staff) return fail(404, 'Không tìm thấy nhân sự xử lý hợp lệ.');
+        assigneeId = input.assigneeId;
+        assigneeName = staff.user.displayName;
+      }
+
+      const activeContract = room.contracts[0] ?? null;
+      const ticketNumber = await generateNextTicketNumber(tx, ctx.tenantId);
+      const initialStatus = assigneeId ? 'assigned' : 'new';
+      const firstImageUrl =
+        normalizedAttachments.find((a) => a.mediaKind === 'image' && a.dataUrl)?.dataUrl ??
+        input.evidenceDataUrl ??
+        null;
+
+      const ticket = await tx.ticket.create({
+        data: {
+          tenantId: ctx.tenantId,
+          ticketNumber,
+          roomId: room.id,
+          residentId: activeContract?.residentId ?? null,
+          contractId: activeContract?.id ?? null,
+          title: input.title,
+          description: input.description,
+          category: input.category,
+          priority: input.priority,
+          status: initialStatus,
+          assigneeId,
+          assigneeName,
+          externalContractorNote: input.externalContractorNote?.trim() || null,
+          evidenceDataUrl: firstImageUrl,
+          reportedById: ctx.user.id,
+          reportedByName: ctx.user.displayName,
+          reportedByRole: ctx.member.role,
+          ...(normalizedAttachments.length > 0
+            ? {
+                attachments: {
+                  create: normalizedAttachments.map((a) => ({
+                    mediaKind: a.mediaKind,
+                    evidenceCode: a.evidenceCode,
+                    fileName: a.fileName,
+                    mimeType: a.mimeType,
+                    dataUrl: a.dataUrl ?? null,
+                    byteSize: a.byteSize ?? null,
+                    durationSeconds: a.durationSeconds ?? null,
+                  })),
+                },
+              }
+            : {}),
+          workLogs: {
+            create: {
+              actorId: ctx.user.id,
+              actorName: ctx.user.displayName,
+              action: assigneeId ? 'assigned' : 'created',
+              note: assigneeId
+                ? `Tạo yêu cầu vận hành và phân công cho ${assigneeName}.`
+                : 'Tạo yêu cầu sửa chữa vận hành.',
+            },
+          },
+        },
+        include: ticketInclude,
+      });
+
+      await tx.outboxJob.create({
+        data: {
+          tenantId: ctx.tenantId,
+          jobType: 'ticket_notification',
+          idempotencyKey: `ticket-created-${ticket.id}`,
+          payloadJson: JSON.stringify({
+            ticketId: ticket.id,
+            ticketNumber: ticket.ticketNumber,
+            roomCode: room.code,
+            priority: ticket.priority,
+            event: 'created',
+          }),
+          createdById: ctx.user.id,
+        },
+      });
+
+      await audit(tx, ctx, 'tickets.created', ticket.id);
+      return ticket;
+    });
+
+    res.setHeader('ETag', buildTicketEtag(created.id, created.version));
+    res.status(201).json({ data: serializeTicket(created as unknown as TicketRow) });
+  });
+
+  // Admin / Manager: dispatch, Kanban transition, contractor note, cost allocation, work log
   router.patch('/me/tickets/:id', async (req, res) => {
     const id = uuid.parse(req.params.id);
     const input = updateTicketSchema.parse(req.body);
+    const ifMatchHeader = req.get('If-Match') ?? undefined;
 
-    const data = await mutate(req, 'tickets.manage', async (tx, ctx) => {
+    const updated = await mutate(req, 'tickets.manage', async (tx, ctx) => {
       const existing = await tx.ticket.findFirst({
         where: { id, tenantId: ctx.tenantId },
-        include: { room: true },
+        include: {
+          room: {
+            include: {
+              contracts: {
+                where: { status: { in: ELIGIBLE_CONTRACT_STATUSES } },
+                orderBy: [{ startsOn: 'desc' }],
+                take: 1,
+              },
+            },
+          },
+        },
       });
       if (!existing) return fail(404, 'Không tìm thấy yêu cầu sửa chữa.');
-      if (existing.status === 'completed') {
-        return fail(409, 'Yêu cầu đã được cư dân nghiệm thu hoàn tất.');
+
+      const versionCheck = checkTicketVersionMatch({
+        currentVersion: existing.version,
+        expectedVersion: input.expectedVersion,
+        ifMatchHeader,
+        ticketId: existing.id,
+      });
+      if (!versionCheck.ok) return fail(versionCheck.status, versionCheck.message);
+
+      if (isTerminalTicketStatus(existing.status)) {
+        return fail(
+          409,
+          existing.status === 'completed'
+            ? 'Yêu cầu đã được cư dân nghiệm thu hoàn tất.'
+            : 'Yêu cầu đã bị hủy, không thể cập nhật thêm.',
+        );
+      }
+
+      if (input.status) {
+        const transitionCheck = canOperatorTransition(
+          existing.status as TicketStatus,
+          input.status,
+        );
+        if (!transitionCheck.ok) return fail(409, transitionCheck.message);
       }
 
       let assigneeName = existing.assigneeName;
@@ -91,31 +528,105 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
               role: { in: ['landlord', 'manager'] },
               status: 'active',
             },
-            include: { user: true },
+            include: { user: { select: { displayName: true } } },
           });
           if (!staff) return fail(404, 'Không tìm thấy nhân sự xử lý hợp lệ.');
           assigneeName = staff.user.displayName;
         }
       }
 
-      const nextCostVnd = input.costVnd !== undefined ? input.costVnd : Number(existing.costVnd);
-      const nextAllocation = input.costAllocation ?? existing.costAllocation;
+      const resolvedContractId = existing.contractId ?? existing.room.contracts[0]?.id ?? null;
+      const nextAllocation = (input.costAllocation ?? existing.costAllocation) as TicketCostAllocation;
+      const nextCostVnd =
+        input.costVnd !== undefined
+          ? input.costVnd
+          : input.costAllocation === 'none'
+            ? 0
+            : Number(existing.costVnd);
 
-      const updated = await tx.ticket.update({
+      let nextSurchargeStatus = existing.surchargeStatus;
+      let shouldPostLedgerExpense = false;
+
+      if (input.costAllocation !== undefined || input.costVnd !== undefined) {
+        const existingLedgerEntry = await tx.cashLedgerEntry.findFirst({
+          where: { tenantId: ctx.tenantId, sourceTicketId: existing.id },
+          select: { id: true },
+        });
+        const costCheck = validateCostUpdate({
+          existingAllocation: existing.costAllocation,
+          existingCostVnd: Number(existing.costVnd),
+          existingSurchargeStatus: existing.surchargeStatus,
+          alreadyPostedToLedger: Boolean(existingLedgerEntry),
+          nextAllocation,
+          nextCostVnd,
+          hasContract: Boolean(resolvedContractId),
+        });
+        if (!costCheck.ok) return fail(costCheck.status, costCheck.message);
+
+        nextSurchargeStatus = costCheck.nextSurchargeStatus;
+        shouldPostLedgerExpense =
+          nextAllocation === 'expense' && nextCostVnd > 0 && !existingLedgerEntry;
+      }
+
+      // Build work log entry automatically if no explicit note was supplied
+      const autoLogParts: string[] = [];
+      if (input.status && input.status !== existing.status) {
+        autoLogParts.push(`Chuyển trạng thái sang ${input.status}`);
+      }
+      if (input.assigneeId !== undefined && input.assigneeId !== existing.assigneeId) {
+        autoLogParts.push(
+          assigneeName ? `Phân công cho ${assigneeName}` : 'Gỡ người phụ trách',
+        );
+      }
+      if (
+        input.externalContractorNote !== undefined &&
+        (input.externalContractorNote ?? null) !== existing.externalContractorNote
+      ) {
+        autoLogParts.push('Cập nhật thông tin thợ ngoài');
+      }
+      if (
+        (input.costAllocation !== undefined || input.costVnd !== undefined) &&
+        (nextAllocation !== existing.costAllocation || nextCostVnd !== Number(existing.costVnd))
+      ) {
+        autoLogParts.push(`Ghi nhận chi phí (${nextAllocation}: ${nextCostVnd.toLocaleString('vi-VN')} đ)`);
+      }
+
+      const workLogNote =
+        input.workLogNote ??
+        (input.status === 'cancelled' && input.cancelledReason
+          ? `Hủy yêu cầu: ${input.cancelledReason}`
+          : autoLogParts.length > 0
+            ? autoLogParts.join('; ') + '.'
+            : null);
+
+      const saved = await tx.ticket.update({
         where: { id },
         data: {
+          version: { increment: 1 },
           ...(input.status ? { status: input.status } : {}),
           ...(input.assigneeId !== undefined ? { assigneeId: input.assigneeId, assigneeName } : {}),
-          ...(input.costVnd !== undefined ? { costVnd: new Prisma.Decimal(input.costVnd) } : {}),
-          ...(input.costAllocation !== undefined ? { costAllocation: input.costAllocation } : {}),
-          ...(input.workLogNote
+          ...(input.externalContractorNote !== undefined
+            ? { externalContractorNote: input.externalContractorNote?.trim() || null }
+            : {}),
+          ...(input.costAllocation !== undefined || input.costVnd !== undefined
+            ? {
+                costVnd: new Prisma.Decimal(nextCostVnd),
+                costAllocation: nextAllocation,
+                surchargeStatus: nextSurchargeStatus,
+                ...(nextAllocation === 'surcharge' && resolvedContractId && !existing.contractId
+                  ? { contractId: resolvedContractId }
+                  : {}),
+              }
+            : {}),
+          ...(input.status === 'cancelled' ? { cancelledReason: input.cancelledReason ?? null } : {}),
+          ...(workLogNote
             ? {
                 workLogs: {
                   create: {
                     actorId: ctx.user.id,
                     actorName: ctx.user.displayName,
-                    action: input.status ?? 'note',
-                    note: input.workLogNote,
+                    action: input.status ?? 'updated',
+                    note: workLogNote,
                   },
                 },
               }
@@ -124,84 +635,292 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
         include: ticketInclude,
       });
 
-      // Push repair expense to CashLedgerEntry exactly once when allocated as 'expense' and cost > 0
-      if (
-        nextAllocation === 'expense' &&
-        nextCostVnd > 0 &&
-        existing.costAllocation !== 'expense'
-      ) {
-        const alreadyPosted = await tx.cashLedgerEntry.findFirst({
-          where: { tenantId: ctx.tenantId, sourceTicketId: existing.id },
-          select: { id: true },
+      if (shouldPostLedgerExpense) {
+        await tx.cashLedgerEntry.create({
+          data: {
+            tenantId: ctx.tenantId,
+            direction: 'out',
+            category: 'Chi phí sửa chữa',
+            description: `Chi sửa chữa ${existing.ticketNumber} — Phòng ${existing.room.code}`,
+            detail: existing.title,
+            amountVnd: new Prisma.Decimal(nextCostVnd),
+            actorId: ctx.user.id,
+            actorName: ctx.user.displayName,
+            channelLabel: 'Chi vận hành',
+            evidenceCode: existing.ticketNumber,
+            sourceTicketId: existing.id,
+          },
         });
-        if (!alreadyPosted) {
-          await tx.cashLedgerEntry.create({
-            data: {
-              tenantId: ctx.tenantId,
-              direction: 'out',
-              category: 'Chi phí sửa chữa',
-              description: `Chi sửa chữa ${existing.ticketNumber} — Phòng ${existing.room.code}`,
-              detail: existing.title,
-              amountVnd: new Prisma.Decimal(nextCostVnd),
-              actorId: ctx.user.id,
-              actorName: ctx.user.displayName,
-              channelLabel: 'Chi vận hành',
-              evidenceCode: existing.ticketNumber,
-              sourceTicketId: existing.id,
-            },
-          });
-        }
       }
 
-      await audit(tx, ctx, 'tickets.updated', id);
-      return updated;
+      await audit(
+        tx,
+        ctx,
+        input.status === 'cancelled' ? 'tickets.cancelled' : 'tickets.updated',
+        id,
+      );
+      return saved;
     });
 
-    res.json({ data: serializeTicket(data) });
+    res.setHeader('ETag', buildTicketEtag(updated.id, updated.version));
+    res.json({ data: serializeTicket(updated as unknown as TicketRow) });
   });
 
-  // Resident: view own tickets
+  // Admin / Manager: append work log entry
+  router.post('/me/tickets/:id/work-logs', async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    const input = addWorkLogSchema.parse(req.body);
+    const ifMatchHeader = req.get('If-Match') ?? undefined;
+
+    const updated = await mutate(req, 'tickets.manage', async (tx, ctx) => {
+      const existing = await tx.ticket.findFirst({
+        where: { id, tenantId: ctx.tenantId },
+      });
+      if (!existing) return fail(404, 'Không tìm thấy yêu cầu sửa chữa.');
+
+      const versionCheck = checkTicketVersionMatch({
+        currentVersion: existing.version,
+        expectedVersion: input.expectedVersion,
+        ifMatchHeader,
+        ticketId: existing.id,
+      });
+      if (!versionCheck.ok) return fail(versionCheck.status, versionCheck.message);
+
+      if (isTerminalTicketStatus(existing.status)) {
+        return fail(409, 'Không thể ghi thêm nhật ký cho yêu cầu đã hoàn tất hoặc đã hủy.');
+      }
+
+      const saved = await tx.ticket.update({
+        where: { id },
+        data: {
+          version: { increment: 1 },
+          workLogs: {
+            create: {
+              actorId: ctx.user.id,
+              actorName: ctx.user.displayName,
+              action: input.action,
+              note: input.note,
+            },
+          },
+        },
+        include: ticketInclude,
+      });
+
+      await audit(tx, ctx, 'tickets.work_log.added', id);
+      return saved;
+    });
+
+    res.setHeader('ETag', buildTicketEtag(updated.id, updated.version));
+    res.status(201).json({ data: serializeTicket(updated as unknown as TicketRow) });
+  });
+
+  // Admin / Manager: dedicated atomic cost recording endpoint (expense -> CashLedgerEntry, surcharge -> unbilled contract surcharge)
+  router.post('/me/tickets/:id/costs', async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    const input = recordTicketCostSchema.parse(req.body);
+    const ifMatchHeader = req.get('If-Match') ?? undefined;
+
+    const updated = await mutate(req, 'tickets.manage', async (tx, ctx) => {
+      const existing = await tx.ticket.findFirst({
+        where: { id, tenantId: ctx.tenantId },
+        include: {
+          room: {
+            include: {
+              contracts: {
+                where: { status: { in: ELIGIBLE_CONTRACT_STATUSES } },
+                orderBy: [{ startsOn: 'desc' }],
+                take: 1,
+              },
+            },
+          },
+        },
+      });
+      if (!existing) return fail(404, 'Không tìm thấy yêu cầu sửa chữa.');
+
+      const versionCheck = checkTicketVersionMatch({
+        currentVersion: existing.version,
+        expectedVersion: input.expectedVersion,
+        ifMatchHeader,
+        ticketId: existing.id,
+      });
+      if (!versionCheck.ok) return fail(versionCheck.status, versionCheck.message);
+
+      if (isTerminalTicketStatus(existing.status)) {
+        return fail(409, 'Không thể ghi nhận chi phí cho yêu cầu đã hoàn tất hoặc đã hủy.');
+      }
+
+      const resolvedContractId = existing.contractId ?? existing.room.contracts[0]?.id ?? null;
+      const existingLedgerEntry = await tx.cashLedgerEntry.findFirst({
+        where: { tenantId: ctx.tenantId, sourceTicketId: existing.id },
+        select: { id: true },
+      });
+
+      const costCheck = validateCostUpdate({
+        existingAllocation: existing.costAllocation,
+        existingCostVnd: Number(existing.costVnd),
+        existingSurchargeStatus: existing.surchargeStatus,
+        alreadyPostedToLedger: Boolean(existingLedgerEntry),
+        nextAllocation: input.costAllocation,
+        nextCostVnd: input.costVnd,
+        hasContract: Boolean(resolvedContractId),
+      });
+      if (!costCheck.ok) return fail(costCheck.status, costCheck.message);
+
+      const saved = await tx.ticket.update({
+        where: { id },
+        data: {
+          version: { increment: 1 },
+          costVnd: new Prisma.Decimal(input.costVnd),
+          costAllocation: input.costAllocation,
+          surchargeStatus: costCheck.nextSurchargeStatus,
+          ...(input.costAllocation === 'surcharge' && resolvedContractId && !existing.contractId
+            ? { contractId: resolvedContractId }
+            : {}),
+          workLogs: {
+            create: {
+              actorId: ctx.user.id,
+              actorName: ctx.user.displayName,
+              action: 'cost_recorded',
+              note:
+                input.note ??
+                `Ghi nhận chi phí (${input.costAllocation}: ${input.costVnd.toLocaleString('vi-VN')} đ).`,
+            },
+          },
+        },
+        include: ticketInclude,
+      });
+
+      if (input.costAllocation === 'expense' && input.costVnd > 0 && !existingLedgerEntry) {
+        await tx.cashLedgerEntry.create({
+          data: {
+            tenantId: ctx.tenantId,
+            direction: 'out',
+            category: 'Chi phí sửa chữa',
+            description: `Chi sửa chữa ${existing.ticketNumber} — Phòng ${existing.room.code}`,
+            detail: existing.title,
+            amountVnd: new Prisma.Decimal(input.costVnd),
+            actorId: ctx.user.id,
+            actorName: ctx.user.displayName,
+            channelLabel: 'Chi vận hành',
+            evidenceCode: existing.ticketNumber,
+            sourceTicketId: existing.id,
+          },
+        });
+      }
+
+      await audit(tx, ctx, 'tickets.cost.recorded', id);
+      return saved;
+    });
+
+    res.setHeader('ETag', buildTicketEtag(updated.id, updated.version));
+    res.status(201).json({ data: serializeTicket(updated as unknown as TicketRow) });
+  });
+
+  // Resident: view own tickets only
   router.get('/me/resident/tickets', async (req, res) => {
     const ctx = await context(req, 'resident.tickets.manage');
     const resident = await db.resident.findFirst({
       where: { tenantId: ctx.tenantId, userId: ctx.user.id },
     });
     if (!resident) return fail(404, 'Chưa có hồ sơ cư dân.');
+
     const tickets = await db.ticket.findMany({
       where: { tenantId: ctx.tenantId, residentId: resident.id },
       include: ticketInclude,
       orderBy: [{ createdAt: 'desc' }],
     });
-    res.json({ data: tickets.map(serializeTicket) });
+
+    res.json({
+      data: tickets.map((t) => serializeTicket(t as unknown as TicketRow)),
+      summary: summarizeTickets(
+        tickets.map((t) => ({ status: t.status, priority: t.priority, rating: t.rating })),
+      ),
+    });
   });
 
-  // Resident: submit new repair ticket for their currently occupied room
+  // Resident: view single own ticket detail (IDOR-safe)
+  router.get('/me/resident/tickets/:id', async (req, res) => {
+    const ctx = await context(req, 'resident.tickets.manage');
+    const id = uuid.parse(req.params.id);
+    const resident = await db.resident.findFirst({
+      where: { tenantId: ctx.tenantId, userId: ctx.user.id },
+    });
+    if (!resident) return fail(404, 'Chưa có hồ sơ cư dân.');
+
+    const ticket = await db.ticket.findFirst({
+      where: { id, tenantId: ctx.tenantId, residentId: resident.id },
+      include: ticketInclude,
+    });
+    if (!ticket) return fail(404, 'Không tìm thấy yêu cầu sửa chữa của bạn.');
+
+    res.setHeader('ETag', buildTicketEtag(ticket.id, ticket.version));
+    res.json({ data: serializeTicket(ticket as unknown as TicketRow) });
+  });
+
+  // Resident: submit new repair ticket for room with eligible non-liquidated contract
   router.post('/me/resident/tickets', async (req, res) => {
     const input = createResidentTicketSchema.parse(req.body);
-    const data = await mutate(req, 'resident.tickets.manage', async (tx, ctx) => {
+    const normalizedAttachments = normalizeAttachmentsInput(
+      input.attachments,
+      input.evidenceDataUrl,
+    );
+    const mediaCheck = validateTicketAttachments(normalizedAttachments);
+    if (!mediaCheck.ok) return fail(422, mediaCheck.message);
+
+    const created = await mutate(req, 'resident.tickets.manage', async (tx, ctx) => {
       const resident = await tx.resident.findFirst({
         where: { tenantId: ctx.tenantId, userId: ctx.user.id, status: 'active' },
         include: {
-          contracts: { where: currentLease(), orderBy: { startsOn: 'desc' }, take: 1 },
+          contracts: {
+            where: { status: { in: ELIGIBLE_CONTRACT_STATUSES } },
+            include: { room: { select: { code: true } } },
+            orderBy: [{ startsOn: 'desc' }],
+            take: 1,
+          },
         },
       });
-      if (!resident || !resident.contracts[0]) {
+      const contract = resident?.contracts[0];
+      if (!resident || !contract) {
         return fail(409, 'Bạn chưa có hợp đồng phòng đang hiệu lực để gửi yêu cầu sửa chữa.');
       }
-      const roomId = resident.contracts[0].roomId;
-      const ticketNumber = 'TK-' + Date.now().toString(36).toUpperCase().slice(-6);
 
-      const created = await tx.ticket.create({
+      const ticketNumber = await generateNextTicketNumber(tx, ctx.tenantId);
+      const firstImageUrl =
+        normalizedAttachments.find((a) => a.mediaKind === 'image' && a.dataUrl)?.dataUrl ??
+        input.evidenceDataUrl ??
+        null;
+
+      const ticket = await tx.ticket.create({
         data: {
           tenantId: ctx.tenantId,
           ticketNumber,
-          roomId,
+          roomId: contract.roomId,
           residentId: resident.id,
+          contractId: contract.id,
           title: input.title,
           description: input.description,
           category: input.category,
           priority: input.priority,
-          evidenceDataUrl: input.evidenceDataUrl ?? null,
+          status: 'new',
+          evidenceDataUrl: firstImageUrl,
+          reportedById: ctx.user.id,
+          reportedByName: ctx.user.displayName,
+          reportedByRole: 'resident',
+          ...(normalizedAttachments.length > 0
+            ? {
+                attachments: {
+                  create: normalizedAttachments.map((a) => ({
+                    mediaKind: a.mediaKind,
+                    evidenceCode: a.evidenceCode,
+                    fileName: a.fileName,
+                    mimeType: a.mimeType,
+                    dataUrl: a.dataUrl ?? null,
+                    byteSize: a.byteSize ?? null,
+                    durationSeconds: a.durationSeconds ?? null,
+                  })),
+                },
+              }
+            : {}),
           workLogs: {
             create: {
               actorId: ctx.user.id,
@@ -214,19 +933,37 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
         include: ticketInclude,
       });
 
-      await audit(tx, ctx, 'tickets.created', created.id);
-      return created;
+      await tx.outboxJob.create({
+        data: {
+          tenantId: ctx.tenantId,
+          jobType: 'ticket_notification',
+          idempotencyKey: `ticket-created-${ticket.id}`,
+          payloadJson: JSON.stringify({
+            ticketId: ticket.id,
+            ticketNumber: ticket.ticketNumber,
+            roomCode: contract.room.code,
+            priority: ticket.priority,
+            event: 'resident_submitted',
+          }),
+          createdById: ctx.user.id,
+        },
+      });
+
+      await audit(tx, ctx, 'tickets.created', ticket.id);
+      return ticket;
     });
 
-    res.status(201).json({ data: serializeTicket(data) });
+    res.setHeader('ETag', buildTicketEtag(created.id, created.version));
+    res.status(201).json({ data: serializeTicket(created as unknown as TicketRow) });
   });
 
-  // Resident: accept (completed + rating) or reopen ticket awaiting acceptance
+  // Resident: accept (completed + 1-5 rating) or reopen ticket awaiting acceptance
   router.post('/me/resident/tickets/:id/acceptance', async (req, res) => {
     const id = uuid.parse(req.params.id);
     const input = residentTicketAcceptanceSchema.parse(req.body);
+    const ifMatchHeader = req.get('If-Match') ?? undefined;
 
-    const data = await mutate(req, 'resident.tickets.manage', async (tx, ctx) => {
+    const updated = await mutate(req, 'resident.tickets.manage', async (tx, ctx) => {
       const resident = await tx.resident.findFirst({
         where: { tenantId: ctx.tenantId, userId: ctx.user.id },
       });
@@ -236,23 +973,32 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
         where: { id, tenantId: ctx.tenantId, residentId: resident.id },
       });
       if (!ticket) return fail(404, 'Không tìm thấy yêu cầu sửa chữa của bạn.');
-      if (ticket.status !== 'awaiting_acceptance') {
-        return fail(409, 'Yêu cầu chưa ở trạng thái chờ nghiệm thu.');
-      }
 
-      const updated = await tx.ticket.update({
+      const versionCheck = checkTicketVersionMatch({
+        currentVersion: ticket.version,
+        expectedVersion: input.expectedVersion,
+        ifMatchHeader,
+        ticketId: ticket.id,
+      });
+      if (!versionCheck.ok) return fail(versionCheck.status, versionCheck.message);
+
+      const acceptanceCheck = canResidentAcceptOrReopen(ticket.status);
+      if (!acceptanceCheck.ok) return fail(409, acceptanceCheck.message);
+
+      const saved = await tx.ticket.update({
         where: { id },
         data: {
+          version: { increment: 1 },
           status: input.decision,
           rating: input.decision === 'completed' ? (input.rating ?? null) : null,
-          acceptanceNote: input.note ?? null,
+          acceptanceNote: input.note?.trim() || null,
           workLogs: {
             create: {
               actorId: ctx.user.id,
               actorName: ctx.user.displayName,
               action: input.decision,
               note:
-                input.note ??
+                input.note?.trim() ||
                 (input.decision === 'completed'
                   ? 'Cư dân nghiệm thu hoàn tất.'
                   : 'Cư dân yêu cầu xử lý lại.'),
@@ -263,10 +1009,11 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
       });
 
       await audit(tx, ctx, `tickets.${input.decision}`, id);
-      return updated;
+      return saved;
     });
 
-    res.json({ data: serializeTicket(data) });
+    res.setHeader('ETag', buildTicketEtag(updated.id, updated.version));
+    res.json({ data: serializeTicket(updated as unknown as TicketRow) });
   });
 
   return router;

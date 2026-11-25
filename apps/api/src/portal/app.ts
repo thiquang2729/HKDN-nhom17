@@ -48,8 +48,8 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
     }
   }
   const isAllowedOrigin=(origin:string|undefined)=>!!origin&&allowedOrigins.has(origin);
-  app.disable('x-powered-by');app.use(helmet());app.use(cors({origin:(origin,callback)=>callback(null,isAllowedOrigin(origin)),credentials:true,exposedHeaders:['Retry-After']}));
-  app.use(cookieParser());app.use(express.json({limit:'2mb'}));
+  app.disable('x-powered-by');app.use(helmet());app.use(cors({origin:(origin,callback)=>callback(null,isAllowedOrigin(origin)),credentials:true,exposedHeaders:['Retry-After','ETag']}));
+  app.use(cookieParser());app.use(express.json({limit:'10mb'}));
   app.use((_req,res,next)=>{res.setHeader('Cache-Control','no-store');next();});
   app.get('/health/live',(_req,res)=>res.json({status:'ok'}));
   app.get('/health/ready',async(_req,res)=>{await db.$queryRaw`SELECT 1`;res.json({status:'ok',database:'mysql'});});

@@ -10,6 +10,7 @@ export interface PreviewEvidenceItem {
   title: string;
   subtitle?: string | undefined;
   previewUrl?: string | undefined;
+  mediaKind?: 'image' | 'video' | undefined;
 }
 
 interface EvidencePreviewDialogProps {
@@ -21,6 +22,9 @@ export function EvidencePreviewDialog({
   item,
   onOpenChange,
 }: EvidencePreviewDialogProps) {
+  const isVideo =
+    item?.mediaKind === 'video' || Boolean(item?.previewUrl?.startsWith('data:video/'));
+
   return (
     <Dialog open={item !== null} onOpenChange={onOpenChange} className="sm:max-w-md">
       <DialogHeader>
@@ -33,11 +37,20 @@ export function EvidencePreviewDialog({
         </DialogDescription>
       </DialogHeader>
       {item?.previewUrl ? (
-        <img
-          src={item.previewUrl}
-          alt={item.title}
-          className="max-h-72 w-full rounded-md border border-border bg-muted/30 object-contain"
-        />
+        isVideo ? (
+          <video
+            src={item.previewUrl}
+            controls
+            playsInline
+            className="max-h-72 w-full rounded-md border border-border bg-black"
+          />
+        ) : (
+          <img
+            src={item.previewUrl}
+            alt={item.title}
+            className="max-h-72 w-full rounded-md border border-border bg-muted/30 object-contain"
+          />
+        )
       ) : (
         <div className="rounded-md border border-border bg-muted/30 p-4 text-xs text-muted-foreground">
           Ảnh / chứng từ mẫu ban đầu chỉ lưu mã định danh{' '}
