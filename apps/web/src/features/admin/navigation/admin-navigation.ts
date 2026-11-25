@@ -186,15 +186,15 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
       },
       {
         id: 'accounts',
-        label: 'Tài khoản',
+        label: 'Nhân sự',
         path: '/admin/accounts',
         screenCode: 'F04',
         icon: UserCog,
         roles: ['admin', 'manager'],
         summary:
-          'Quản trị tài khoản nội bộ theo đúng 3 role (admin, manager, resident).',
+          'Quản lý nhân sự nội bộ (Admin và Manager) cùng phạm vi cơ sở phụ trách.',
         managerConstraint:
-          'Theo docs/ROLES.md, manager chỉ được tạo tài khoản resident; mọi thao tác tạo hoặc nâng quyền lên manager/admin bị chặn ở backend.',
+          'Theo docs/ROLES.md, manager chỉ được xem danh sách nhân sự; mọi thao tác tạo, sửa hoặc thu hồi quyền nhân sự thuộc admin và được kiểm tra ở backend.',
       },
       {
         id: 'settings',

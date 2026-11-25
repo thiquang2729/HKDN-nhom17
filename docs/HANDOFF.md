@@ -341,3 +341,28 @@ Tài liệu này ghi nhận các phần đã hoàn thành theo quy tắc bàn gi
 - Khởi động lại `@hkdn/api` (`npm run dev -w @hkdn/api`) để nạp module `reports` mới (`/me/reports/monthly`, `/me/reports/occupancy`, `/me/reports/export`).
 - Các trang Admin Bên B còn lại cần nối API thật: **Đơn giá & Dịch vụ (`/admin/settings`)**.
 - Cổng cư dân (`/resident`): Hóa đơn (`/me/resident/invoices`), Sự cố sửa chữa (`/me/resident/tickets*`), Bảng tin (`/me/resident/notices*`).
+
+---
+
+## 2026-11-25 (Cập nhật 3) — Thiết kế lại giao diện Nhân sự (`/admin/accounts`, `F04`) & đổi nhãn menu
+
+### 1. Thay đổi Điều hướng & Route
+- **`apps/web/src/features/admin/navigation/admin-navigation.ts`**:
+  - Đổi nhãn menu từ **Tài khoản** → **Nhân sự** (giữ nguyên đường dẫn chính `/admin/accounts`, mã màn hình `F04`, quyền hiển thị `admin` & `manager`).
+- **`apps/web/src/ported/routes.tsx`**:
+  - Thay trang legacy `ported/admin/app/(admin)/staff/page` bằng `StaffPage` mới tại `apps/web/src/features/admin/pages/staff-page.tsx` (vẫn giữ redirect `/admin/staff` → `/admin/accounts`).
+
+### 2. Frontend Nhân sự mới (`staff-api.ts` & `staff-page.tsx`)
+- **`apps/web/src/features/admin/lib/staff-api.ts`**:
+  - Tách API client nối thẳng các endpoint `/api/v1/me/tenant-memberships/*` hiện có (`members`, `roles`, `facilities`, `invitations`, `PATCH/DELETE /members/:id`), không sửa Backend.
+- **`apps/web/src/features/admin/pages/staff-page.tsx`**:
+  - Thiết kế lại toàn bộ bằng component chuẩn theo `AGENTS.md` và `docs/DESIGN.md`: `Alert`, `AlertDialog`, `Badge`, `Button`, `Card`, `Dialog`, `DropdownMenu`, `Field`, `Input`, `Select`, `Separator`, `Sheet`, `Skeleton`, `Spinner`, `Switch`, `Table`, `ToggleGroup`, `toast`, `StatusIndicator`, `TablePagination`.
+  - Bố cục gồm: header 1 hành động chính Navy (**Thêm nhân sự** khi `canManage = true`, nhãn `Chỉ xem` cho `manager`), thanh 4 chỉ số tóm tắt (`Tổng nhân sự`, `Đang hoạt động`, `Chờ lời mời`, `Đình chỉ / Thu hồi`), thanh tìm kiếm + lọc trạng thái + lọc vai trò, bảng phân trang, `Sheet` chi tiết nhân sự bên phải, `Dialog` thêm/sửa nhân sự (chọn cơ sở bằng `<Switch />`), và `AlertDialog` xác nhận thu hồi quyền (thay `window.confirm`).
+
+### 3. Kiểm thử đã chạy
+- `npm run typecheck -w @hkdn/web`: **Pass**
+- `npx eslint apps/web/src/features/admin/lib/staff-api.ts apps/web/src/features/admin/pages/staff-page.tsx apps/web/src/features/admin/navigation/admin-navigation.ts apps/web/src/ported/routes.tsx`: **Pass (0 lỗi)**
+- `npm run build -w @hkdn/web`: **Pass**
+
+### 4. Lưu ý tích hợp
+- Dùng nguyên các endpoint `/api/v1/me/tenant-memberships/*` đang chạy ở `@hkdn/api`, không cần migration hay khởi động lại API.

@@ -12,7 +12,6 @@ const Entry = lazy(() => import('./web/app/truy-cap/page'));
 const Logout = lazy(() => import('./web/app/dang-xuat/page'));
 const Rooms = lazy(() => import('./admin/app/(admin)/rooms/page'));
 const Residents = lazy(() => import('./admin/app/(admin)/residents/page'));
-const Staff = lazy(() => import('./admin/app/(admin)/staff/page'));
 const Organizations = lazy(() => import('./admin/app/(admin)/organizations/page'));
 const ResidentHome = lazy(() => import('./resident/app/page'));
 
@@ -69,6 +68,11 @@ const TicketsPage = lazy(() =>
     default: m.TicketsPage,
   })),
 );
+const StaffPage = lazy(() =>
+  import('@/features/admin/pages/staff-page').then((m) => ({
+    default: m.StaffPage,
+  })),
+);
 
 export function PortalRoutes() {
   return (
@@ -123,14 +127,7 @@ export function PortalRoutes() {
           <Route path="notices" element={<NoticesPage />} />
           <Route path="reports" element={<ReportsPage />} />
           <Route path="compliance" element={<AdminModulePlaceholderPage />} />
-          <Route
-            path="accounts"
-            element={
-              <div className="ported-portal">
-                <Staff />
-              </div>
-            }
-          />
+          <Route path="accounts" element={<StaffPage />} />
           <Route path="staff" element={<Navigate to="/admin/accounts" replace />} />
           <Route path="facilities" element={<Navigate to="/admin/accounts" replace />} />
           <Route
