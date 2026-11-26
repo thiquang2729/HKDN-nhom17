@@ -29,6 +29,7 @@ import {
 import type { InvoiceSampleItem } from '@/features/admin/data/sample-portal-data';
 import {
   fetchInvoicePdfPayloadApi,
+  openPrintableInvoicePdf,
   resolvePaymentExcessApi,
   voidInvoiceApi,
 } from '@/features/admin/lib/billing-api';
@@ -95,6 +96,7 @@ export function InvoiceDetailSheet({
 
   const statusMeta = STATUS_META[invoice.status];
   const canVoid =
+    role === 'admin' &&
     liveMode &&
     invoice.status !== 'void' &&
     invoice.paidVnd === 0 &&
@@ -144,21 +146,12 @@ export function InvoiceDetailSheet({
     setDownloadingPdf(true);
     try {
       const payload = await fetchInvoicePdfPayloadApi(invoice.id);
-      const win = window.open('', '_blank', 'noopener,noreferrer');
-      if (win) {
-        const linesHtml = payload.invoice.lines
-          .map(
-            (l) =>
-              `<tr><td style="padding:6px;border-bottom:1px solid #ddd">${l.description}</td><td style="padding:6px;border-bottom:1px solid #ddd;text-align:right">${l.quantity} ${l.unitLabel}</td><td style="padding:6px;border-bottom:1px solid #ddd;text-align:right">${formatVnd(l.unitPriceVnd)}</td><td style="padding:6px;border-bottom:1px solid #ddd;text-align:right"><strong>${formatVnd(l.amountVnd)}</strong></td></tr>`,
-          )
-          .join('');
-        win.document.write(`<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${payload.invoice.invoiceNumber}</title></head><body style="font-family:sans-serif;max-width:720px;margin:24px auto;color:#111"><h2>${payload.organizationName}</h2><p style="color:#555;margin-top:-8px">${payload.organizationAddress}</p><hr/><h3>HÓA ĐƠN THU PHÍ · ${payload.invoice.invoiceNumber}</h3><p>Phòng: <strong>${payload.invoice.roomCode}</strong> · Cư dân: <strong>${payload.invoice.primaryPayer}</strong> · Hạn thu: <strong>${payload.invoice.dueOn}</strong></p><table style="width:100%;border-collapse:collapse;margin-top:12px"><thead><tr style="background:#f5f5f5"><th style="padding:6px;text-align:left">Khoản mục</th><th style="padding:6px;text-align:right">SL</th><th style="padding:6px;text-align:right">Đơn giá</th><th style="padding:6px;text-align:right">Thành tiền</th></tr></thead><tbody>${linesHtml}</tbody></table><p style="text-align:right;font-size:16px;margin-top:16px"><strong>Tổng nghĩa vụ kỳ mới: ${formatVnd(payload.invoice.currentTotalVnd)}</strong></p><p style="text-align:right;color:#555">Đã thu: ${formatVnd(payload.invoice.paidVnd)} · Còn nợ: <strong>${formatVnd(payload.invoice.outstandingVnd)}</strong></p><script>window.print()</script></body></html>`);
-        win.document.close();
-      } else {
+      const outcome = openPrintableInvoicePdf(payload);
+      if (outcome === 'downloaded') {
         toast.add({
-          type: 'success',
-          title: 'Đã tải dữ liệu bản in',
-          description: `Hóa đơn ${payload.invoice.invoiceNumber} sẵn sàng in.`,
+          type: 'info',
+          title: 'Trình duyệt chặn cửa sổ bật lên',
+          description: `Đã tải tệp bản in ${payload.invoice.invoiceNumber}.html về máy.`,
         });
       }
     } catch (err) {

@@ -33,13 +33,29 @@ describe('pricing.domain', () => {
     expect(res.breakdown).toHaveLength(3);
   });
 
-  it('rejects discontinuous or invalid tiers', () => {
+  it('rejects discontinuous or bounded-last-tier configurations, and never gives excess consumption for free (H7)', () => {
     expect(
       validateTierContinuity([
         { position: 1, fromQuantity: 0, toQuantity: 50, unitPriceVnd: 2000 },
         { position: 2, fromQuantity: 60, toQuantity: null, unitPriceVnd: 3000 },
       ]),
     ).not.toBeNull();
+
+    // Last tier must have toQuantity = null
+    expect(
+      validateTierContinuity([
+        { position: 1, fromQuantity: 0, toQuantity: 50, unitPriceVnd: 2000 },
+        { position: 2, fromQuantity: 50, toQuantity: 100, unitPriceVnd: 3000 },
+      ]),
+    ).not.toBeNull();
+
+    // Defensive calculation: even if legacy DB row had bounded last tier, excess above 100 is billed at top tier
+    const defensive = calculateUtilityCharge(150, 'tiered', [
+      { position: 1, fromQuantity: 0, toQuantity: 50, unitPriceVnd: 2000 },
+      { position: 2, fromQuantity: 50, toQuantity: 100, unitPriceVnd: 3000 },
+    ]);
+    // 50*2000 + 100*3000 = 400,000 (not 250,000)
+    expect(defensive.totalVnd).toBe(400_000);
   });
 
   it('calculates prorated monthly amount for partial period', () => {

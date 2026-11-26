@@ -12,4 +12,5 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>{const d=new Date
 export const leaseShape = {startsOn:date,endsOn:date};
 export const leaseInput = z.object({...leaseShape,residentId:uuid}).strict().refine(v=>v.endsOn>v.startsOn,'Ngày kết thúc phải sau ngày bắt đầu.');
 export const newRenterInput = residentInput.extend(leaseShape).refine(v=>v.endsOn>v.startsOn,'Ngày kết thúc phải sau ngày bắt đầu.');
-export const contractInput = z.object({roomId:uuid,residentId:uuid,...leaseShape}).strict().refine(v=>v.endsOn>v.startsOn,'Ngày kết thúc phải sau ngày bắt đầu.');
+export const contractServiceBundleItem = z.object({serviceId:uuid,quantity:z.number().int().min(1).max(100)}).strict();
+export const contractInput = z.object({roomId:uuid,residentId:uuid,...leaseShape,services:z.array(contractServiceBundleItem).max(50).optional()}).strict().refine(v=>v.endsOn>v.startsOn,'Ngày kết thúc phải sau ngày bắt đầu.');

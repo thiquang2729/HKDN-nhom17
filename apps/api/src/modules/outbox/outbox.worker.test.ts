@@ -66,7 +66,7 @@ function createOutboxTestHarness() {
       id: 'ntc-future',
       tenantId: TENANT_ID,
       status: 'published',
-      visibleFrom: new Date('2026-11-26T00:00:00Z'),
+      visibleFrom: new Date('2099-01-01T00:00:00Z'),
       expiresAt: null as Date | null,
     },
     {
@@ -242,7 +242,7 @@ describe('outbox.worker & routes (C8)', () => {
 
     // Once visibleFrom arrives, deferred notice_delivery completes!
     const runAfterVisible = await processPendingOutboxJobs(db, {
-      now: new Date('2026-11-26T01:00:00Z'),
+      now: new Date('2099-01-01T01:00:00Z'),
     });
     expect(runAfterVisible.completed).toBe(1);
     expect(jobs[1]?.status).toBe('completed');

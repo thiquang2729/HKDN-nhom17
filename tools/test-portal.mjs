@@ -67,6 +67,10 @@ try{
  check((await post(resident,'/auth/tokens',{})).status===200,'Session refresh');const refreshAfter=(await db.session.findFirst({where:{user:{email:residentBody.email}}})).refreshHash;check(refreshBefore!==refreshAfter,'Refresh token rotated');
  check((await post(resident,'/me/password',{currentPassword:pass,newPassword:'ChangedPassword!2026'})).status===200,'Password changed');
  const fresh=request.agent(app);check((await post(fresh,'/auth/sessions',{login:residentBody.email,password:pass})).status===401,'Old password rejected');check((await post(fresh,'/auth/sessions',{login:residentBody.email,password:'ChangedPassword!2026'})).status===200,'New password accepted');
+ const activeLease=(await get(owner,'/me/contracts',tenant)).body.data.find(x=>x.roomId===occupied&&x.status==='active');
+ check((await owner.post('/api/v1/me/rooms/'+occupied+'/terminate').set('Origin',origin).set('X-Tenant-Id',tenant).send({})).status===409,'Termination blocked until move_out readings recorded');
+ const tinyPng='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+ for(const utility of ['electricity','water']){const mr=await owner.post('/api/v1/me/meter-readings').set('Origin',origin).set('X-Tenant-Id',tenant).send({roomId:occupied,contractId:activeLease.id,utility,purpose:'move_out',previousValue:0,currentValue:10,evidenceCode:'MO_'+utility.toUpperCase(),evidenceDataUrl:tinyPng});check(mr.status===201,'Move-out reading recorded: '+utility);}
  check((await owner.post('/api/v1/me/rooms/'+occupied+'/terminate').set('Origin',origin).set('X-Tenant-Id',tenant).send({})).status===200,'Lease terminated');
  check((await owner.delete('/api/v1/me/residents/'+residentId).set('Origin',origin).set('X-Tenant-Id',tenant)).status===200,'Resident archived after lease');
  check((await fresh.get('/api/v1/me')).status===401,'Archive invalidates sessions');

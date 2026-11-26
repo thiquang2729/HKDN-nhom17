@@ -459,3 +459,65 @@ Tài liệu này ghi nhận các phần đã hoàn thành theo quy tắc bàn gi
 
 ### 5. Lưu ý vận hành
 - Dừng tiến trình dev `@hkdn/api` (nếu đang chạy), chạy `npm run db:generate` để cập nhật DLL Prisma trên Windows rồi khởi động lại `npm run dev -w @hkdn/api` để kích hoạt schema mới và `OutboxWorker`.
+
+
+---
+
+## 2026-11-26 — Xử lý dứt điểm toàn bộ nhóm lỗi High (`H1`–`H18`) phần Admin & điểm nối Bên A/B
+
+### 1. Các quyết định nghiệp vụ đã chốt với User
+1. **Phạm vi liên thông Bên A (`H3`, `H18`):** Sửa xuyên suốt cả phần chạm Bên A — loại bỏ các role thừa (`staff`, `accountant`, `technician`, `security`) khỏi `portal-auth.ts`, chuẩn hóa đồng nhất `admin`/`landlord`, và nối kiểm tra chặn chấm dứt hợp đồng khi còn công nợ hóa đơn, phụ thu sửa chữa chưa lập hóa đơn hoặc thiếu chỉ số điện/nước `move_out`.
+2. **Dịch vụ theo hợp đồng (`H6`):** Tạo bảng `ContractService` (`contractId`, `serviceId`, `quantity`) kèm API/UI đăng ký dịch vụ trên từng hợp đồng; khi phát hành hóa đơn chỉ thu đúng dịch vụ và số lượng đã đăng ký (dịch vụ `per_room` tự chia đều giữa các hợp đồng cùng phòng có đăng ký).
+3. **Đổi/hủy chi phí sửa chữa `expense` trên Ticket (`H15`):** Tự động ghi bút toán bù trừ ngược chiều (append-only, gắn `adjustedFromId` và `sourceTicketSeq`) vào `CashLedgerEntry` ngay trong cùng transaction khi hủy ticket hoặc đổi loại/số tiền chi phí từ `expense` sang `surcharge`/`none`/mức mới.
+4. **Phạm vi người nhận thông báo (`H17`):** Nâng cấp Frontend `NoticeComposerDialog` hỗ trợ đủ 4 phạm vi (`all_residents`, `selected_residents`, `floor`, `rooms`) khớp 100% với Backend và bảo toàn `targetFilter` khi mở chỉnh sửa.
+
+### 2. Database Schema & Migration (`database/schema.prisma`, `database/migrations/202611260001_person_b_high_fixes/`)
+- **Bảng mới `ContractService` (`H6`):** lưu đăng ký dịch vụ theo hợp đồng (`tenantId`, `contractId`, `serviceId`, `quantity >= 1`), `@@unique([tenantId, contractId, serviceId])`, FK composite về `Contract` và `ServiceItem`.
+- **`MeterReading` (`H9`):** thêm `updatedById`, `updatedByName`, `updatedAt` để lưu vết người chỉnh sửa chỉ số mà không ghi đè người nhập ban đầu (`actorId`/`actorName`).
+- **`Payment` (`H10`):** thêm `@@unique([tenantId, externalReference])` chặn ghi thu trùng cùng mã giao dịch ngân hàng ở tầng CSDL.
+- **`CashLedgerEntry` (`H10`, `H15`):** thêm `sourceTicketSeq Int?`, `@@unique([tenantId, sourcePaymentId, direction])` và `@@unique([tenantId, sourceTicketId, sourceTicketSeq])` bảo đảm chống ghi đúp sổ quỹ tự động đồng thời cho phép chuỗi bù trừ append-only theo thứ tự trên cùng một Ticket.
+- Đã chạy `npm run db:validate` (**Pass**) và `prisma migrate deploy` áp dụng thành công vào MySQL `hkdn_db`.
+
+### 3. Backend (`@hkdn/api`) — Chi tiết khắc phục `H1`–`H18`
+- **Phân quyền & Chuẩn hóa Role (`H1`, `H2`, `H3`):**
+  - `apps/api/src/portal/context.ts`: bổ sung `isAdminRole` (chấp nhận cả `'admin'` và `'landlord'`), `normalizeProductRole` (chỉ nhận `admin`/`manager`/`resident`), `toVietnamDateIso` & `toVietnamMonthKey` (`Asia/Ho_Chi_Minh`), tách quyền riêng `'billing.void'` và `'billing.periods.manage'` chỉ cấp cho `admin`.
+  - `utilities.routes.ts`: khóa `POST /api/v1/me/billing-periods` cho `admin` (kiểm tra quyền trước khi parse schema); ẩn chuỗi `series` toàn tòa trong `GET /api/v1/me/meter-readings/summary` đối với `manager`; trả thêm `schedule: { billingCloseDay, dueDays }` trong `/me/meter-readings/options`.
+  - `billing.routes.ts` & `billing.schemas.ts`: khóa `POST /api/v1/me/invoices/:id/void` cho `admin` + bắt buộc `If-Match` hợp lệ (`412` nếu thiếu); ẩn `estimatedTotalVnd`, `rentAmountVnd`, `unbilledSurchargeVnd` trong `GET /api/v1/me/invoices/preflight` đối với `manager`; bổ sung phân trang `page`/`pageSize` cho `GET /api/v1/me/invoices`.
+  - `debts.routes.ts` & `debts.schemas.ts`: ẩn `hasPendingExcess`/`pendingExcessVnd` đối với `manager`; bổ sung phân trang `page`/`pageSize` cho `GET /api/v1/me/debts`.
+- **Dịch vụ hợp đồng, Bậc thang, Lẻ kỳ & Xuất PDF (`H6`, `H7`, `H8`):**
+  - `pricing.domain.ts`, `pricing.schemas.ts`, `pricing.routes.ts`: bắt buộc bậc cuối của biểu giá bậc thang phải có `toQuantity === null`; bổ sung lớp phòng thủ trong `calculateUtilityCharge` không bao giờ miễn phí phần vượt bậc cuối; bổ sung `computePeriodProration` tính tỷ lệ ngày ở thực tế trong kỳ và chia ngưỡng bậc thang theo tỷ lệ ngày lẻ kỳ; thêm endpoints `GET /api/v1/me/contracts/:contractId/services` (`contract.read`) và `PUT /api/v1/me/contracts/:contractId/services` (`contract.manage`).
+  - `portal/validation.ts` & `portal/app.ts`: hỗ trợ truyền `services` khi tạo hợp đồng (`POST /api/v1/me/rooms/:roomId/residents`) và trả danh sách dịch vụ đăng ký trong `GET /api/v1/me/contracts`.
+  - `billing.routes.ts` & `billing.pdf.ts` (mới): chỉ tính phí các dịch vụ có trong `ContractService` theo đúng `quantity` (chia đều dịch vụ `per_room` khi nhiều hợp đồng cùng phòng cùng đăng ký); tách từng bậc thang thành các dòng `InvoiceLine` độc lập kèm giải trình khoảng bậc; áp dụng tính tiền lẻ kỳ (`proration`) cho tiền phòng, bậc thang điện/nước và dịch vụ tháng; hỗ trợ tải trực tiếp file nhị phân `%PDF-1.4` qua `GET /api/v1/me/invoices/:id/pdf?format=pdf`.
+- **Chuỗi chỉ số & Chống ghi thu trùng (`H9`, `H10`, `H12`):**
+  - `utilities.routes.ts`: chặn truyền `previousReadingId` trỏ về kỳ cũ bỏ qua bản ghi mới nhất của phòng (`409`); ghi `updatedById`, `updatedByName`, `updatedAt` khi chỉnh sửa chỉ số.
+  - `payments.routes.ts`: kiểm tra trùng `externalReference` trong phạm vi `tenantId` (`409`); đối chiếu toàn diện payload (`invoiceId`, `amountVnd`, `channel`, `externalReference`, `reason`, `evidenceCode`) trên `idempotencyKey`; chặn thu tiền trên hóa đơn `draft` (`409`); bắt buộc header `If-Match` hợp lệ (từ chối rỗng hoặc `*` với `412`). (`H12` đã lưu DB bền vững qua cột `CashLedgerEntry.idempotencyKey`).
+- **Báo cáo tháng, Ticket, Thông báo & Quyết toán (`H13`–`H18`):**
+  - `reports.domain.ts`, `reports.routes.ts`, `cash-ledger.routes.ts`: tự động truy vết bút toán gốc qua chuỗi `adjustedFromId` (`enrichWithLedgerChain`) để nhận diện đúng bù trừ tiền cọc (không bị rơi vào chi vận hành) và tính `depositExcludedVnd` ròng; tính tỷ lệ lấp đầy theo khoảng `[from, to]`; giữ nguyên chi phí sửa chữa `sourceTicketId` của phòng khi lọc theo Tầng/Phòng; cắt ngày/tháng theo múi giờ `Asia/Ho_Chi_Minh`; đồng bộ gom nhóm biểu đồ đối soát theo `issuedAt`; giữ 24 tháng **mới nhất** (`slice(-maxMonths)`); chống CSV Formula Injection (`=`, `+`, `-`, `@`).
+  - `tickets.domain.ts`, `tickets.schemas.ts`, `tickets.routes.ts`: tự động sinh bút toán bù trừ `adjustedFromId` trong `CashLedgerEntry` khi đổi chi phí `expense` hoặc hủy ticket (`H15`) và reset phụ thu `unbilled` về `'none'` khi hủy ticket; bắt buộc `durationSeconds` cho video, kiểm tra magic bytes nhị phân (JPEG/PNG/WebP/MP4/WebM), đối chiếu `byteSize` thực tế và đọc trực tiếp thời lượng từ box `mvhd` của MP4 trên server, nâng trần payload hỗ trợ đủ **5 ảnh (5 MB/ảnh) + 1 video ≤ 30s (15 MB)** (`H16`).
+  - **Cập nhật chữ ký 3 Public Interfaces Quyết toán (`H18`):**
+    - `getLatestRoomReadings(tx, actor, tenantId, roomId, { purpose?: 'move_out' | 'period_close', contractId?: string })`
+    - `getContractOutstandingDebt(tx, actor, tenantId, contractId)`
+    - `getContractUnbilledTicketSurcharges(tx, actor, tenantId, contractId)`
+    - Cả 3 nhận `Prisma.TransactionClient | PrismaClient`, kiểm tra quyền `actor` (`admin`/`landlord`/`manager` đang `active`), và đã được nối trực tiếp vào `PATCH /api/v1/me/contracts/:id/terminate` và `POST /api/v1/me/rooms/:roomId/terminate` trong `apps/api/src/portal/app.ts` (chặn `409` nếu còn nợ hóa đơn, còn phụ thu sửa chữa chưa lập hóa đơn, hoặc chưa chốt đủ chỉ số điện & nước `move_out`, đồng thời khóa `lockedForBilling = true` các chỉ số `move_out` khi hoàn tất chấm dứt).
+
+### 4. Frontend (`@hkdn/web`) — Chi tiết khắc phục `H1`–`H18`
+- **Đồng bộ cơ sở, Role & Điều hướng (`H3`, `H4`, `H5`):**
+  - Tạo `apps/web/src/features/admin/lib/tenant-context.ts` làm nguồn chân lý duy nhất để chuẩn hóa role và chọn `tenantId` trên `AdminLayout` cùng toàn bộ 9 API clients (`settings-api`, `staff-api`, `billing-api`, `debts-api`, `cash-ledger-api`, `reports-api`, `tickets-api`, `notices-api`, `utilities-api`) và `contracts-page.tsx` (tự động đồng bộ `localStorage` khi trống hoặc lệch membership).
+  - `portal-auth.ts`, `admin-layout.tsx`, `routes.tsx`, `admin-navigation.ts`: chỉ cho phép `admin`/`landlord`/`manager` có membership hợp lệ vào cổng Admin (chặn tài khoản không có membership); redirect `/admin/organizations` về `/admin/settings`; mở `/admin/settings` ở chế độ chỉ xem cho `manager` (`H5`).
+- **Ẩn thao tác/số liệu vượt quyền `manager` (`H1`, `H2`):**
+  - `meter-readings-page.tsx`: ẩn nút **Tạo kỳ tháng này** và biểu đồ tiêu thụ toàn tòa đối với `manager`; tính chu kỳ kỳ tính phí theo đúng `billingCloseDay` & `dueDays` của cơ sở.
+  - `invoice-detail-sheet.tsx`, `invoices-page.tsx`, `invoice-batch-dialog.tsx`: ẩn nút **Hủy hóa đơn** và cột tiền dự kiến đối với `manager`.
+- **Dịch vụ hợp đồng, In PDF an toàn & Xử lý tiền thừa (`H6`, `H8`, `H11`):**
+  - `contracts-page.tsx`: bổ sung chọn dịch vụ & số lượng đăng ký khi tạo hợp đồng mới và cập nhật dịch vụ đăng ký trong Sheet chi tiết hợp đồng cho `admin`.
+  - `billing-api.ts`: thay hoàn toàn `document.write` + `noopener` bằng `escapeHtml` toàn bộ trường dữ liệu + mở qua `Blob` URL (`openPrintableInvoicePdf`) và hỗ trợ tải file PDF nhị phân (`downloadInvoicePdfFileApi`), triệt tiêu XSS và lỗi tab trắng trên trình duyệt hiện đại.
+  - `debts-page.tsx`: gọi `fetchPaymentExceptionsApi('false')` cho `admin` và hiển thị khu vực **Khoản thu thừa chờ xử lý** để hoàn tiền / xác nhận đối trừ trực tiếp ngay trên trang Công nợ.
+- **Ticket Media & Phạm vi Thông báo (`H16`, `H17`):**
+  - `ticket-composer-dialog.tsx`: hỗ trợ đính kèm tối đa **5 ảnh (≤ 5 MB/ảnh) + 1 video ≤ 30 giây (≤ 15 MB)** có đo thời lượng video tự động trên trình duyệt trước khi gửi.
+  - `notice-composer-dialog.tsx`, `notices-page.tsx`, `notice-detail-sheet.tsx`, `notices-api.ts`, `sample-portal-data.ts`: hỗ trợ đầy đủ 4 phạm vi người nhận (`Toàn cơ sở`, `Theo tầng`, `Theo phòng`, `Chọn cư dân`) và giữ nguyên `targetFilter` khi mở chỉnh sửa.
+
+### 5. Kiểm thử đã chạy
+- `npm run db:validate` & `prisma migrate deploy`: **Pass**
+- `npm run typecheck -w @hkdn/api` & `npm run typecheck -w @hkdn/web`: **Pass (0 lỗi)**
+- `npm test -w @hkdn/api` (`vitest run`): **Pass — 21/21 test files, 96/96 tests** (đã cập nhật và bổ sung kịch bản kiểm thử hồi quy cho `H1`, `H2`, `H6`, `H7`, `H8`, `H9`, `H10`, `H13`, `H15`, `H16`, `H18`).
+- `npx eslint` trên toàn bộ 53 file Backend & Frontend tạo/sửa: **Pass (0 lỗi, 0 cảnh báo)**.
+- `npm run build -w @hkdn/api` & `npm run build -w @hkdn/web`: **Pass**.

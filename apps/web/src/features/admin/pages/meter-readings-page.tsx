@@ -83,19 +83,32 @@ function formatApiTimestamp(isoValue: string): string {
   return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function buildCurrentMonthPeriodPayload() {
+function buildCurrentMonthPeriodPayload(schedule?: {
+  billingCloseDay: number;
+  dueDays: number;
+}) {
   const now = new Date();
   const year = now.getFullYear();
   const month = now.getMonth() + 1;
   const pad = (n: number) => String(n).padStart(2, '0');
-  const lastDay = new Date(year, month, 0).getDate();
-  const nextMonthDate = new Date(year, month, 5);
+  const toIso = (d: Date) =>
+    `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+
+  const closeDay = Math.min(28, Math.max(1, schedule?.billingCloseDay ?? 25));
+  const dueDays = Math.min(60, Math.max(0, schedule?.dueDays ?? 5));
+
+  // Chu kỳ chốt liên tục không đứt quãng: từ (closeDay + 1) tháng trước đến closeDay tháng này
+  const prevCloseUtc = new Date(Date.UTC(year, month - 2, closeDay));
+  const startsUtc = new Date(prevCloseUtc.getTime() + 86_400_000);
+  const endsUtc = new Date(Date.UTC(year, month - 1, closeDay));
+  const dueUtc = new Date(endsUtc.getTime() + dueDays * 86_400_000);
+
   return {
     code: `${year}-${pad(month)}`,
     label: `Tháng ${pad(month)}/${year}`,
-    startsOn: `${year}-${pad(month)}-01`,
-    endsOn: `${year}-${pad(month)}-${pad(lastDay)}`,
-    dueOn: `${nextMonthDate.getFullYear()}-${pad(nextMonthDate.getMonth() + 1)}-${pad(nextMonthDate.getDate())}`,
+    startsOn: toIso(startsUtc),
+    endsOn: toIso(endsUtc),
+    dueOn: toIso(dueUtc),
   };
 }
 
@@ -238,7 +251,9 @@ export function MeterReadingsPage() {
   const handleCreateCurrentPeriod = async () => {
     setCreatingPeriod(true);
     try {
-      const created = await createBillingPeriodApi(buildCurrentMonthPeriodPayload());
+      const created = await createBillingPeriodApi(
+        buildCurrentMonthPeriodPayload(apiOptions?.schedule),
+      );
       toast.add({
         type: 'success',
         title: 'Đã tạo kỳ tính phí',
@@ -277,24 +292,41 @@ export function MeterReadingsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-5">
-          <div className="flex gap-6 text-left sm:text-right">
-            <div>
-              <div className="text-xs text-muted-foreground">
-                Điện {latestUtility?.month ?? 'gần nhất'}
+          {role === 'admin' ? (
+            <div className="flex gap-6 text-left sm:text-right">
+              <div>
+                <div className="text-xs text-muted-foreground">
+                  Điện {latestUtility?.month ?? 'gần nhất'}
+                </div>
+                <div className="text-lg font-semibold text-foreground tabular-nums">
+                  {formatNumber(latestUtility?.electricityKwh ?? 0)} kWh
+                </div>
               </div>
-              <div className="text-lg font-semibold text-foreground tabular-nums">
-                {formatNumber(latestUtility?.electricityKwh ?? 0)} kWh
+              <div>
+                <div className="text-xs text-muted-foreground">
+                  Nước {latestUtility?.month ?? 'gần nhất'}
+                </div>
+                <div className="text-lg font-semibold text-foreground tabular-nums">
+                  {formatNumber(latestUtility?.waterCubicMeters ?? 0)} m³
+                </div>
               </div>
             </div>
-            <div>
-              <div className="text-xs text-muted-foreground">
-                Nước {latestUtility?.month ?? 'gần nhất'}
+          ) : (
+            <div className="flex gap-6 text-left sm:text-right">
+              <div>
+                <div className="text-xs text-muted-foreground">Chờ lập hóa đơn</div>
+                <div className="text-lg font-semibold text-foreground tabular-nums">
+                  {apiSummary?.counts.unlocked ?? normalizedRows.filter((r) => !r.lockedForBilling).length} bản ghi
+                </div>
               </div>
-              <div className="text-lg font-semibold text-foreground tabular-nums">
-                {formatNumber(latestUtility?.waterCubicMeters ?? 0)} m³
+              <div>
+                <div className="text-xs text-muted-foreground">Đã chốt</div>
+                <div className="text-lg font-semibold text-foreground tabular-nums">
+                  {apiSummary?.counts.locked ?? normalizedRows.filter((r) => r.lockedForBilling).length} bản ghi
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
           <div className="flex items-center gap-2">
             {liveMode && (
@@ -314,7 +346,7 @@ export function MeterReadingsPage() {
               </Button>
             )}
 
-            {hasNoPeriodsLive && (
+            {hasNoPeriodsLive && role === 'admin' && (
               <Button
                 type="button"
                 variant="outline"
@@ -341,25 +373,27 @@ export function MeterReadingsPage() {
 
       {!liveMode && <SampleDataNotice context="B02 · Chỉ số điện nước" />}
 
-      <Card className="shadow-none">
-        <CardHeader className="border-b border-border pb-4">
-          <CardTitle className="text-base">Sản lượng tiêu thụ toàn tòa theo kỳ</CardTitle>
-          <CardDescription>
-            Biến động điện (kWh) và nước (m³) tổng hợp từ các kỳ chốt chỉ số thủ công.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="pt-0">
-          {loading ? (
-            <Skeleton className="mt-4 h-56 w-full rounded-lg" />
-          ) : chartSeries.length === 0 ? (
-            <div className="py-10 text-center text-xs text-muted-foreground">
-              Chưa có dữ liệu chỉ số để vẽ biểu đồ tiêu thụ theo kỳ.
-            </div>
-          ) : (
-            <UtilityConsumptionChart data={chartSeries} />
-          )}
-        </CardContent>
-      </Card>
+      {role === 'admin' && (
+        <Card className="shadow-none">
+          <CardHeader className="border-b border-border pb-4">
+            <CardTitle className="text-base">Sản lượng tiêu thụ toàn tòa theo kỳ</CardTitle>
+            <CardDescription>
+              Biến động điện (kWh) và nước (m³) tổng hợp từ các kỳ chốt chỉ số thủ công.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="pt-0">
+            {loading ? (
+              <Skeleton className="mt-4 h-56 w-full rounded-lg" />
+            ) : chartSeries.length === 0 ? (
+              <div className="py-10 text-center text-xs text-muted-foreground">
+                Chưa có dữ liệu chỉ số để vẽ biểu đồ tiêu thụ theo kỳ.
+              </div>
+            ) : (
+              <UtilityConsumptionChart data={chartSeries} />
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       <Card className="shadow-none">
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b border-border pb-4">

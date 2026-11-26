@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { day, fail, iso, type PortalContextHelpers } from '../../portal/context.js';
+import { day, fail, isAdminRole, iso, type PortalContextHelpers } from '../../portal/context.js';
 import { computeOverdueDays } from '../billing/billing.domain.js';
 import {
   buildDebtSummary,
@@ -23,7 +23,7 @@ export function createDebtsRouter(portal: PortalContextHelpers): Router {
   router.get('/me/debts', async (req, res) => {
     const ctx = await context(req, 'debts.read');
     const query = listDebtsQuerySchema.parse(req.query);
-    const isAdmin = ctx.member.role === 'landlord';
+    const isAdmin = isAdminRole(ctx.member.role);
 
     const unpaid = await db.invoice.findMany({
       where: {
@@ -73,8 +73,12 @@ export function createDebtsRouter(portal: PortalContextHelpers): Router {
         overdueDays,
         status,
         version: inv.version,
-        hasPendingExcess: inv.payments.length > 0,
-        pendingExcessVnd,
+        ...(isAdmin
+          ? {
+              hasPendingExcess: inv.payments.length > 0,
+              pendingExcessVnd,
+            }
+          : {}),
         reminderCount: inv.reminders.length,
         lastRemindedAt: inv.reminders[0]?.sentAt.toISOString() ?? null,
         reminders: inv.reminders.map((r) => ({
@@ -114,10 +118,24 @@ export function createDebtsRouter(portal: PortalContextHelpers): Router {
       return true;
     });
 
+    const sorted = sortDebtItems(filtered);
+    const total = sorted.length;
+    const totalPages = Math.max(1, Math.ceil(total / query.pageSize));
+    const safePage = Math.min(query.page, totalPages);
+    const offset = (safePage - 1) * query.pageSize;
+    const pagedItems = sorted.slice(offset, offset + query.pageSize);
+
     res.json({
       data: {
         summary,
-        items: sortDebtItems(filtered),
+        items: pagedItems,
+        pagination: {
+          page: safePage,
+          pageSize: query.pageSize,
+          total,
+          totalPages,
+          hasMore: safePage < totalPages,
+        },
       },
     });
   });

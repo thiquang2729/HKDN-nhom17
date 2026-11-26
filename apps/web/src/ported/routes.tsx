@@ -12,7 +12,6 @@ const Entry = lazy(() => import('./web/app/truy-cap/page'));
 const Logout = lazy(() => import('./web/app/dang-xuat/page'));
 const Rooms = lazy(() => import('./admin/app/(admin)/rooms/page'));
 const Residents = lazy(() => import('./admin/app/(admin)/residents/page'));
-const Organizations = lazy(() => import('./admin/app/(admin)/organizations/page'));
 const ResidentHome = lazy(() => import('./resident/app/page'));
 
 const LegacyLayout = lazy(() =>
@@ -130,14 +129,7 @@ export function PortalRoutes() {
           <Route path="accounts" element={<StaffPage />} />
           <Route path="staff" element={<Navigate to="/admin/accounts" replace />} />
           <Route path="facilities" element={<Navigate to="/admin/accounts" replace />} />
-          <Route
-            path="organizations"
-            element={
-              <div className="ported-portal">
-                <Organizations />
-              </div>
-            }
-          />
+          <Route path="organizations" element={<Navigate to="/admin/settings" replace />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="pricing" element={<Navigate to="/admin/settings?tab=pricing" replace />} />
           <Route path="account" element={<Navigate to="/tai-khoan?portal=admin" replace />} />

@@ -670,6 +670,24 @@ export function NoticesPage() {
                             <span className="text-foreground tabular-nums">
                               Tất cả ({totalRecipients})
                             </span>
+                          ) : notice.audience === 'floor' ? (
+                            <div>
+                              <span className="text-foreground tabular-nums">
+                                Tầng {notice.targetFilter || '—'}
+                              </span>
+                              <div className="text-[11px] text-muted-foreground tabular-nums">
+                                {totalRecipients} cư dân
+                              </div>
+                            </div>
+                          ) : notice.audience === 'rooms' ? (
+                            <div>
+                              <span className="text-foreground tabular-nums">
+                                Phòng {notice.targetFilter || '—'}
+                              </span>
+                              <div className="text-[11px] text-muted-foreground tabular-nums">
+                                {totalRecipients} cư dân
+                              </div>
+                            </div>
                           ) : (
                             <div>
                               <span className="text-foreground tabular-nums">

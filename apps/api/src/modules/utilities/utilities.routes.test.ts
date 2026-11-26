@@ -370,13 +370,46 @@ describe('utilities.routes (FR.01.3.1)', () => {
       });
     expect(editInvoiced.status).toBe(409);
 
-    // Summary aggregates both readings
+    // Summary aggregates both readings for admin, while hiding facility series from manager (H2)
     const summary = await request(app)
       .get('/api/v1/me/meter-readings/summary')
       .set('x-test-role', 'landlord');
     expect(summary.status).toBe(200);
     expect(summary.body.data.counts.total).toBe(2);
     expect(summary.body.data.series).toHaveLength(2);
+
+    const managerSummary = await request(app)
+      .get('/api/v1/me/meter-readings/summary')
+      .set('x-test-role', 'manager');
+    expect(managerSummary.status).toBe(200);
+    expect(managerSummary.body.data.counts.total).toBe(2);
+    expect(managerSummary.body.data.series).toBeUndefined();
+
+    // Manager cannot create billing period (H1 -> 403)
+    const managerCreatePeriod = await request(app)
+      .post('/api/v1/me/billing-periods')
+      .set('x-test-role', 'manager')
+      .send({ code: '2026-12' });
+    expect(managerCreatePeriod.status).toBe(403);
+
+    // Passing stale previousReadingId (id1 instead of latest id2) is rejected with 409 (H9)
+    const skipChain = await request(app)
+      .post('/api/v1/me/meter-readings')
+      .set('x-test-role', 'landlord')
+      .send({
+        roomId: ROOM_ID,
+        contractId: CONTRACT_ID,
+        utility: 'electricity',
+        purpose: 'move_out',
+        previousReadingId: id1,
+        previousValue: 600,
+        currentValue: 650,
+        readAt: '2026-12-01T08:00:00.000Z',
+        evidenceCode: 'IMG_SKIP_CHAIN',
+        evidenceDataUrl: VALID_PNG,
+      });
+    expect(skipChain.status).toBe(409);
+
     expect(readings).toHaveLength(2);
   });
 

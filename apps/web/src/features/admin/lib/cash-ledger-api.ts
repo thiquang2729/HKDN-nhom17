@@ -2,6 +2,7 @@ import type {
   CashFlowMonthlyPoint,
   CashLedgerSampleItem,
 } from '@/features/admin/data/sample-portal-data';
+import { resolveAdminTenantId } from './tenant-context';
 
 const API = '/api/v1';
 
@@ -78,27 +79,7 @@ export interface AdjustCashLedgerEntryPayload {
 }
 
 async function resolveTenantId(): Promise<string> {
-  const savedId = window.localStorage.getItem('hkdn_tenant_id');
-  const response = await fetch(`${API}/me/tenant-memberships`, {
-    credentials: 'include',
-    cache: 'no-store',
-  });
-  const result = (await response.json().catch(() => null)) as
-    | { detail?: string; data?: Array<{ tenantId: string; status: string }> }
-    | null;
-  if (!response.ok) {
-    throw new Error(result?.detail || 'Vui lòng đăng nhập lại.');
-  }
-  const active = (result?.data ?? []).filter((item) => item.status === 'active');
-  if (savedId && active.some((item) => item.tenantId === savedId)) {
-    return savedId;
-  }
-  if (active.length === 0) {
-    throw new Error('Tài khoản chưa được gán vào cơ sở nào.');
-  }
-  const chosen = active[0]!.tenantId;
-  window.localStorage.setItem('hkdn_tenant_id', chosen);
-  return chosen;
+  return resolveAdminTenantId();
 }
 
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {

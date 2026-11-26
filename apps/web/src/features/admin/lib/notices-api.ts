@@ -8,6 +8,7 @@ import type {
   NoticeSampleItem,
   NoticeStatus,
 } from '@/features/admin/data/sample-portal-data';
+import { resolveAdminTenantId } from './tenant-context';
 
 const API = '/api/v1';
 
@@ -77,6 +78,7 @@ export interface CreateNoticeApiPayload {
   body: string;
   importance: NoticeImportance;
   targetScope: NoticeAudience;
+  targetFilter?: string | null;
   residentIds: string[];
   attachments: {
     evidenceCode: string;
@@ -94,6 +96,7 @@ export interface ReviseNoticeApiPayload {
   body: string;
   importance: NoticeImportance;
   targetScope: NoticeAudience;
+  targetFilter?: string | null;
   residentIds: string[];
   attachments: {
     evidenceCode: string;
@@ -121,7 +124,15 @@ function normalizeImportance(value: string): NoticeImportance {
 }
 
 function normalizeAudience(value: string): NoticeAudience {
-  return value === 'all_residents' ? 'all_residents' : 'selected_residents';
+  if (
+    value === 'all_residents' ||
+    value === 'selected_residents' ||
+    value === 'floor' ||
+    value === 'rooms'
+  ) {
+    return value;
+  }
+  return 'selected_residents';
 }
 
 function normalizeStatus(value: string): NoticeStatus {
@@ -155,6 +166,7 @@ export function mapApiNoticeToSampleItem(item: ApiNoticeItem): NoticeSampleItem 
     body: item.body,
     importance: normalizeImportance(item.importance),
     audience: normalizeAudience(item.targetScope),
+    targetFilter: item.targetFilter ?? null,
     status: normalizeStatus(item.status),
     version: item.revision,
     authorName: item.publishedByName,
@@ -179,26 +191,7 @@ export function mapApiNoticeToSampleItem(item: ApiNoticeItem): NoticeSampleItem 
 }
 
 async function resolveTenantId(): Promise<string> {
-  const savedId = window.localStorage.getItem('hkdn_tenant_id');
-  const response = await fetch(`${API}/me/tenant-memberships`, {
-    credentials: 'include',
-    cache: 'no-store',
-  });
-  const body = (await response.json().catch(() => null)) as
-    | { detail?: string; data?: { tenantId: string; status: string }[] }
-    | null;
-  if (!response.ok) {
-    throw new Error(
-      body?.detail ?? 'Phiên đăng nhập chưa sẵn sàng. Vui lòng đăng nhập lại.',
-    );
-  }
-  const active = (body?.data ?? []).filter((m) => m.status === 'active');
-  const matched = active.find((m) => m.tenantId === savedId) ?? active[0];
-  if (!matched) {
-    throw new Error('Tài khoản chưa được gán cơ sở vận hành.');
-  }
-  window.localStorage.setItem('hkdn_tenant_id', matched.tenantId);
-  return matched.tenantId;
+  return resolveAdminTenantId();
 }
 
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {

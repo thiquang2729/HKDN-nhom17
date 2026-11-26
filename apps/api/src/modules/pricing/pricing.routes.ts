@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { Prisma } from '@prisma/client';
-import { fail, iso, type PortalContextHelpers } from '../../portal/context.js';
+import { day, fail, isAdminRole, iso, type PortalContextHelpers } from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
 import {
   hasEffectiveDateOverlap,
@@ -11,6 +11,7 @@ import {
   createServiceRateSchema,
   createServiceSchema,
   createTariffPlanSchema,
+  replaceContractServicesSchema,
   updateServiceRateSchema,
   updateServiceSchema,
   updateTariffTiersSchema,
@@ -99,7 +100,7 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
     });
     res.json({
       data: plans.map(mapTariffPlan),
-      canManage: ctx.member.role === 'landlord',
+      canManage: isAdminRole(ctx.member.role),
     });
   });
 
@@ -315,7 +316,7 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
     });
     res.json({
       data: services.map(mapServiceItem),
-      canManage: ctx.member.role === 'landlord',
+      canManage: isAdminRole(ctx.member.role),
     });
   });
 
@@ -559,6 +560,130 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
       await tx.serviceRate.delete({ where: { id: rateId } });
       await audit(tx, ctx, 'pricing.service_rate.deleted', rateId);
       return { id: rateId };
+    });
+
+    res.json({ data });
+  });
+
+  // H6 & FR.09.3.1: Contract-level service subscriptions (quantity per contract)
+  router.get('/me/contracts/:contractId/services', async (req, res) => {
+    const ctx = await context(req, 'contract.read');
+    const contractId = uuid.parse(req.params.contractId);
+    const today = day();
+
+    const contract = await db.contract.findFirst({
+      where: { id: contractId, tenantId: ctx.tenantId },
+      select: { id: true, status: true },
+    });
+    if (!contract) return fail(404, 'Không tìm thấy hợp đồng.');
+
+    const rows = await db.contractService.findMany({
+      where: { tenantId: ctx.tenantId, contractId },
+      include: {
+        service: {
+          include: {
+            rates: {
+              where: {
+                validFrom: { lte: today },
+                OR: [{ validTo: null }, { validTo: { gte: today } }],
+              },
+              orderBy: { validFrom: 'desc' },
+              take: 1,
+            },
+          },
+        },
+      },
+      orderBy: [{ service: { code: 'asc' } }],
+    });
+
+    res.json({
+      data: rows.map((row) => ({
+        id: row.id,
+        contractId: row.contractId,
+        serviceId: row.serviceId,
+        code: row.service.code,
+        name: row.service.name,
+        billingBasis: row.service.billingBasis,
+        active: row.service.active,
+        quantity: row.quantity,
+        currentRateVnd: row.service.rates[0] ? Number(row.service.rates[0].amountVnd) : 0,
+      })),
+      canManage: isAdminRole(ctx.member.role) && contract.status !== 'terminated',
+    });
+  });
+
+  router.put('/me/contracts/:contractId/services', async (req, res) => {
+    const contractId = uuid.parse(req.params.contractId);
+    const input = replaceContractServicesSchema.parse(req.body);
+    const today = day();
+
+    const data = await mutate(req, 'contract.manage', async (tx, ctx) => {
+      const contract = await tx.contract.findFirst({
+        where: { id: contractId, tenantId: ctx.tenantId },
+      });
+      if (!contract) return fail(404, 'Không tìm thấy hợp đồng.');
+      if (contract.status === 'terminated') {
+        return fail(409, 'Không thể sửa đăng ký dịch vụ của hợp đồng đã thanh lý.');
+      }
+
+      if (input.items.length > 0) {
+        const serviceIds = input.items.map((i) => i.serviceId);
+        const foundServices = await tx.serviceItem.findMany({
+          where: { tenantId: ctx.tenantId, id: { in: serviceIds }, active: true },
+          select: { id: true },
+        });
+        if (foundServices.length !== serviceIds.length) {
+          return fail(404, 'Một hoặc nhiều dịch vụ không tồn tại hoặc đã ngừng áp dụng.');
+        }
+      }
+
+      await tx.contractService.deleteMany({
+        where: { tenantId: ctx.tenantId, contractId },
+      });
+
+      if (input.items.length > 0) {
+        await tx.contractService.createMany({
+          data: input.items.map((item) => ({
+            tenantId: ctx.tenantId,
+            contractId,
+            serviceId: item.serviceId,
+            quantity: item.quantity,
+          })),
+        });
+      }
+
+      await audit(tx, ctx, 'contract.services.updated', contractId);
+
+      const saved = await tx.contractService.findMany({
+        where: { tenantId: ctx.tenantId, contractId },
+        include: {
+          service: {
+            include: {
+              rates: {
+                where: {
+                  validFrom: { lte: today },
+                  OR: [{ validTo: null }, { validTo: { gte: today } }],
+                },
+                orderBy: { validFrom: 'desc' },
+                take: 1,
+              },
+            },
+          },
+        },
+        orderBy: [{ service: { code: 'asc' } }],
+      });
+
+      return saved.map((row) => ({
+        id: row.id,
+        contractId: row.contractId,
+        serviceId: row.serviceId,
+        code: row.service.code,
+        name: row.service.name,
+        billingBasis: row.service.billingBasis,
+        active: row.service.active,
+        quantity: row.quantity,
+        currentRateVnd: row.service.rates[0] ? Number(row.service.rates[0].amountVnd) : 0,
+      }));
     });
 
     res.json({ data });

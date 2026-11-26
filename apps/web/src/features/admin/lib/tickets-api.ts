@@ -2,6 +2,10 @@ import type {
   TicketCostAllocation,
   TicketPriority,
 } from '@/features/admin/data/sample-portal-data';
+import {
+  AdminTenantResolutionError,
+  resolveAdminTenantId,
+} from './tenant-context';
 
 const API = '/api/v1';
 
@@ -300,27 +304,17 @@ function mapApiTicket(item: RawApiTicket): AdminTicketItem {
 }
 
 async function resolveTenantId(): Promise<string> {
-  const savedId = window.localStorage.getItem('hkdn_tenant_id');
-  const response = await fetch(`${API}/me/tenant-memberships`, {
-    credentials: 'include',
-    cache: 'no-store',
-  });
-  const body = (await response.json().catch(() => null)) as
-    | { detail?: string; data?: { tenantId: string; status: string }[] }
-    | null;
-  if (!response.ok) {
+  try {
+    return await resolveAdminTenantId();
+  } catch (err) {
+    if (err instanceof AdminTenantResolutionError) {
+      throw new TicketsApiError(err.message, err.status);
+    }
     throw new TicketsApiError(
-      body?.detail ?? 'Phiên đăng nhập chưa sẵn sàng. Vui lòng đăng nhập lại.',
-      response.status,
+      err instanceof Error ? err.message : 'Tài khoản chưa được gán cơ sở vận hành.',
+      403,
     );
   }
-  const active = (body?.data ?? []).filter((m) => m.status === 'active');
-  const matched = active.find((m) => m.tenantId === savedId) ?? active[0];
-  if (!matched) {
-    throw new TicketsApiError('Tài khoản chưa được gán cơ sở vận hành.', 403);
-  }
-  window.localStorage.setItem('hkdn_tenant_id', matched.tenantId);
-  return matched.tenantId;
 }
 
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {

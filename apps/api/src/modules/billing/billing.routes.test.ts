@@ -134,6 +134,10 @@ function createBillingTestHarness() {
     },
   ];
 
+  const contractServices: Array<{ contractId: string; serviceId: string; quantity: number }> = [
+    { contractId: CONTRACT_1_ID, serviceId: 'svc-wifi', quantity: 1 },
+  ];
+
   const tickets: Array<{
     id: string;
     tenantId: string;
@@ -187,6 +191,9 @@ function createBillingTestHarness() {
     },
     serviceItem: {
       findMany: async () => services,
+    },
+    contractService: {
+      findMany: async () => contractServices,
     },
     serviceRate: {
       updateMany: async () => ({ count: 1 }),
@@ -319,8 +326,12 @@ function createBillingTestHarness() {
     payment: {
       findUnique: async ({ where }: { where: { tenantId_idempotencyKey: { idempotencyKey: string } } }) =>
         payments.find((p) => p.idempotencyKey === where.tenantId_idempotencyKey.idempotencyKey) ?? null,
-      findFirst: async ({ where }: { where: { id: string } }) =>
-        payments.find((p) => p.id === where.id) ?? null,
+      findFirst: async ({ where }: { where: { id?: string; externalReference?: string } }) =>
+        payments.find((p) => {
+          if (where.id && p.id !== where.id) return false;
+          if (where.externalReference && p.externalReference !== where.externalReference) return false;
+          return Boolean(where.id || where.externalReference);
+        }) ?? null,
       create: async ({ data }: { data: Record<string, unknown> }) => {
         const created = {
           id: `77777777-7777-4777-8777-00000000000${seq++}`,
@@ -397,14 +408,14 @@ function createBillingTestHarness() {
   };
   app.use(errorHandler);
 
-  return { app, contracts, tickets, readings, invoices, payments, cashLedger, auditLogs };
+  return { app, contracts, contractServices, tariffs, tickets, readings, invoices, payments, cashLedger, auditLogs };
 }
 
 describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
-  it('preflights, issues batch, separates pending rooms, locks readings, and enforces manager RBAC on summary', async () => {
+  it('preflights, issues batch, separates pending rooms, locks readings, and enforces manager RBAC on preflight & summary', async () => {
     const { app, readings } = createBillingTestHarness();
 
-    // 1. Preflight separates P.101 (ready) and P.102 (missing meter)
+    // 1. Preflight separates P.101 (ready) and P.102 (missing meter); hides estimatedTotalVnd from manager (H2)
     const pre = await request(app)
       .get(`/api/v1/me/invoices/preflight?billingPeriodId=${PERIOD_ID}`)
       .set('x-test-role', 'manager');
@@ -412,10 +423,16 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
     expect(pre.body.data.tariffsReady).toBe(true);
     expect(pre.body.data.ready).toHaveLength(1);
     expect(pre.body.data.ready[0].roomCode).toBe('P.101');
-    // 4,000,000 rent + 100*3,500 elec + 5*20,000 water + 150,000 service = 4,600,000
-    expect(pre.body.data.ready[0].estimatedTotalVnd).toBe(4_600_000);
+    expect(pre.body.data.ready[0].estimatedTotalVnd).toBeUndefined();
     expect(pre.body.data.pendingMeter).toHaveLength(1);
     expect(pre.body.data.pendingMeter[0].roomCode).toBe('P.102');
+
+    // Admin (landlord) preflight receives estimatedTotalVnd = 4,000,000 + 350,000 + 100,000 + 150,000 = 4,600,000
+    const preAdmin = await request(app)
+      .get(`/api/v1/me/invoices/preflight?billingPeriodId=${PERIOD_ID}`)
+      .set('x-test-role', 'landlord');
+    expect(preAdmin.status).toBe(200);
+    expect(preAdmin.body.data.ready[0].estimatedTotalVnd).toBe(4_600_000);
 
     // 2. Batch issuance creates 1 invoice and locks its readings
     const batch = await request(app)
@@ -471,6 +488,21 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
     const etag = detail.headers.etag as string;
     expect(etag).toMatch(/^W\/"inv-/);
 
+    // Manager is forbidden from voiding invoices (H1 -> 403)
+    const managerVoid = await request(app)
+      .post(`/api/v1/me/invoices/${invoiceId}/void`)
+      .set('x-test-role', 'manager')
+      .set('If-Match', etag)
+      .send({ reason: 'Manager thử hủy hóa đơn' });
+    expect(managerVoid.status).toBe(403);
+
+    // Missing If-Match -> 412 (H1)
+    const noIfMatchVoid = await request(app)
+      .post(`/api/v1/me/invoices/${invoiceId}/void`)
+      .set('x-test-role', 'landlord')
+      .send({ reason: 'Thiếu If-Match' });
+    expect(noIfMatchVoid.status).toBe(412);
+
     // Stale If-Match -> 412
     const staleVoid = await request(app)
       .post(`/api/v1/me/invoices/${invoiceId}/void`)
@@ -493,6 +525,7 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
     const payVoid = await request(app)
       .post(`/api/v1/me/invoices/${invoiceId}/payments`)
       .set('x-test-role', 'manager')
+      .set('If-Match', `W/"inv-${invoiceId}-v2"`)
       .send({
         idempotencyKey: 'pay-void-test-1',
         expectedVersion: 2,
@@ -504,7 +537,7 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
     expect(payVoid.status).toBe(409);
   });
 
-  it('enforces payment idempotency replay vs payload conflict, If-Match, and blocks voiding paid invoice', async () => {
+  it('enforces payment idempotency replay vs payload conflict, mandatory If-Match, externalReference uniqueness, and blocks voiding paid invoice (H10)', async () => {
     const { app, cashLedger } = createBillingTestHarness();
 
     const batch = await request(app)
@@ -512,16 +545,48 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
       .set('x-test-role', 'landlord')
       .send({ billingPeriodId: PERIOD_ID });
     const invoiceId = batch.body.data.issued[0].id as string;
+    const v1Etag = `W/"inv-${invoiceId}-v1"`;
+    const v2Etag = `W/"inv-${invoiceId}-v2"`;
 
-    // Partial payment with valid idempotencyKey
+    // Missing If-Match or wildcard If-Match -> 412 (H10)
+    const missingIfMatch = await request(app)
+      .post(`/api/v1/me/invoices/${invoiceId}/payments`)
+      .set('x-test-role', 'manager')
+      .send({
+        idempotencyKey: 'pay-no-etag',
+        expectedVersion: 1,
+        channel: 'cash',
+        amountVnd: 500_000,
+        reason: 'Thiếu If-Match',
+        evidenceCode: 'BL_001',
+      });
+    expect(missingIfMatch.status).toBe(412);
+
+    const wildcardIfMatch = await request(app)
+      .post(`/api/v1/me/invoices/${invoiceId}/payments`)
+      .set('x-test-role', 'manager')
+      .set('If-Match', '*')
+      .send({
+        idempotencyKey: 'pay-wildcard-etag',
+        expectedVersion: 1,
+        channel: 'cash',
+        amountVnd: 500_000,
+        reason: 'Wildcard If-Match',
+        evidenceCode: 'BL_001',
+      });
+    expect(wildcardIfMatch.status).toBe(412);
+
+    // Partial payment with valid If-Match and externalReference
     const pay1 = await request(app)
       .post(`/api/v1/me/invoices/${invoiceId}/payments`)
       .set('x-test-role', 'manager')
+      .set('If-Match', v1Etag)
       .send({
         idempotencyKey: 'pay-key-0001',
         expectedVersion: 1,
         channel: 'bank_manual',
         amountVnd: 2_000_000,
+        externalReference: 'FT26330999888',
         reason: 'Thu đợt 1',
         evidenceCode: 'UNC_001',
       });
@@ -529,15 +594,17 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
     expect(pay1.body.data.invoice.outstandingVnd).toBe(2_600_000);
     expect(cashLedger).toHaveLength(1);
 
-    // Exact replay returns 200 without duplicating cashLedger
+    // Exact replay returns 200 without duplicating cashLedger (even before If-Match check)
     const replay = await request(app)
       .post(`/api/v1/me/invoices/${invoiceId}/payments`)
       .set('x-test-role', 'manager')
+      .set('If-Match', v1Etag)
       .send({
         idempotencyKey: 'pay-key-0001',
         expectedVersion: 1,
         channel: 'bank_manual',
         amountVnd: 2_000_000,
+        externalReference: 'FT26330999888',
         reason: 'Thu đợt 1',
         evidenceCode: 'UNC_001',
       });
@@ -545,24 +612,43 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
     expect(replay.body.data.idempotentReplay).toBe(true);
     expect(cashLedger).toHaveLength(1);
 
-    // Same idempotencyKey with different amount -> 409
+    // Same idempotencyKey with different amount or channel -> 409
     const conflict = await request(app)
       .post(`/api/v1/me/invoices/${invoiceId}/payments`)
       .set('x-test-role', 'manager')
+      .set('If-Match', v2Etag)
       .send({
         idempotencyKey: 'pay-key-0001',
         expectedVersion: 2,
         channel: 'bank_manual',
         amountVnd: 2_500_000,
+        externalReference: 'FT26330999888',
         reason: 'Đổi số tiền nhưng trùng key',
         evidenceCode: 'UNC_001',
       });
     expect(conflict.status).toBe(409);
 
+    // Different idempotencyKey with duplicate externalReference -> 409 (H10)
+    const dupRef = await request(app)
+      .post(`/api/v1/me/invoices/${invoiceId}/payments`)
+      .set('x-test-role', 'manager')
+      .set('If-Match', v2Etag)
+      .send({
+        idempotencyKey: 'pay-key-0002',
+        expectedVersion: 2,
+        channel: 'bank_manual',
+        amountVnd: 600_000,
+        externalReference: 'FT26330999888',
+        reason: 'Nhập lại cùng mã giao dịch ngân hàng',
+        evidenceCode: 'UNC_002',
+      });
+    expect(dupRef.status).toBe(409);
+
     // Cannot void invoice that already has a payment -> 409
     const voidPaid = await request(app)
       .post(`/api/v1/me/invoices/${invoiceId}/void`)
       .set('x-test-role', 'landlord')
+      .set('If-Match', v2Etag)
       .send({ reason: 'Thử hủy hóa đơn đã thu tiền' });
     expect(voidPaid.status).toBe(409);
 
@@ -581,7 +667,7 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
   });
 
   it('bills unbilled ticket surcharges, unlocks on void, allows re-issuing (-R2), and splits shared room costs for co-tenants (C2, C3, C4)', async () => {
-    const { app, contracts, tickets } = createBillingTestHarness();
+    const { app, contracts, contractServices, tickets } = createBillingTestHarness();
 
     // Add a second co-tenant contract on ROOM_1_ID (P.101)
     const CONTRACT_1B_ID = '33333333-3333-4333-8333-333333333339';
@@ -597,6 +683,7 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
       room: contracts[0]!.room,
       resident: contracts[1]!.resident,
     });
+    contractServices.push({ contractId: CONTRACT_1B_ID, serviceId: 'svc-wifi', quantity: 1 });
 
     // Add an unbilled surcharge ticket of 200,000 VND on CONTRACT_1_ID
     tickets.push({
@@ -644,6 +731,7 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
     const voidRes = await request(app)
       .post(`/api/v1/me/invoices/${invA.id}/void`)
       .set('x-test-role', 'landlord')
+      .set('If-Match', `W/"inv-${invA.id}-v1"`)
       .send({ reason: 'Nhập sai chỉ số nước' });
     expect(voidRes.status).toBe(200);
     expect(tickets[0]!.surchargeStatus).toBe('unbilled');
@@ -680,6 +768,7 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
     const overpay = await request(app)
       .post(`/api/v1/me/invoices/${inv.id}/payments`)
       .set('x-test-role', 'manager')
+      .set('If-Match', `W/"inv-${inv.id}-v1"`)
       .send({
         idempotencyKey: 'pay-excess-01',
         expectedVersion: 1,
@@ -712,5 +801,55 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
       .set('x-test-role', 'landlord')
       .send({ note: 'Cố sửa đè ghi chú đã khóa' });
     expect(resolve2.status).toBe(409);
+  });
+
+  it('only bills subscribed ContractService items (H6), emits per-tier prorated lines (H7), and exports binary PDF (H8)', async () => {
+    const { app, contracts, contractServices, tariffs } = createBillingTestHarness();
+
+    // Remove svc-wifi subscription -> contract should NOT be charged 150,000 VND
+    contractServices.length = 0;
+
+    // Mid-month move-in: Nov 16..Nov 30 = 15/30 days (50% proration)
+    contracts[0]!.startsOn = new Date('2026-11-16T00:00:00Z');
+
+    // Switch electricity to tiered tariff: 0..50 @ 2000, >50 @ 3500
+    // With 15/30 proration, Tier 1 scales to 0..25 kWh!
+    // Consumption = 100 kWh -> Tier 1: 25 * 2000 = 50,000; Tier 2: 75 * 3500 = 262,500 -> Total elec = 312,500
+    tariffs[0]!.pricingMethod = 'tiered';
+    tariffs[0]!.tiers = [
+      { position: 1, fromQuantity: new Prisma.Decimal(0), toQuantity: new Prisma.Decimal(50), unitPriceVnd: new Prisma.Decimal(2000) },
+      { position: 2, fromQuantity: new Prisma.Decimal(50), toQuantity: null, unitPriceVnd: new Prisma.Decimal(3500) },
+    ];
+
+    const batch = await request(app)
+      .post('/api/v1/me/invoices/batch')
+      .set('x-test-role', 'landlord')
+      .send({ billingPeriodId: PERIOD_ID, contractIds: [CONTRACT_1_ID] });
+    expect(batch.status).toBe(201);
+    const inv = batch.body.data.issued[0];
+
+    // Prorated rent: 4,000,000 * 15 / 30 = 2,000,000
+    // Tiered prorated elec: 50,000 + 262,500 = 312,500 (2 separate lines!)
+    // Water: 5 * 20,000 = 100,000
+    // Service: 0 (not subscribed in ContractService)
+    expect(inv.currentTotalVnd).toBe(2_412_500);
+    const elecLines = inv.lines.filter((l: { kind: string }) => l.kind === 'electricity');
+    expect(elecLines).toHaveLength(2);
+    expect(inv.lines.some((l: { kind: string }) => l.kind === 'service')).toBe(false);
+
+    // Binary PDF download (?format=pdf -> %PDF-1.4)
+    const pdfRes = await request(app)
+      .get(`/api/v1/me/invoices/${inv.id}/pdf?format=pdf`)
+      .set('x-test-role', 'landlord')
+      .buffer(true)
+      .parse((res, cb) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => cb(null, Buffer.concat(chunks)));
+      });
+    expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers['content-type']).toContain('application/pdf');
+    const pdfBuffer = pdfRes.body as Buffer;
+    expect(pdfBuffer.subarray(0, 8).toString('latin1')).toBe('%PDF-1.4');
   });
 });

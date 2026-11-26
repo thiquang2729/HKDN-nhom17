@@ -17,6 +17,11 @@ import {
   type AdminNavItem,
   type AdminPortalRole,
 } from '@/features/admin/navigation/admin-navigation';
+import {
+  getSavedTenantId,
+  saveSelectedTenantId,
+  selectAdminMembership,
+} from '@/features/admin/lib/tenant-context';
 import { useOptionalPortalSession } from '@/ported/admin/components/auth/PortalSessionGate';
 
 export interface AdminOutletContext {
@@ -29,29 +34,33 @@ const ROLE_OPTIONS: readonly { value: AdminPortalRole; label: string }[] = [
   { value: 'manager', label: 'Manager' },
 ];
 
-function resolveSessionRole(
-  memberships: Array<{ tenantId: string; role: string; status?: string }> | undefined,
-): AdminPortalRole {
-  if (!memberships?.length) return 'admin';
-  const activeTenantId =
-    typeof window !== 'undefined' ? window.localStorage.getItem('hkdn_tenant_id') : null;
-  const active = memberships.filter((m) => m.status === 'active');
-  const current =
-    active.find((m) => activeTenantId && m.tenantId === activeTenantId) ??
-    active.find((m) => m.role === 'landlord') ??
-    active[0];
-  return current?.role === 'landlord' ? 'admin' : 'manager';
-}
-
 export function AdminLayout() {
   const { pathname } = useLocation();
   const sessionUser = useOptionalPortalSession();
   const [previewRole, setPreviewRole] = React.useState<AdminPortalRole>('admin');
+
+  const resolvedMembership = React.useMemo(
+    () =>
+      sessionUser
+        ? selectAdminMembership(sessionUser.memberships, getSavedTenantId())
+        : null,
+    [sessionUser],
+  );
+
+  React.useEffect(() => {
+    if (resolvedMembership) {
+      saveSelectedTenantId(resolvedMembership.tenantId);
+    }
+  }, [resolvedMembership]);
+
+  const hasValidSessionRole = sessionUser ? resolvedMembership !== null : true;
   const role: AdminPortalRole = sessionUser
-    ? resolveSessionRole(sessionUser.memberships)
+    ? (resolvedMembership?.role ?? 'manager')
     : previewRole;
   const activeItem = findAdminNavItem(pathname);
-  const hasAccess = activeItem ? canAccessAdminItem(activeItem, role) : true;
+  const hasAccess =
+    hasValidSessionRole &&
+    (activeItem ? canAccessAdminItem(activeItem, role) : role === 'admin');
 
   return (
     <AdminSampleStoreProvider>
@@ -121,7 +130,36 @@ export function AdminLayout() {
         </header>
 
         <div className="flex-1 px-6 py-6">
-          {!hasAccess && activeItem ? (
+          {!hasValidSessionRole ? (
+            <section
+              role="alert"
+              aria-labelledby="forbidden-membership-title"
+              className="max-w-2xl rounded-lg border border-border bg-card p-6"
+            >
+              <div className="flex items-start gap-3">
+                <ShieldAlert
+                  aria-hidden="true"
+                  className="mt-0.5 size-5 shrink-0 text-destructive"
+                />
+                <div className="space-y-3">
+                  <h2
+                    id="forbidden-membership-title"
+                    className="text-base font-semibold text-foreground"
+                  >
+                    Tài khoản không có quyền truy cập Cổng quản trị
+                  </h2>
+                  <p className="text-sm leading-6 text-muted-foreground">
+                    Hệ thống chỉ cho phép vai trò <span className="font-medium text-foreground">admin</span> hoặc{' '}
+                    <span className="font-medium text-foreground">manager</span> đang hoạt động truy cập Cổng quản trị theo{' '}
+                    <code>docs/ROLES.md</code>.
+                  </p>
+                  <Button asChild size="sm" variant="outline">
+                    <Link to="/dang-xuat">Đăng xuất</Link>
+                  </Button>
+                </div>
+              </div>
+            </section>
+          ) : !hasAccess && activeItem ? (
             <section
               role="alert"
               aria-labelledby="forbidden-title"

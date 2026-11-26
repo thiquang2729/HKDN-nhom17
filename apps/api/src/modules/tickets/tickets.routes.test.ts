@@ -155,6 +155,8 @@ function createTicketsTestHarness() {
     direction: string;
     amountVnd: number;
     sourceTicketId: string | null;
+    sourceTicketSeq: number | null;
+    adjustedFromId: string | null;
     evidenceCode: string;
   }[] = [];
   const outboxJobs: { id: string; jobType: string; idempotencyKey: string }[] = [];
@@ -196,6 +198,10 @@ function createTicketsTestHarness() {
         cashLedgerEntries.find(
           (e) => e.tenantId === where.tenantId && e.sourceTicketId === where.sourceTicketId,
         ) ?? null,
+      findMany: async ({ where }: { where: { tenantId?: string; sourceTicketId?: string } }) =>
+        cashLedgerEntries.filter(
+          (e) => e.tenantId === where.tenantId && e.sourceTicketId === where.sourceTicketId,
+        ),
       create: async ({
         data,
       }: {
@@ -204,6 +210,8 @@ function createTicketsTestHarness() {
           direction: string;
           amountVnd: unknown;
           sourceTicketId?: string | null;
+          sourceTicketSeq?: number | null;
+          adjustedFromId?: string | null;
           evidenceCode: string;
         };
       }) => {
@@ -213,6 +221,8 @@ function createTicketsTestHarness() {
           direction: data.direction,
           amountVnd: Number(data.amountVnd),
           sourceTicketId: data.sourceTicketId ?? null,
+          sourceTicketSeq: data.sourceTicketSeq ?? null,
+          adjustedFromId: data.adjustedFromId ?? null,
           evidenceCode: data.evidenceCode,
         };
         cashLedgerEntries.push(entry);
@@ -544,7 +554,7 @@ describe('tickets.routes', () => {
     expect(cashLedgerEntries).toHaveLength(1);
     expect(cashLedgerEntries[0].amountVnd).toBe(220_000);
 
-    // 8. Attempting to overwrite already-posted expense cost fails with 409
+    // 8. Updating already-posted expense appends offsetting inflow + new outflow (H15)
     const overwriteCostRes = await request(app)
       .post(`/api/v1/me/tickets/${ticketId}/costs`)
       .set('x-test-role', 'manager')
@@ -552,45 +562,58 @@ describe('tickets.routes', () => {
         expectedVersion: 2,
         costAllocation: 'expense',
         costVnd: 350_000,
+        note: 'Cập nhật lại hóa đơn vật tư thực tế 350k.',
       });
-    expect(overwriteCostRes.status).toBe(409);
-    expect(cashLedgerEntries).toHaveLength(1);
+    expect(overwriteCostRes.status).toBe(201);
+    expect(overwriteCostRes.body.data.version).toBe(3);
+    expect(overwriteCostRes.body.data.costVnd).toBe(350_000);
+    expect(cashLedgerEntries).toHaveLength(3);
+    expect(cashLedgerEntries[1]).toMatchObject({
+      direction: 'in',
+      amountVnd: 220_000,
+      adjustedFromId: cashLedgerEntries[0]!.id,
+    });
+    expect(cashLedgerEntries[2]).toMatchObject({
+      direction: 'out',
+      amountVnd: 350_000,
+      adjustedFromId: null,
+    });
 
     // 9. Manager appends quick work log & moves to awaiting_acceptance
     const logRes = await request(app)
       .post(`/api/v1/me/tickets/${ticketId}/work-logs`)
       .set('x-test-role', 'manager')
-      .send({ expectedVersion: 2, note: 'Đã kiểm tra không còn rỉ nước.' });
+      .send({ expectedVersion: 3, note: 'Đã kiểm tra không còn rỉ nước.' });
     expect(logRes.status).toBe(201);
-    expect(logRes.body.data.version).toBe(3);
+    expect(logRes.body.data.version).toBe(4);
 
     const readyRes = await request(app)
       .patch(`/api/v1/me/tickets/${ticketId}`)
       .set('x-test-role', 'manager')
-      .send({ expectedVersion: 3, status: 'awaiting_acceptance' });
+      .send({ expectedVersion: 4, status: 'awaiting_acceptance' });
     expect(readyRes.status).toBe(200);
-    expect(readyRes.body.data.version).toBe(4);
+    expect(readyRes.body.data.version).toBe(5);
 
     // 10. Resident reopens with note (must not include rating)
     const reopenRes = await request(app)
       .post(`/api/v1/me/resident/tickets/${ticketId}/acceptance`)
       .set('x-test-role', 'resident')
       .send({
-        expectedVersion: 4,
+        expectedVersion: 5,
         decision: 'reopened',
         note: 'Vẫn còn rỉ nhẹ ở khớp nối phía dưới.',
       });
     expect(reopenRes.status).toBe(200);
     expect(reopenRes.body.data.status).toBe('reopened');
-    expect(reopenRes.body.data.version).toBe(5);
+    expect(reopenRes.body.data.version).toBe(6);
 
     // 11. Manager re-fixes and sends back to awaiting_acceptance
     const refixRes = await request(app)
       .patch(`/api/v1/me/tickets/${ticketId}`)
       .set('x-test-role', 'manager')
-      .send({ expectedVersion: 5, status: 'awaiting_acceptance', workLogNote: 'Đã siết lại khớp nối và bọc keo.' });
+      .send({ expectedVersion: 6, status: 'awaiting_acceptance', workLogNote: 'Đã siết lại khớp nối và bọc keo.' });
     expect(refixRes.status).toBe(200);
-    expect(refixRes.body.data.version).toBe(6);
+    expect(refixRes.body.data.version).toBe(7);
 
     // 12. Resident accepts with 5-star rating -> completed
     const acceptRes = await request(app)
@@ -605,7 +628,7 @@ describe('tickets.routes', () => {
     expect(acceptRes.status).toBe(200);
     expect(acceptRes.body.data.status).toBe('completed');
     expect(acceptRes.body.data.rating).toBe(5);
-    expect(acceptRes.body.data.version).toBe(7);
+    expect(acceptRes.body.data.version).toBe(8);
 
     // 13. Operator cannot mutate completed ticket (409)
     const afterDoneRes = await request(app)
@@ -617,6 +640,7 @@ describe('tickets.routes', () => {
     expect(auditLogs.map((a) => a.action)).toEqual([
       'tickets.created',
       'tickets.updated',
+      'tickets.cost.recorded',
       'tickets.work_log.added',
       'tickets.updated',
       'tickets.reopened',
@@ -625,8 +649,8 @@ describe('tickets.routes', () => {
     ]);
   });
 
-  it('supports admin operational ticket creation, contract surcharge attribution, and rejects resident without active contract', async () => {
-    const { app, dbMock } = createTicketsTestHarness();
+  it('supports admin operational ticket creation, contract surcharge attribution, cancellation ledger offset (H15), and actor guard (H18)', async () => {
+    const { app, dbMock, cashLedgerEntries } = createTicketsTestHarness();
 
     // Resident without active contract -> 409
     const noLeaseRes = await request(app)
@@ -670,16 +694,26 @@ describe('tickets.routes', () => {
     expect(costRes.body.data.costAllocation).toBe('surcharge');
     expect(costRes.body.data.surchargeStatus).toBe('unbilled');
 
-    // Public interface returns unbilled surcharge for Billing / Settlement
+    // Public interface returns unbilled surcharge for Billing / Settlement (requires operator actor - H18)
+    await expect(
+      getContractUnbilledTicketSurcharges(
+        dbMock as never,
+        { role: 'resident', status: 'active' },
+        TENANT_ID,
+        CONTRACT_101_ID,
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+
     const unbilled = await getContractUnbilledTicketSurcharges(
       dbMock as never,
+      { role: 'landlord', status: 'active' },
       TENANT_ID,
       CONTRACT_101_ID,
     );
     expect(unbilled.totalUnbilledSurchargeVnd).toBe(450_000);
     expect(unbilled.items).toHaveLength(1);
 
-    // Admin creates operational ticket for vacant room P.102 -> allowed, but surcharge blocked (409)
+    // Admin creates operational ticket for vacant room P.102 -> allowed, surcharge blocked (409), cancelling posted expense offsets ledger (H15)
     const vacantRes = await request(app)
       .post('/api/v1/me/tickets')
       .set('x-test-role', 'landlord')
@@ -700,5 +734,34 @@ describe('tickets.routes', () => {
         costVnd: 150_000,
       });
     expect(vacantSurchargeRes.status).toBe(409);
+
+    const vacantExpenseRes = await request(app)
+      .post(`/api/v1/me/tickets/${vacantRes.body.data.id}/costs`)
+      .set('x-test-role', 'landlord')
+      .send({
+        expectedVersion: 1,
+        costAllocation: 'expense',
+        costVnd: 150_000,
+      });
+    expect(vacantExpenseRes.status).toBe(201);
+    expect(cashLedgerEntries).toHaveLength(1);
+
+    const cancelVacantRes = await request(app)
+      .patch(`/api/v1/me/tickets/${vacantRes.body.data.id}`)
+      .set('x-test-role', 'landlord')
+      .send({
+        expectedVersion: 2,
+        status: 'cancelled',
+        cancelledReason: 'Phòng hoãn bàn giao nên chưa sơn.',
+      });
+    expect(cancelVacantRes.status).toBe(200);
+    expect(cancelVacantRes.body.data.costAllocation).toBe('none');
+    expect(cancelVacantRes.body.data.costVnd).toBe(0);
+    expect(cashLedgerEntries).toHaveLength(2);
+    expect(cashLedgerEntries[1]).toMatchObject({
+      direction: 'in',
+      amountVnd: 150_000,
+      adjustedFromId: cashLedgerEntries[0]!.id,
+    });
   });
 });

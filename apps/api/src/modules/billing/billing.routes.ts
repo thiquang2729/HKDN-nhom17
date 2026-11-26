@@ -1,8 +1,20 @@
 import { Router } from 'express';
 import { Prisma } from '@prisma/client';
-import { day, fail, iso, type PortalContextHelpers, type Tx } from '../../portal/context.js';
+import {
+  day,
+  fail,
+  isAdminRole,
+  iso,
+  type PortalContextHelpers,
+  type Tx,
+} from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
-import { calculateUtilityCharge, roundVnd } from '../pricing/index.js';
+import {
+  calculateProratedAmount,
+  calculateUtilityCharge,
+  computePeriodProration,
+  roundVnd,
+} from '../pricing/index.js';
 import {
   buildActiveInvoiceSlotKey,
   buildInvoiceEtag,
@@ -13,6 +25,7 @@ import {
   deriveInvoiceStatus,
   splitSharedRoomAmountVnd,
 } from './billing.domain.js';
+import { buildInvoicePdfBuffer } from './billing.pdf.js';
 import {
   batchInvoiceSchema,
   listInvoicesQuerySchema,
@@ -114,12 +127,20 @@ async function findActiveTariff(
   });
 }
 
+function formatBasisUnitLabel(billingBasis: string): string {
+  if (billingBasis === 'per_room') return 'phòng';
+  if (billingBasis === 'per_resident') return 'người';
+  if (billingBasis === 'per_vehicle') return 'xe';
+  return 'đơn vị';
+}
+
 export function createBillingRouter(portal: PortalContextHelpers): Router {
   const router = Router();
   const { db, context, mutate, audit } = portal;
 
   router.get('/me/invoices/preflight', async (req, res) => {
     const ctx = await context(req, 'billing.read');
+    const isAdmin = isAdminRole(ctx.member.role);
     const billingPeriodId = uuid.parse(req.query.billingPeriodId);
     const period = await db.billingPeriod.findFirst({
       where: { id: billingPeriodId, tenantId: ctx.tenantId },
@@ -133,6 +154,7 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
       elecTariff,
       waterTariff,
       activeServices,
+      contractSubscriptions,
       unbilledTickets,
     ] = await Promise.all([
       db.contract.findMany({
@@ -172,6 +194,12 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           },
         },
       }),
+      db.contractService
+        ? db.contractService.findMany({
+            where: { tenantId: ctx.tenantId },
+            select: { contractId: true, serviceId: true, quantity: true },
+          })
+        : Promise.resolve([]),
       db.ticket.findMany({
         where: {
           tenantId: ctx.tenantId,
@@ -183,6 +211,14 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
         select: { id: true, contractId: true, costVnd: true },
       }),
     ]);
+
+    const serviceById = new Map(activeServices.map((s) => [s.id, s]));
+    const subsByContract = new Map<string, Array<{ serviceId: string; quantity: number }>>();
+    for (const sub of contractSubscriptions) {
+      const list = subsByContract.get(sub.contractId) ?? [];
+      list.push({ serviceId: sub.serviceId, quantity: sub.quantity });
+      subsByContract.set(sub.contractId, list);
+    }
 
     const missingTariffs: string[] = [];
     if (!elecTariff) missingTariffs.push('electricity');
@@ -231,9 +267,19 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
         const siblings = roomContractsMap.get(c.roomId) ?? [c.id];
         const slotIndex = Math.max(0, siblings.indexOf(c.id));
         const slotCount = siblings.length;
+        const proration = computePeriodProration(
+          c.startsOn,
+          c.endsOn,
+          period.startsOn,
+          period.endsOn,
+        );
 
-        const rentVnd = roundVnd(Number(c.rentAmountVnd));
-        const fullElecCost = elecTariff
+        const baseRentVnd = roundVnd(Number(c.rentAmountVnd));
+        const rentVnd = proration.isProrated
+          ? calculateProratedAmount(baseRentVnd, proration.activeDays, proration.totalPeriodDays)
+          : baseRentVnd;
+
+        const elecCharge = elecTariff
           ? calculateUtilityCharge(
               Number(elec!.consumption),
               elecTariff.pricingMethod as 'fixed' | 'tiered',
@@ -243,9 +289,10 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
                 toQuantity: t.toQuantity === null ? null : Number(t.toQuantity),
                 unitPriceVnd: Number(t.unitPriceVnd),
               })),
-            ).totalVnd
-          : 0;
-        const fullWaterCost = waterTariff
+              proration,
+            )
+          : { totalVnd: 0, breakdown: [] };
+        const waterCharge = waterTariff
           ? calculateUtilityCharge(
               Number(water!.consumption),
               waterTariff.pricingMethod as 'fixed' | 'tiered',
@@ -255,21 +302,43 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
                 toQuantity: t.toQuantity === null ? null : Number(t.toQuantity),
                 unitPriceVnd: Number(t.unitPriceVnd),
               })),
-            ).totalVnd
-          : 0;
+              proration,
+            )
+          : { totalVnd: 0, breakdown: [] };
 
-        const elecCost = splitSharedRoomAmountVnd(fullElecCost, slotIndex, slotCount);
-        const waterCost = splitSharedRoomAmountVnd(fullWaterCost, slotIndex, slotCount);
+        const elecCost = elecCharge.breakdown.reduce(
+          (sum, b) => sum + splitSharedRoomAmountVnd(b.amountVnd, slotIndex, slotCount),
+          0,
+        );
+        const waterCost = waterCharge.breakdown.reduce(
+          (sum, b) => sum + splitSharedRoomAmountVnd(b.amountVnd, slotIndex, slotCount),
+          0,
+        );
 
         let serviceTotalVnd = 0;
-        for (const svc of activeServices) {
-          const rate = svc.rates[0];
-          if (!rate) continue;
-          const unitPrice = roundVnd(Number(rate.amountVnd));
-          serviceTotalVnd +=
+        const contractSubs = subsByContract.get(c.id) ?? [];
+        for (const sub of contractSubs) {
+          const svc = serviceById.get(sub.serviceId);
+          const rate = svc?.rates[0];
+          if (!svc || !rate) continue;
+          const baseUnitPrice = roundVnd(Number(rate.amountVnd));
+          const proratedUnitPrice = proration.isProrated
+            ? calculateProratedAmount(
+                baseUnitPrice,
+                proration.activeDays,
+                proration.totalPeriodDays,
+              )
+            : baseUnitPrice;
+          const rawAmount = roundVnd(proratedUnitPrice * sub.quantity);
+          const roomSubscribers =
             svc.billingBasis === 'per_room'
-              ? splitSharedRoomAmountVnd(unitPrice, slotIndex, slotCount)
-              : unitPrice;
+              ? siblings.filter((sibId) =>
+                  (subsByContract.get(sibId) ?? []).some((s) => s.serviceId === svc.id),
+                )
+              : [c.id];
+          const svcSlotIndex = Math.max(0, roomSubscribers.indexOf(c.id));
+          const svcSlotCount = Math.max(1, roomSubscribers.length);
+          serviceTotalVnd += splitSharedRoomAmountVnd(rawAmount, svcSlotIndex, svcSlotCount);
         }
 
         const contractSurcharges = unbilledTickets.filter((t) => t.contractId === c.id);
@@ -284,15 +353,23 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           roomId: c.roomId,
           roomCode: c.room.code,
           primaryPayer: c.resident.user.displayName,
-          rentAmountVnd: rentVnd,
           electricityConsumption: Number(elec!.consumption),
           waterConsumption: Number(water!.consumption),
-          unbilledSurchargeVnd,
           unbilledSurchargeCount: contractSurcharges.length,
           coTenantSlot: slotIndex + 1,
           coTenantCount: slotCount,
-          estimatedTotalVnd:
-            rentVnd + elecCost + waterCost + serviceTotalVnd + unbilledSurchargeVnd,
+          activeDays: proration.activeDays,
+          totalPeriodDays: proration.totalPeriodDays,
+          isProrated: proration.isProrated,
+          // H2 & docs/ROLES.md: Only Admin receives projected revenue amounts per room/building in preflight
+          ...(isAdmin
+            ? {
+                rentAmountVnd: rentVnd,
+                unbilledSurchargeVnd,
+                estimatedTotalVnd:
+                  rentVnd + elecCost + waterCost + serviceTotalVnd + unbilledSurchargeVnd,
+              }
+            : {}),
         });
       }
     }
@@ -341,7 +418,7 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
       counts[st] += 1;
     }
 
-    if (ctx.member.role !== 'landlord') {
+    if (!isAdminRole(ctx.member.role)) {
       res.json({ data: { counts } });
       return;
     }
@@ -379,7 +456,7 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
       });
       if (!period) return fail(404, 'Không tìm thấy kỳ hóa đơn.');
 
-      const [elecTariff, waterTariff, activeServices] = await Promise.all([
+      const [elecTariff, waterTariff, activeServices, contractSubscriptions] = await Promise.all([
         findActiveTariff(tx, ctx.tenantId, 'electricity', period.endsOn),
         findActiveTariff(tx, ctx.tenantId, 'water', period.endsOn),
         tx.serviceItem.findMany({
@@ -395,7 +472,21 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
             },
           },
         }),
+        tx.contractService
+          ? tx.contractService.findMany({
+              where: { tenantId: ctx.tenantId },
+              select: { contractId: true, serviceId: true, quantity: true },
+            })
+          : Promise.resolve([]),
       ]);
+
+      const serviceById = new Map(activeServices.map((s) => [s.id, s]));
+      const subsByContract = new Map<string, Array<{ serviceId: string; quantity: number }>>();
+      for (const sub of contractSubscriptions) {
+        const list = subsByContract.get(sub.contractId) ?? [];
+        list.push({ serviceId: sub.serviceId, quantity: sub.quantity });
+        subsByContract.set(sub.contractId, list);
+      }
 
       if (!elecTariff || !waterTariff) {
         return fail(422, 'Chưa cấu hình đầy đủ biểu giá điện và nước có hiệu lực cho kỳ này.');
@@ -502,6 +593,15 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
         const slotCount = siblings.length;
         const shareSuffix =
           slotCount > 1 ? ` [chia ${slotIndex + 1}/${slotCount} HĐ phòng]` : '';
+        const proration = computePeriodProration(
+          c.startsOn,
+          c.endsOn,
+          period.startsOn,
+          period.endsOn,
+        );
+        const prorationSuffix = proration.isProrated
+          ? ` [${proration.activeDays}/${proration.totalPeriodDays} ngày]`
+          : '';
 
         const elecCharge = calculateUtilityCharge(
           Number(elecReading.consumption),
@@ -512,6 +612,7 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
             toQuantity: t.toQuantity === null ? null : Number(t.toQuantity),
             unitPriceVnd: Number(t.unitPriceVnd),
           })),
+          proration,
         );
 
         const waterCharge = calculateUtilityCharge(
@@ -523,28 +624,14 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
             toQuantity: t.toQuantity === null ? null : Number(t.toQuantity),
             unitPriceVnd: Number(t.unitPriceVnd),
           })),
+          proration,
         );
 
-        const elecAmountVnd = splitSharedRoomAmountVnd(
-          elecCharge.totalVnd,
-          slotIndex,
-          slotCount,
-        );
-        const waterAmountVnd = splitSharedRoomAmountVnd(
-          waterCharge.totalVnd,
-          slotIndex,
-          slotCount,
-        );
-        const elecQuantity =
-          slotCount > 1
-            ? Number((Number(elecReading.consumption) / slotCount).toFixed(3))
-            : Number(elecReading.consumption);
-        const waterQuantity =
-          slotCount > 1
-            ? Number((Number(waterReading.consumption) / slotCount).toFixed(3))
-            : Number(waterReading.consumption);
+        const baseRentVnd = roundVnd(Number(c.rentAmountVnd));
+        const rentVnd = proration.isProrated
+          ? calculateProratedAmount(baseRentVnd, proration.activeDays, proration.totalPeriodDays)
+          : baseRentVnd;
 
-        const rentVnd = roundVnd(Number(c.rentAmountVnd));
         const linesData: Array<{
           kind: string;
           description: string;
@@ -557,47 +644,122 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
         }> = [
           {
             kind: 'rent',
-            description: `Tiền thuê phòng ${c.room.code} (${period.code})`,
+            description: `Tiền thuê phòng ${c.room.code} (${period.code})${prorationSuffix}`,
             quantity: new Prisma.Decimal(1),
-            unitLabel: 'tháng',
+            unitLabel: proration.isProrated
+              ? `${proration.activeDays}/${proration.totalPeriodDays} ngày`
+              : 'tháng',
             unitPriceVnd: new Prisma.Decimal(rentVnd),
             amountVnd: new Prisma.Decimal(rentVnd),
           },
-          {
-            kind: 'electricity',
-            description: `Tiền điện ${period.code} (${Number(elecReading.previousValue)} → ${Number(elecReading.currentValue)})${shareSuffix}`,
-            quantity: new Prisma.Decimal(elecQuantity),
-            unitLabel: 'kWh',
-            unitPriceVnd: new Prisma.Decimal(elecCharge.effectiveUnitPriceVnd),
-            amountVnd: new Prisma.Decimal(elecAmountVnd),
-            meterReadingId: elecReading.id,
-          },
-          {
-            kind: 'water',
-            description: `Tiền nước ${period.code} (${Number(waterReading.previousValue)} → ${Number(waterReading.currentValue)})${shareSuffix}`,
-            quantity: new Prisma.Decimal(waterQuantity),
-            unitLabel: 'm³',
-            unitPriceVnd: new Prisma.Decimal(waterCharge.effectiveUnitPriceVnd),
-            amountVnd: new Prisma.Decimal(waterAmountVnd),
-            meterReadingId: waterReading.id,
-          },
         ];
 
+        // H7: Emit per-tier InvoiceLine breakdown so quantity * unitPriceVnd matches amountVnd & preserves tier audit trail
+        const buildUtilityLines = (
+          kind: 'electricity' | 'water',
+          label: string,
+          unitLabel: string,
+          reading: { id: string; previousValue: Prisma.Decimal; currentValue: Prisma.Decimal; consumption: Prisma.Decimal },
+          pricingMethod: string,
+          charge: ReturnType<typeof calculateUtilityCharge>,
+        ) => {
+          if (charge.breakdown.length === 0) {
+            linesData.push({
+              kind,
+              description: `${label} ${period.code} (${Number(reading.previousValue)} → ${Number(reading.currentValue)})${shareSuffix}`,
+              quantity: new Prisma.Decimal(0),
+              unitLabel,
+              unitPriceVnd: new Prisma.Decimal(0),
+              amountVnd: new Prisma.Decimal(0),
+              meterReadingId: reading.id,
+            });
+            return;
+          }
+
+          const isMultiTier = pricingMethod === 'tiered' && charge.breakdown.length > 1;
+          charge.breakdown.forEach((tierItem, idx) => {
+            const sharedAmountVnd = splitSharedRoomAmountVnd(
+              tierItem.amountVnd,
+              slotIndex,
+              slotCount,
+            );
+            const sharedQuantity =
+              slotCount > 1
+                ? Number((tierItem.quantity / slotCount).toFixed(3))
+                : tierItem.quantity;
+            const rangeText =
+              tierItem.toQuantity === null
+                ? `>${tierItem.fromQuantity} ${unitLabel}`
+                : `${tierItem.fromQuantity}–${tierItem.toQuantity} ${unitLabel}`;
+            const desc = isMultiTier
+              ? `${label} ${period.code} — Bậc ${tierItem.position} (${rangeText}, số ${Number(reading.previousValue)} → ${Number(reading.currentValue)})${prorationSuffix}${shareSuffix}`
+              : `${label} ${period.code} (${Number(reading.previousValue)} → ${Number(reading.currentValue)})${prorationSuffix}${shareSuffix}`;
+
+            linesData.push({
+              kind,
+              description: desc.slice(0, 255),
+              quantity: new Prisma.Decimal(sharedQuantity),
+              unitLabel,
+              unitPriceVnd: new Prisma.Decimal(tierItem.unitPriceVnd),
+              amountVnd: new Prisma.Decimal(sharedAmountVnd),
+              ...(idx === 0 ? { meterReadingId: reading.id } : {}),
+            });
+          });
+        };
+
+        buildUtilityLines(
+          'electricity',
+          'Tiền điện',
+          'kWh',
+          elecReading,
+          elecTariff.pricingMethod,
+          elecCharge,
+        );
+        buildUtilityLines(
+          'water',
+          'Tiền nước',
+          'm³',
+          waterReading,
+          waterTariff.pricingMethod,
+          waterCharge,
+        );
+
+        // H6 & FR.09.3.1: Only bill services explicitly registered on the contract (with registered quantity)
         const usedServiceRateIds: string[] = [];
-        for (const svc of activeServices) {
-          const rate = svc.rates[0];
-          if (!rate) continue;
-          const unitPrice = roundVnd(Number(rate.amountVnd));
-          const isPerRoom = svc.billingBasis === 'per_room';
-          const svcAmount = isPerRoom
-            ? splitSharedRoomAmountVnd(unitPrice, slotIndex, slotCount)
-            : unitPrice;
+        const contractSubs = subsByContract.get(c.id) ?? [];
+        for (const sub of contractSubs) {
+          const svc = serviceById.get(sub.serviceId);
+          const rate = svc?.rates[0];
+          if (!svc || !rate) continue;
+          const baseUnitPrice = roundVnd(Number(rate.amountVnd));
+          const effectiveUnitPrice = proration.isProrated
+            ? calculateProratedAmount(
+                baseUnitPrice,
+                proration.activeDays,
+                proration.totalPeriodDays,
+              )
+            : baseUnitPrice;
+          const rawSvcAmount = roundVnd(effectiveUnitPrice * sub.quantity);
+          const roomSubscribers =
+            svc.billingBasis === 'per_room'
+              ? siblings.filter((sibId) =>
+                  (subsByContract.get(sibId) ?? []).some((s) => s.serviceId === svc.id),
+                )
+              : [c.id];
+          const svcSlotIndex = Math.max(0, roomSubscribers.indexOf(c.id));
+          const svcSlotCount = Math.max(1, roomSubscribers.length);
+          const svcAmount = splitSharedRoomAmountVnd(rawSvcAmount, svcSlotIndex, svcSlotCount);
+          const svcShareSuffix =
+            svcSlotCount > 1 ? ` [chia ${svcSlotIndex + 1}/${svcSlotCount} HĐ phòng]` : '';
           linesData.push({
             kind: 'service',
-            description: `${svc.name} (${period.code})${isPerRoom ? shareSuffix : ''}`,
-            quantity: new Prisma.Decimal(1),
-            unitLabel: isPerRoom ? 'phòng' : 'đơn vị',
-            unitPriceVnd: new Prisma.Decimal(svcAmount),
+            description: `${svc.name} (${period.code})${prorationSuffix}${svcShareSuffix}`.slice(
+              0,
+              255,
+            ),
+            quantity: new Prisma.Decimal(sub.quantity),
+            unitLabel: formatBasisUnitLabel(svc.billingBasis),
+            unitPriceVnd: new Prisma.Decimal(svcSlotCount > 1 ? svcAmount : effectiveUnitPrice),
             amountVnd: new Prisma.Decimal(svcAmount),
           });
           usedServiceRateIds.push(rate.id);
@@ -762,7 +924,22 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
       );
     }
 
-    res.json({ data: serialized });
+    const total = serialized.length;
+    const totalPages = Math.max(1, Math.ceil(total / query.pageSize));
+    const safePage = Math.min(query.page, totalPages);
+    const offset = (safePage - 1) * query.pageSize;
+    const paged = serialized.slice(offset, offset + query.pageSize);
+
+    res.json({
+      data: paged,
+      pagination: {
+        page: safePage,
+        pageSize: query.pageSize,
+        total,
+        totalPages,
+        hasMore: safePage < totalPages,
+      },
+    });
   });
 
   router.get('/me/invoices/:id', async (req, res) => {
@@ -777,13 +954,13 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
     res.json({ data: serializeInvoice(inv) });
   });
 
-  // Void an unpaid issued invoice (FR.02.1.1 & 08-cross-layer-contract: terminal state)
+  // Void an unpaid issued invoice (H1: Admin-only 'billing.void'; FR.02.1.1: terminal state)
   router.post('/me/invoices/:id/void', async (req, res) => {
     const id = uuid.parse(req.params.id);
     const input = voidInvoiceSchema.parse(req.body);
     const ifMatch = req.get('if-match')?.trim();
 
-    const updated = await mutate(req, 'billing.manage', async (tx, ctx) => {
+    const updated = await mutate(req, 'billing.void', async (tx, ctx) => {
       const inv = await tx.invoice.findFirst({
         where: { id, tenantId: ctx.tenantId },
         include: invoiceInclude,
@@ -791,8 +968,8 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
       if (!inv) return fail(404, 'Không tìm thấy hóa đơn.');
 
       const currentEtag = buildInvoiceEtag(inv);
-      if (ifMatch && ifMatch !== '*' && ifMatch !== currentEtag) {
-        return fail(412, 'Hóa đơn đã thay đổi phiên bản. Vui lòng tải lại trước khi hủy.');
+      if (!ifMatch || ifMatch === '*' || ifMatch !== currentEtag) {
+        return fail(412, 'Hóa đơn yêu cầu If-Match phiên bản hợp lệ. Vui lòng tải lại trước khi hủy.');
       }
 
       const check = canVoidInvoice({
@@ -891,13 +1068,33 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
         return fail(403, 'Bạn chỉ có quyền xem hóa đơn của chính mình.');
       }
     }
+    const serialized = serializeInvoice(inv);
+    const wantsBinaryPdf =
+      req.query.format === 'pdf' ||
+      (req.get('accept') ?? '').toLowerCase().includes('application/pdf');
+
+    if (wantsBinaryPdf) {
+      const pdfBuffer = buildInvoicePdfBuffer({
+        organizationName: ctx.member.tenant.name,
+        organizationAddress: ctx.member.tenant.address,
+        invoice: serialized,
+      });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${inv.invoiceNumber}.pdf"`,
+      );
+      res.status(200).send(pdfBuffer);
+      return;
+    }
+
     res.json({
       data: {
         documentType: 'invoice_printable',
         generatedAt: new Date().toISOString(),
         organizationName: ctx.member.tenant.name,
         organizationAddress: ctx.member.tenant.address,
-        invoice: serializeInvoice(inv),
+        invoice: serialized,
       },
     });
   });

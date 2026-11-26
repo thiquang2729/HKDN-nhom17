@@ -43,12 +43,21 @@ export const ticketAttachmentInputSchema = z
         message: 'Định dạng MIME không khớp với loại tệp ảnh.',
       });
     }
-    if (val.mediaKind === 'video' && !val.mimeType.startsWith('video/')) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['mimeType'],
-        message: 'Định dạng MIME không khớp với loại tệp video.',
-      });
+    if (val.mediaKind === 'video') {
+      if (!val.mimeType.startsWith('video/')) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['mimeType'],
+          message: 'Định dạng MIME không khớp với loại tệp video.',
+        });
+      }
+      if (val.durationSeconds === undefined || val.durationSeconds === null || val.durationSeconds <= 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['durationSeconds'],
+          message: 'Video đính kèm bắt buộc khai báo thời lượng hợp lệ (1–30 giây).',
+        });
+      }
     }
   });
 

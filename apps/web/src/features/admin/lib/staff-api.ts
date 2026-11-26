@@ -1,3 +1,8 @@
+import {
+  AdminTenantResolutionError,
+  resolveAdminTenantId,
+} from './tenant-context';
+
 const API = '/api/v1';
 
 export class StaffApiError extends Error {
@@ -62,20 +67,22 @@ export interface UpdateStaffPayload {
   facilityIds?: string[] | undefined;
 }
 
-function getTenantId(): string {
-  const tenantId =
-    typeof window !== 'undefined' ? window.localStorage.getItem('hkdn_tenant_id') : null;
-  if (!tenantId) {
+async function getTenantId(): Promise<string> {
+  try {
+    return await resolveAdminTenantId();
+  } catch (err) {
+    if (err instanceof AdminTenantResolutionError) {
+      throw new StaffApiError(err.status, err.message);
+    }
     throw new StaffApiError(
       401,
-      'Chưa chọn tổ chức quản lý. Vui lòng đăng nhập lại và chọn cơ sở.',
+      err instanceof Error ? err.message : 'Chưa chọn tổ chức quản lý.',
     );
   }
-  return tenantId;
 }
 
 async function requestStaff<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const tenantId = getTenantId();
+  const tenantId = await getTenantId();
   const headers = new Headers(init.headers);
   headers.set('X-Tenant-Id', tenantId);
   if (init.body && !headers.has('Content-Type')) {

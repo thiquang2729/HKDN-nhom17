@@ -24,4 +24,6 @@ export const listInvoicesQuerySchema = z.object({
   contractId: uuid.optional(),
   status: z.enum(['issued', 'partially_paid', 'paid', 'overdue', 'void']).optional(),
   search: z.string().trim().max(120).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
 });

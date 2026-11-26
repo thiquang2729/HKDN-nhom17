@@ -8,15 +8,15 @@ import { randomInt } from 'node:crypto';
 import { z } from 'zod';
 import { digest, token, hashPassword, verifyPassword, sealIdentity, otpDigest } from './security.js';
 import { email, name, password, phone, roles, uuid, residentInput, roomInput, leaseInput, newRenterInput, contractInput } from './validation.js';
-import { Problem, createPortalContext, fail, permissions as allPermissions, type Tx } from './context.js';
+import { Problem, createPortalContext, fail, isAdminRole, permissions as allPermissions, type Tx } from './context.js';
 import { createPricingRouter } from '../modules/pricing/index.js';
-import { createUtilitiesRouter } from '../modules/utilities/index.js';
+import { createUtilitiesRouter, getLatestRoomReadings } from '../modules/utilities/index.js';
 import { createBillingRouter } from '../modules/billing/index.js';
-import { createPaymentsRouter } from '../modules/payments/index.js';
+import { createPaymentsRouter, getContractOutstandingDebt } from '../modules/payments/index.js';
 import { createDebtsRouter } from '../modules/debts/index.js';
 import { createCashLedgerRouter } from '../modules/cash-ledger/index.js';
 import { createReportsRouter } from '../modules/reports/index.js';
-import { createTicketsRouter } from '../modules/tickets/index.js';
+import { createTicketsRouter, getContractUnbilledTicketSurcharges } from '../modules/tickets/index.js';
 import { createCommunicationsRouter } from '../modules/communications/index.js';
 import { createSettingsRouter } from '../modules/settings/index.js';
 import { createOutboxRouter } from '../modules/outbox/index.js';
@@ -35,8 +35,8 @@ const day=()=>new Date(new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ho_Chi_Mi
 const currentLease=()=>({status:'active',startsOn:{lte:day()},endsOn:{gt:day()}});
 const iso=(d:Date|null|undefined)=>d?.toISOString().slice(0,10)??null;
 const permissions=allPermissions;
-const staffRoles=['landlord',...roles] as const;
-const staffNames:Record<string,string>={landlord:'Admin',manager:'Manager'};
+const staffRoles=['admin','landlord',...roles] as const;
+const staffNames:Record<string,string>={admin:'Admin',landlord:'Admin',manager:'Manager'};
 
 export function createPortalApp(db:PrismaClient, options:PortalOptions) {
   const app=express();
@@ -52,7 +52,7 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
   }
   const isAllowedOrigin=(origin:string|undefined)=>!!origin&&allowedOrigins.has(origin);
   app.disable('x-powered-by');app.use(helmet());app.use(cors({origin:(origin,callback)=>callback(null,isAllowedOrigin(origin)),credentials:true,exposedHeaders:['Retry-After','ETag','Content-Disposition']}));
-  app.use(cookieParser());app.use(express.json({limit:'20mb'}));
+  app.use(cookieParser());app.use(express.json({limit:'35mb'}));
   app.use((_req,res,next)=>{res.setHeader('Cache-Control','no-store');next();});
   app.get('/health/live',(_req,res)=>res.json({status:'ok'}));
   app.get('/health/ready',async(_req,res)=>{await db.$queryRaw`SELECT 1`;res.json({status:'ok',database:'mysql'});});
@@ -157,9 +157,9 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
     const {tenantId}=z.object({tenantId:uuid}).strict().parse(req.body);const {user}=await actor(req);const m=user.memberships.find(m=>m.tenantId===tenantId&&m.status==='active');if(!m)return fail(403,'Không có quyền truy cập tổ chức.');res.json({data:{tenantId,permissionCodes:permissions(m.role)}});
   });
   router.post('/me/tenant-memberships/accept',async(req,res)=>{const {tenantId}=z.object({tenantId:uuid}).strict().parse(req.body);const {user}=await actor(req);const result=await db.membership.updateMany({where:{tenantId,userId:user.id,status:'invited'},data:{status:'active'}});if(!result.count)return fail(404,'Không tìm thấy lời mời.');res.json({data:{status:'active'}});});
-  router.get('/me/tenant-memberships/roles',async(req,res)=>{const ctx=await context(req,'membership.read');res.json({data:staffRoles.map(code=>({code,name:staffNames[code],assignable:code==='manager'})),canManage:ctx.member.role==='landlord'});});
+  router.get('/me/tenant-memberships/roles',async(req,res)=>{const ctx=await context(req,'membership.read');res.json({data:['landlord',...roles].map(code=>({code,name:staffNames[code],assignable:code==='manager'})),canManage:isAdminRole(ctx.member.role)});});
   router.get('/me/tenant-memberships/facilities',async(req,res)=>{const ctx=await context(req,'membership.read');res.json({data:[{id:ctx.tenantId,name:ctx.member.tenant.name,code:'MAIN'}]});});
-  router.get('/me/tenant-memberships/members',async(req,res)=>{const ctx=await context(req,'membership.read');const rows=await db.membership.findMany({where:{tenantId:ctx.tenantId,role:{in:[...staffRoles]}},include:{user:true},orderBy:{user:{displayName:'asc'}}});res.json({data:rows.map(m=>({id:m.id,displayName:m.user.displayName,email:m.user.email,role:m.role,status:m.status,facilityIds:m.status==='active'?[ctx.tenantId]:[]})),canManage:ctx.member.role==='landlord'});});
+  router.get('/me/tenant-memberships/members',async(req,res)=>{const ctx=await context(req,'membership.read');const rows=await db.membership.findMany({where:{tenantId:ctx.tenantId,role:{in:[...staffRoles]}},include:{user:true},orderBy:{user:{displayName:'asc'}}});res.json({data:rows.map(m=>({id:m.id,displayName:m.user.displayName,email:m.user.email,role:m.role,status:m.status,facilityIds:m.status==='active'?[ctx.tenantId]:[]})),canManage:isAdminRole(ctx.member.role)});});
   router.post('/me/tenant-memberships/invitations',async(req,res)=>{
     const input=z.object({email,displayName:name.optional(),password:password.optional(),roleCode:z.enum(roles),facilityIds:z.array(uuid).min(1).max(1)}).strict().parse(req.body);
     const passwordHash=input.password?await hashPassword(input.password):null;
@@ -195,26 +195,35 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
   });
   router.get('/me/contracts',async(req,res)=>{
     const ctx=await context(req,'contract.read');
-    const rows=await db.contract.findMany({where:{tenantId:ctx.tenantId},include:{room:true,resident:{include:{user:true}}},orderBy:[{startsOn:'desc'},{endsOn:'desc'}]});
+    const rows=await db.contract.findMany({where:{tenantId:ctx.tenantId},include:{room:true,resident:{include:{user:true}},services:{include:{service:true}}},orderBy:[{startsOn:'desc'},{endsOn:'desc'}]});
     res.json({data:rows.map(c=>({
       id:c.id,contractNumber:'HD-'+c.id.slice(0,8).toUpperCase(),roomId:c.roomId,roomCode:c.room.code,
       floor:c.room.floor,roomType:c.room.roomType,areaSqm:c.room.areaSqm?.toString()??'',capacity:c.room.capacity,
       residentId:c.residentId,residentName:c.resident.user.displayName,residentEmail:c.resident.user.email,residentPhone:c.resident.user.phone,
       roomTenants:rows.filter(other=>other.roomId===c.roomId&&other.status==='active'&&other.startsOn<c.endsOn&&other.endsOn>c.startsOn)
         .map(other=>({name:other.resident.user.displayName,startsOn:iso(other.startsOn)!,endsOn:iso(other.endsOn)!})),
+      services:c.services.map(s=>({serviceId:s.serviceId,code:s.service.code,name:s.service.name,billingBasis:s.service.billingBasis,quantity:s.quantity})),
       startsOn:iso(c.startsOn),endsOn:iso(c.endsOn),rentAmountVnd:c.rentAmountVnd.toString(),requiredDepositVnd:c.requiredDepositVnd.toString(),status:c.status,
     }))});
   });
   router.get('/me/contracts/options',async(req,res)=>{
     const ctx=await context(req,'contract.read');
-    const [rooms,residents]=await Promise.all([
+    const today=day();
+    const [rooms,residents,services]=await Promise.all([
       db.room.findMany({where:{tenantId:ctx.tenantId,operationalStatus:{not:'inactive'}},include:{contracts:{where:currentLease(),select:{id:true}}},orderBy:[{floor:'asc'},{code:'asc'}]}),
       db.resident.findMany({where:{tenantId:ctx.tenantId,status:'active',user:{memberships:{some:{tenantId:ctx.tenantId,status:'active',role:'resident'}}}},include:{user:true},orderBy:{user:{displayName:'asc'}}}),
+      db.serviceItem.findMany({where:{tenantId:ctx.tenantId,active:true},include:{rates:{where:{validFrom:{lte:today},OR:[{validTo:null},{validTo:{gte:today}}]},orderBy:{validFrom:'desc'},take:1}},orderBy:{code:'asc'}}),
     ]);
-    res.json({data:{rooms:rooms.map(r=>({id:r.id,code:r.code,floor:r.floor,capacity:r.capacity,occupants:r.contracts.length,rentAmountVnd:r.rentAmountVnd.toString(),requiredDepositVnd:r.requiredDepositVnd.toString(),operationalStatus:r.operationalStatus})),residents:residents.map(r=>({id:r.id,displayName:r.user.displayName,email:r.user.email,phone:r.user.phone}))}});
+    res.json({data:{
+      rooms:rooms.map(r=>({id:r.id,code:r.code,floor:r.floor,capacity:r.capacity,occupants:r.contracts.length,rentAmountVnd:r.rentAmountVnd.toString(),requiredDepositVnd:r.requiredDepositVnd.toString(),operationalStatus:r.operationalStatus})),
+      residents:residents.map(r=>({id:r.id,displayName:r.user.displayName,email:r.user.email,phone:r.user.phone})),
+      services:services.map(s=>({id:s.id,code:s.code,name:s.name,billingBasis:s.billingBasis,currentRateVnd:s.rates[0]?Number(s.rates[0].amountVnd):0})),
+    }});
   });
   router.post('/me/contracts',async(req,res)=>{
     const input=contractInput.parse(req.body);
+    const serviceItems=input.services??[];
+    if(new Set(serviceItems.map(s=>s.serviceId)).size!==serviceItems.length)return fail(422,'Không được chọn trùng cùng một dịch vụ trên hợp đồng.');
     const startsOn=new Date(input.startsOn+'T00:00:00Z'),endsOn=new Date(input.endsOn+'T00:00:00Z');
     const data=await mutate(req,'contract.create',async(tx,ctx)=>{
       const room=await tx.room.findFirst({where:{id:input.roomId,tenantId:ctx.tenantId,operationalStatus:{not:'inactive'}}});
@@ -222,23 +231,84 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
       if(room.operationalStatus!=='available')return fail(409,'Phòng đang bảo trì hoặc chưa sẵn sàng cho thuê.');
       const resident=await tx.resident.findFirst({where:{id:input.residentId,tenantId:ctx.tenantId,status:'active',user:{memberships:{some:{tenantId:ctx.tenantId,status:'active',role:'resident'}}}},include:{user:true}});
       if(!resident)return fail(404,'Không tìm thấy cư dân đang hoạt động.');
+      if(serviceItems.length>0){
+        const validSvc=await tx.serviceItem.findMany({where:{tenantId:ctx.tenantId,id:{in:serviceItems.map(s=>s.serviceId)},active:true},select:{id:true}});
+        if(validSvc.length!==serviceItems.length)return fail(404,'Một hoặc nhiều dịch vụ đăng ký không hợp lệ.');
+      }
       const overlap={status:'active',startsOn:{lt:endsOn},endsOn:{gt:startsOn}};
       if(await tx.contract.count({where:{roomId:room.id,...overlap}})>=room.capacity)return fail(409,'Phòng đã đủ sức chứa trong khoảng thời gian này.');
       if(await tx.contract.count({where:{residentId:resident.id,...overlap}}))return fail(409,'Cư dân đã có hợp đồng trùng thời gian.');
-      const contract=await tx.contract.create({data:{tenantId:ctx.tenantId,roomId:room.id,residentId:resident.id,startsOn,endsOn,rentAmountVnd:room.rentAmountVnd,requiredDepositVnd:room.requiredDepositVnd}});
+      const contract=await tx.contract.create({
+        data:{
+          tenantId:ctx.tenantId,roomId:room.id,residentId:resident.id,startsOn,endsOn,rentAmountVnd:room.rentAmountVnd,requiredDepositVnd:room.requiredDepositVnd,
+          ...(serviceItems.length>0?{services:{create:serviceItems.map(s=>({tenantId:ctx.tenantId,serviceId:s.serviceId,quantity:s.quantity}))}}:{}),
+        },
+        include:{services:{include:{service:true}}},
+      });
       await audit(tx,ctx,'contract.created',contract.id);
-      return {id:contract.id,contractNumber:'HD-'+contract.id.slice(0,8).toUpperCase(),roomId:room.id,roomCode:room.code,floor:room.floor,roomType:room.roomType,areaSqm:room.areaSqm?.toString()??'',capacity:room.capacity,residentId:resident.id,residentName:resident.user.displayName,residentEmail:resident.user.email,residentPhone:resident.user.phone,roomTenants:[{name:resident.user.displayName,startsOn:iso(contract.startsOn)!,endsOn:iso(contract.endsOn)!}],startsOn:iso(contract.startsOn),endsOn:iso(contract.endsOn),rentAmountVnd:contract.rentAmountVnd.toString(),requiredDepositVnd:contract.requiredDepositVnd.toString(),status:contract.status};
+      return {id:contract.id,contractNumber:'HD-'+contract.id.slice(0,8).toUpperCase(),roomId:room.id,roomCode:room.code,floor:room.floor,roomType:room.roomType,areaSqm:room.areaSqm?.toString()??'',capacity:room.capacity,residentId:resident.id,residentName:resident.user.displayName,residentEmail:resident.user.email,residentPhone:resident.user.phone,roomTenants:[{name:resident.user.displayName,startsOn:iso(contract.startsOn)!,endsOn:iso(contract.endsOn)!}],services:contract.services.map(s=>({serviceId:s.serviceId,code:s.service.code,name:s.service.name,billingBasis:s.service.billingBasis,quantity:s.quantity})),startsOn:iso(contract.startsOn),endsOn:iso(contract.endsOn),rentAmountVnd:contract.rentAmountVnd.toString(),requiredDepositVnd:contract.requiredDepositVnd.toString(),status:contract.status};
     });
     res.status(201).json({data});
   });
+  async function verifyAndLockContractTermination(
+    tx: Tx,
+    actorMember: { role: string; status: string },
+    tenantId: string,
+    contract: { id: string; roomId: string; startsOn: Date },
+  ) {
+    const [outstandingDebt, unbilledSurcharges, moveOutReadings] = await Promise.all([
+      getContractOutstandingDebt(tx, actorMember, tenantId, contract.id),
+      getContractUnbilledTicketSurcharges(tx, actorMember, tenantId, contract.id),
+      getLatestRoomReadings(tx, actorMember, tenantId, contract.roomId, {
+        purpose: 'move_out',
+        contractId: contract.id,
+      }),
+    ]);
+
+    if (outstandingDebt.totalOutstandingVnd > 0) {
+      return fail(
+        409,
+        `Hợp đồng còn công nợ hóa đơn chưa thanh toán (${outstandingDebt.totalOutstandingVnd.toLocaleString('vi-VN')} đ). Vui lòng tất toán trước khi chấm dứt.`,
+      );
+    }
+    if (unbilledSurcharges.totalUnbilledSurchargeVnd > 0) {
+      return fail(
+        409,
+        `Hợp đồng còn phụ thu sửa chữa chưa lập hóa đơn (${unbilledSurcharges.totalUnbilledSurchargeVnd.toLocaleString('vi-VN')} đ). Vui lòng lập hóa đơn hoặc xử lý trước khi chấm dứt.`,
+      );
+    }
+    if (contract.startsOn <= day() && (!moveOutReadings.electricity || !moveOutReadings.water)) {
+      const missing: string[] = [];
+      if (!moveOutReadings.electricity) missing.push('điện');
+      if (!moveOutReadings.water) missing.push('nước');
+      return fail(
+        409,
+        `Chưa chốt chỉ số ${missing.join(' và ')} trả phòng (move_out) kèm ảnh cho hợp đồng này.`,
+      );
+    }
+
+    const readingIdsToLock = [moveOutReadings.electricity?.id, moveOutReadings.water?.id].filter(
+      (rid): rid is string => Boolean(rid),
+    );
+    if (readingIdsToLock.length > 0) {
+      await tx.meterReading.updateMany({
+        where: { id: { in: readingIdsToLock }, tenantId },
+        data: { lockedForBilling: true },
+      });
+    }
+
+    return moveOutReadings;
+  }
+
   router.patch('/me/contracts/:id/terminate',async(req,res)=>{
     const id=uuid.parse(req.params.id);
     const data=await mutate(req,'contract.manage',async(tx,ctx)=>{
       const contract=await tx.contract.findFirst({where:{id,tenantId:ctx.tenantId,status:'active'}});
       if(!contract)return fail(404,'Không tìm thấy hợp đồng còn hiệu lực.');
+      const moveOutReadings=await verifyAndLockContractTermination(tx,ctx.member,ctx.tenantId,contract);
       await tx.contract.update({where:{id},data:{status:'terminated'}});
       await audit(tx,ctx,'contract.terminated',id);
-      return {id,status:'terminated'};
+      return {id,status:'terminated',moveOutReadings};
     });
     res.json({data});
   });
@@ -266,7 +336,7 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
       const c=await tx.contract.create({data:{tenantId:ctx.tenantId,roomId:id,residentId:resident.id,startsOn,endsOn,rentAmountVnd:room.rentAmountVnd,requiredDepositVnd:room.requiredDepositVnd}});await audit(tx,ctx,'room.resident.assigned',c.id);return {roomId:id,residentId:resident.id,contractId:c.id,tenantName:resident.user.displayName,rentAmountVnd:room.rentAmountVnd.toString(),requiredDepositVnd:room.requiredDepositVnd.toString()};
     });res.status(201).json({data});
   });
-  router.post('/me/rooms/:id/terminate',async(req,res)=>{const id=uuid.parse(req.params.id);const input=z.object({contractId:uuid}).strict().parse(req.body);const data=await mutate(req,'contract.manage',async(tx,ctx)=>{const room=await tx.room.findFirst({where:{id,tenantId:ctx.tenantId}});if(!room)return fail(404,'Không tìm thấy phòng.');const contract=await tx.contract.findFirst({where:{id:input.contractId,roomId:id,tenantId:ctx.tenantId,...currentLease()}});if(!contract)return fail(409,'Hợp đồng của cư dân này không còn hiệu lực.');await tx.contract.update({where:{id:contract.id},data:{status:'terminated'}});await audit(tx,ctx,'room.occupancy.terminated',contract.id);const remaining=await tx.contract.count({where:{roomId:id,...currentLease()}});return {roomId:id,contractId:contract.id,status:remaining>=room.capacity?'full':'available'};});res.json({data});});
+  router.post('/me/rooms/:id/terminate',async(req,res)=>{const id=uuid.parse(req.params.id);const input=z.object({contractId:uuid}).strict().parse(req.body);const data=await mutate(req,'contract.manage',async(tx,ctx)=>{const room=await tx.room.findFirst({where:{id,tenantId:ctx.tenantId}});if(!room)return fail(404,'Không tìm thấy phòng.');const contract=await tx.contract.findFirst({where:{id:input.contractId,roomId:id,tenantId:ctx.tenantId,...currentLease()}});if(!contract)return fail(409,'Hợp đồng của cư dân này không còn hiệu lực.');await verifyAndLockContractTermination(tx,ctx.member,ctx.tenantId,contract);await tx.contract.update({where:{id:contract.id},data:{status:'terminated'}});await audit(tx,ctx,'room.occupancy.terminated',contract.id);const remaining=await tx.contract.count({where:{roomId:id,...currentLease()}});return {roomId:id,contractId:contract.id,status:remaining>=room.capacity?'full':'available'};});res.json({data});});
   router.get('/me/residents/dashboard',async(req,res)=>{
     const ctx=await context(req);
     const r=await db.resident.findFirst({

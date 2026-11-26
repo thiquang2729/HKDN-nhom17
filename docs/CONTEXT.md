@@ -1,6 +1,6 @@
 # HKDN — Ngữ cảnh nghiệp vụ
 
-**Cập nhật:** 2026-11-11. [Phạm vi hiện hành](REQUIREMENTS.md).
+**Cập nhật:** 2026-11-26. [Phạm vi hiện hành](REQUIREMENTS.md).
 
 ## Mô hình hiện tại
 
@@ -29,10 +29,10 @@ Chỉ có `admin`, `manager`, `resident` theo [ROLES.md](ROLES.md). Admin toàn 
 
 ## Mô hình kỹ thuật
 
-property_settings singleton, users.role và app.actor_id là nền tảng của mô hình một cơ sở. SQL/Prisma ở database/internal; HTTP /api/v1 theo .spec/api/openapi.yaml. Backend xác minh session, đọc role/status mới từ database và không nhận tenant/role tùy ý từ client.
+property_settings singleton, users.role và app.actor_id là nền tảng của mô hình một cơ sở. SQL/Prisma ở database/internal; HTTP /api/v1 theo .spec/api/openapi.yaml. Backend xác minh session, đọc role/status mới từ database (chỉ chấp nhận `admin`/`landlord`, `manager`, `resident`) và không nhận tenant/role tùy ý từ client; trên Frontend, `AdminLayout` và toàn bộ API client dùng chung một cơ chế chọn cơ sở (`tenant-context.ts`).
 
-## Toàn vẹn tiền
+## Toàn vẹn tiền & quyết toán
 
-current_total_vnd là nghĩa vụ mới của hóa đơn. prior_debt_display_vnd chỉ hiển thị tham chiếu, không tạo thêm gốc phải thu. Payments cash/bank_manual được phân bổ về hóa đơn gốc; tiền thừa chờ admin, tiền cọc thuộc hợp đồng. Hóa đơn, receipt, ledger và audit giữ lịch sử theo ràng buộc.
+current_total_vnd là nghĩa vụ mới của hóa đơn (tính theo ngày thực tế cho hợp đồng lẻ kỳ; điện/nước bậc thang tách dòng theo từng bậc với bậc cuối không giới hạn trên; dịch vụ định kỳ chỉ tính đúng danh mục và số lượng đã đăng ký trên `ContractService`, dịch vụ `per_room` chia đều giữa các hợp đồng đăng ký cùng phòng). prior_debt_display_vnd chỉ hiển thị tham chiếu, không tạo thêm gốc phải thu. Payments cash/bank_manual bắt buộc `If-Match` + `idempotencyKey` (kiểm tra trùng cả `externalReference`), được phân bổ về hóa đơn gốc; tiền thừa chờ admin xử lý, tiền cọc thuộc hợp đồng. Sổ quỹ append-only: khi hủy ticket hoặc điều chỉnh chi phí sửa chữa `expense`, hệ thống tự sinh bút toán bù trừ ngược chiều gắn `adjustedFromId`. Báo cáo tháng cắt ngày theo múi giờ `Asia/Ho_Chi_Minh` và truy vết gốc tiền cọc qua `adjustedFromId`. Khi chấm dứt/quyết toán hợp đồng, bắt buộc công nợ hóa đơn bằng `0`, phụ thu sửa chữa chưa lập hóa đơn bằng `0` và đã chốt đủ chỉ số điện/nước trả phòng (`move_out`) kèm ảnh.
 
 Chi tiết theo [cross-layer contract](../.spec/design/08-cross-layer-contract.md).

@@ -312,5 +312,41 @@ describe('reports.domain (FR.07.1.1)', () => {
     expect(octSummary.cashInflowVnd).toBe(0);
     expect(octSummary.cashOutflowVnd).toBe(0);
     expect(octSummary.netCashVnd).toBe(0);
+
+    // Deposit offset entry with generic category traces back to deposit root via adjustedFromId (H13)
+    const depositOffsetSummary = buildFinancialSummary(
+      [],
+      [],
+      [
+        {
+          id: 'dep-in',
+          occurredAt: new Date('2026-10-05T00:00:00Z'),
+          direction: 'in',
+          category: 'Tiền cọc hợp đồng',
+          description: 'Thu tiền đặt cọc P101',
+          amountVnd: 5_000_000,
+          sourceInvoiceId: null,
+          sourcePaymentId: null,
+          sourceTicketId: null,
+          adjustedFromId: null,
+        },
+        {
+          id: 'dep-adj-out',
+          occurredAt: new Date('2026-10-06T00:00:00Z'),
+          direction: 'out',
+          category: 'Điều chỉnh bù trừ',
+          description: 'Hoàn trả khoản nhập nhầm',
+          amountVnd: 5_000_000,
+          sourceInvoiceId: null,
+          sourcePaymentId: null,
+          sourceTicketId: null,
+          adjustedFromId: 'dep-in',
+        },
+      ],
+      { from: '2026-10-01', to: '2026-10-31' },
+    );
+    expect(depositOffsetSummary.depositExcludedVnd).toBe(0);
+    expect(depositOffsetSummary.cashOutflowVnd).toBe(0);
+    expect(depositOffsetSummary.netCashVnd).toBe(0);
   });
 });

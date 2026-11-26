@@ -102,9 +102,27 @@ describe('tickets.domain', () => {
         { mediaKind: 'video', mimeType: 'video/mp4', durationSeconds: 31 },
       ]).ok,
     ).toBe(false);
+
+    // Video missing durationSeconds -> rejected (H16)
+    expect(
+      validateTicketAttachments([
+        { mediaKind: 'video', mimeType: 'video/mp4', durationSeconds: null },
+      ]).ok,
+    ).toBe(false);
+
+    // Spoofed magic bytes in image dataUrl -> rejected (H16)
+    expect(
+      validateTicketAttachments([
+        {
+          mediaKind: 'image',
+          mimeType: 'image/png',
+          dataUrl: 'data:image/png;base64,SGVsbG8gV29ybGQ=',
+        },
+      ]).ok,
+    ).toBe(false);
   });
 
-  it('validates repair cost allocation and protects posted ledger / billed surcharges', () => {
+  it('validates repair cost allocation, signals ledger offset on expense change (H15), and protects billed surcharges', () => {
     // Expense > 0 -> valid
     expect(
       validateCostUpdate({
@@ -116,7 +134,7 @@ describe('tickets.domain', () => {
         nextCostVnd: 250_000,
         hasContract: false,
       }),
-    ).toEqual({ ok: true, nextSurchargeStatus: 'none' });
+    ).toEqual({ ok: true, nextSurchargeStatus: 'none', shouldOffsetExistingLedger: false });
 
     // Surcharge with contract -> unbilled
     expect(
@@ -129,7 +147,7 @@ describe('tickets.domain', () => {
         nextCostVnd: 180_000,
         hasContract: true,
       }),
-    ).toEqual({ ok: true, nextSurchargeStatus: 'unbilled' });
+    ).toEqual({ ok: true, nextSurchargeStatus: 'unbilled', shouldOffsetExistingLedger: false });
 
     // Surcharge without contract -> 409
     expect(
@@ -144,7 +162,7 @@ describe('tickets.domain', () => {
       }),
     ).toMatchObject({ ok: false, status: 409 });
 
-    // Already posted to ledger -> cannot overwrite
+    // Already posted to ledger -> triggers append-only offset (H15)
     expect(
       validateCostUpdate({
         existingAllocation: 'expense',
@@ -155,7 +173,7 @@ describe('tickets.domain', () => {
         nextCostVnd: 300_000,
         hasContract: true,
       }),
-    ).toMatchObject({ ok: false, status: 409 });
+    ).toEqual({ ok: true, nextSurchargeStatus: 'none', shouldOffsetExistingLedger: true });
 
     // Already billed surcharge -> cannot overwrite
     expect(

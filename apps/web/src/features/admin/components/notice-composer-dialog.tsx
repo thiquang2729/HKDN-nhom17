@@ -95,6 +95,7 @@ export function NoticeComposerDialog({
   const [importance, setImportance] = React.useState<NoticeImportance>('normal');
   const [audience, setAudience] = React.useState<NoticeAudience>('all_residents');
   const [selectedResidentIds, setSelectedResidentIds] = React.useState<string[]>([]);
+  const [targetFilter, setTargetFilter] = React.useState('');
   const [residentSearch, setResidentSearch] = React.useState('');
   const [attachments, setAttachments] = React.useState<EvidenceAttachmentValue[]>([]);
   const [attachmentError, setAttachmentError] = React.useState<string | null>(null);
@@ -118,6 +119,7 @@ export function NoticeComposerDialog({
       setBody(editingNotice.body);
       setImportance(editingNotice.importance);
       setAudience(editingNotice.audience);
+      setTargetFilter(editingNotice.targetFilter ?? '');
       setSelectedResidentIds(
         editingNotice.audience === 'selected_residents' ? [...editingNotice.recipientIds] : [],
       );
@@ -138,6 +140,7 @@ export function NoticeComposerDialog({
       setBody('');
       setImportance('normal');
       setAudience('all_residents');
+      setTargetFilter('');
       setSelectedResidentIds([]);
       setAttachments([]);
       setScheduleEnabled(false);
@@ -255,6 +258,19 @@ export function NoticeComposerDialog({
       setErrorMessage('Vui lòng chọn ít nhất một cư dân nhận thông báo.');
       return;
     }
+    const normalizedFilter = targetFilter
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join(', ');
+    if ((audience === 'floor' || audience === 'rooms') && !normalizedFilter) {
+      setErrorMessage(
+        audience === 'floor'
+          ? 'Vui lòng nhập hoặc chọn ít nhất một tầng nhận thông báo.'
+          : 'Vui lòng nhập hoặc chọn ít nhất một mã phòng nhận thông báo.',
+      );
+      return;
+    }
 
     const visibleFrom = scheduleEnabled ? fromDateTimeLocalValue(visibleFromLocal) : null;
     const expiresAt = scheduleEnabled ? fromDateTimeLocalValue(expiresAtLocal) : null;
@@ -286,6 +302,8 @@ export function NoticeComposerDialog({
           body: trimmedBody,
           importance,
           targetScope: audience,
+          targetFilter:
+            audience === 'floor' || audience === 'rooms' ? normalizedFilter : null,
           residentIds: audience === 'selected_residents' ? selectedResidentIds : [],
           attachments,
           changeNote: isRevisingPublished ? changeNote.trim() || undefined : undefined,
@@ -307,6 +325,8 @@ export function NoticeComposerDialog({
         body: trimmedBody,
         importance,
         targetScope: audience,
+        targetFilter:
+          audience === 'floor' || audience === 'rooms' ? normalizedFilter : null,
         residentIds: audience === 'selected_residents' ? selectedResidentIds : [],
         attachments,
         publishImmediately,
@@ -364,7 +384,7 @@ export function NoticeComposerDialog({
           />
         </Field>
 
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-3">
           <Field>
             <FieldLabel>Phạm vi người nhận</FieldLabel>
             <RadioGroup
@@ -372,44 +392,126 @@ export function NoticeComposerDialog({
               onValueChange={(nextValue) => {
                 if (
                   nextValue === 'all_residents' ||
-                  nextValue === 'selected_residents'
+                  nextValue === 'selected_residents' ||
+                  nextValue === 'floor' ||
+                  nextValue === 'rooms'
                 ) {
                   setAudience(nextValue);
                 }
               }}
-              className="grid-cols-2 gap-2"
+              className="grid-cols-2 gap-2 sm:grid-cols-4"
             >
-              <Label
-                htmlFor="audience-all"
-                className={cn(
-                  'flex h-9 cursor-pointer items-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors',
-                  audience === 'all_residents'
-                    ? 'border-primary/40 bg-primary/5 text-foreground'
-                    : 'border-border bg-card text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <RadioGroupItem id="audience-all" value="all_residents" />
-                <span>Tất cả ({residentDirectory.length})</span>
-              </Label>
-
-              <Label
-                htmlFor="audience-selected"
-                className={cn(
-                  'flex h-9 cursor-pointer items-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors',
-                  audience === 'selected_residents'
-                    ? 'border-primary/40 bg-primary/5 text-foreground'
-                    : 'border-border bg-card text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <RadioGroupItem id="audience-selected" value="selected_residents" />
-                <span>
-                  {selectedResidentIds.length > 0
-                    ? `Chọn (${selectedResidentIds.length})`
-                    : 'Chọn cư dân'}
-                </span>
-              </Label>
+              {(
+                [
+                  {
+                    value: 'all_residents',
+                    id: 'audience-all',
+                    label: `Tất cả (${residentDirectory.length})`,
+                  },
+                  {
+                    value: 'selected_residents',
+                    id: 'audience-selected',
+                    label:
+                      selectedResidentIds.length > 0
+                        ? `Chọn (${selectedResidentIds.length})`
+                        : 'Chọn cư dân',
+                  },
+                  {
+                    value: 'floor',
+                    id: 'audience-floor',
+                    label: 'Theo tầng',
+                  },
+                  {
+                    value: 'rooms',
+                    id: 'audience-rooms',
+                    label: 'Theo phòng',
+                  },
+                ] as const
+              ).map((opt) => (
+                <Label
+                  key={opt.value}
+                  htmlFor={opt.id}
+                  className={cn(
+                    'flex h-9 cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-xs font-medium transition-colors',
+                    audience === opt.value
+                      ? 'border-primary/40 bg-primary/5 text-foreground'
+                      : 'border-border bg-card text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <RadioGroupItem id={opt.id} value={opt.value} />
+                  <span className="truncate">{opt.label}</span>
+                </Label>
+              ))}
             </RadioGroup>
           </Field>
+
+          {(audience === 'floor' || audience === 'rooms') && (
+            <Field>
+              <FieldLabel htmlFor="notice-target-filter">
+                {audience === 'floor'
+                  ? 'Các tầng nhận thông báo (ngăn cách bằng dấu phẩy)'
+                  : 'Các mã phòng nhận thông báo (ngăn cách bằng dấu phẩy)'}
+              </FieldLabel>
+              <Input
+                id="notice-target-filter"
+                value={targetFilter}
+                onChange={(e) => setTargetFilter(e.target.value)}
+                placeholder={audience === 'floor' ? 'Ví dụ: 1, 2, 3' : 'Ví dụ: P.101, P.203'}
+                maxLength={500}
+              />
+              {residentDirectory.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {Array.from(
+                    new Set(
+                      audience === 'floor'
+                        ? residentDirectory
+                            .map((r) => {
+                              if (typeof r.floor === 'number') return String(r.floor);
+                              const m = r.floorName.match(/\d+/);
+                              return m?.[0] ?? '';
+                            })
+                            .filter(Boolean)
+                        : residentDirectory
+                            .map((r) => r.roomCode)
+                            .filter((code) => code && code !== 'Chưa gán phòng'),
+                    ),
+                  ).map((tokenValue) => {
+                    const currentTokens = targetFilter
+                      .split(',')
+                      .map((s) => s.trim().toLowerCase())
+                      .filter(Boolean);
+                    const active = currentTokens.includes(tokenValue.toLowerCase());
+                    return (
+                      <button
+                        key={tokenValue}
+                        type="button"
+                        onClick={() => {
+                          const rawList = targetFilter
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean);
+                          const nextList = active
+                            ? rawList.filter(
+                                (s) => s.toLowerCase() !== tokenValue.toLowerCase(),
+                              )
+                            : [...rawList, tokenValue];
+                          setTargetFilter(nextList.join(', '));
+                        }}
+                        className={cn(
+                          'rounded-md border px-2 py-0.5 text-xs transition-colors',
+                          active
+                            ? 'border-primary bg-primary text-primary-foreground'
+                            : 'border-border bg-card text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        {audience === 'floor' ? `Tầng ${tokenValue}` : tokenValue}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </Field>
+          )}
 
           <Field>
             <FieldLabel htmlFor="notice-emergency">Mức độ ưu tiên</FieldLabel>

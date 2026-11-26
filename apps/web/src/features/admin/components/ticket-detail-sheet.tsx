@@ -192,9 +192,7 @@ export function TicketDetailSheet({
   const priorityMeta = TICKET_PRIORITY_META[ticket.priority];
   const isTerminal = ticket.status === 'completed' || ticket.status === 'cancelled';
   const allowedNextStatuses = ALLOWED_OPERATOR_TRANSITIONS[ticket.status];
-  const isCostLocked =
-    (ticket.costAllocation === 'expense' && ticket.costVnd > 0) ||
-    ticket.surchargeStatus === 'billed';
+  const isCostLocked = ticket.surchargeStatus === 'billed';
 
   const handleReloadLatest = async () => {
     if (isReloadingLatest) return;
@@ -360,7 +358,7 @@ export function TicketDetailSheet({
                   <div>
                     <dt className="text-muted-foreground">Chi phí sửa chữa</dt>
                     <dd className="mt-0.5 font-medium text-foreground tabular-nums">
-                      {ticket.costVnd > 0 ? (
+                      {ticket.status !== 'cancelled' && ticket.costVnd > 0 ? (
                         <span className="inline-flex flex-wrap items-center gap-1.5">
                           <span>{formatVnd(ticket.costVnd)}</span>
                           <Badge variant="outline">
@@ -593,7 +591,14 @@ export function TicketDetailSheet({
                         </div>
                         {isCostLocked ? (
                           <FieldDescription>
-                            Chi phí đã hạch toán/lập hóa đơn nên đã khóa chỉnh sửa trực tiếp.
+                            Phụ thu đã đưa vào hóa đơn nên không thể chỉnh sửa trực tiếp.
+                          </FieldDescription>
+                        ) : ticket.costAllocation === 'expense' &&
+                          ticket.costVnd > 0 &&
+                          (costAllocation !== 'expense' ||
+                            Number(costVndInput || 0) !== ticket.costVnd) ? (
+                          <FieldDescription>
+                            Hệ thống sẽ tự động lập bút toán bù trừ (append-only) cho khoản chi cũ trên sổ quỹ.
                           </FieldDescription>
                         ) : costAllocation === 'expense' ? (
                           <FieldDescription>

@@ -48,6 +48,10 @@ export interface ReportCashLedgerInput {
   sourcePaymentId: string | null;
   sourceTicketId: string | null;
   adjustedFromId?: string | null;
+  originalCategory?: string | null;
+  originalDescription?: string | null;
+  originalSourceInvoiceId?: string | null;
+  originalSourceTicketId?: string | null;
 }
 
 export interface ReportMeterReadingInput {
@@ -167,13 +171,51 @@ export function isReportableInvoiceStatus(status: string): boolean {
   return !NON_ACTIVE_INVOICE_STATUSES.has(status);
 }
 
-/**
- * FR.07.1.1: Cọc giữ chỗ / tiền cọc hợp đồng không phải doanh thu thuê thông thường.
- * Nhận diện các bút toán tiền cọc theo danh mục/mô tả để tách khỏi doanh thu vận hành.
- */
-export function isDepositLedgerEntry(entry: Pick<ReportCashLedgerInput, 'category' | 'description' | 'sourceInvoiceId'>): boolean {
-  if (entry.sourceInvoiceId) return false;
-  const hay = `${entry.category} ${entry.description}`.toLowerCase();
+const VN_DATE_FORMATTER = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+export function toReportVietnamDateIso(date: Date): string {
+  return VN_DATE_FORMATTER.format(date);
+}
+
+export function toReportVietnamMonthKey(date: Date): string {
+  return toReportVietnamDateIso(date).slice(0, 7);
+}
+
+function enrichWithLedgerChain(
+  ledgerEntries: readonly ReportCashLedgerInput[],
+): ReportCashLedgerInput[] {
+  const byId = new Map(ledgerEntries.map((e) => [e.id, e]));
+  return ledgerEntries.map((entry) => {
+    if (!entry.adjustedFromId) return entry;
+    if (entry.originalCategory || entry.originalDescription || entry.originalSourceTicketId) {
+      return entry;
+    }
+    let current: ReportCashLedgerInput | undefined = entry;
+    const visited = new Set<string>([entry.id]);
+    while (current?.adjustedFromId && !visited.has(current.adjustedFromId)) {
+      visited.add(current.adjustedFromId);
+      const parent = byId.get(current.adjustedFromId);
+      if (!parent) break;
+      current = parent;
+    }
+    if (!current || current.id === entry.id) return entry;
+    return {
+      ...entry,
+      originalCategory: current.category,
+      originalDescription: current.description,
+      originalSourceInvoiceId: current.sourceInvoiceId,
+      originalSourceTicketId: current.sourceTicketId,
+    };
+  });
+}
+
+function containsDepositKeyword(category?: string | null, description?: string | null): boolean {
+  const hay = `${category ?? ''} ${description ?? ''}`.toLowerCase();
   return (
     hay.includes('tiền cọc') ||
     hay.includes('đặt cọc') ||
@@ -181,6 +223,29 @@ export function isDepositLedgerEntry(entry: Pick<ReportCashLedgerInput, 'categor
     hay.includes('hoàn cọc') ||
     hay.includes('deposit')
   );
+}
+
+/**
+ * FR.07.1.1 & H13: Cọc giữ chỗ / tiền cọc hợp đồng không phải doanh thu thuê thông thường.
+ * Nhận diện cả bút toán bù trừ của phiếu cọc thông qua liên kết gốc (adjustedFromId) để không bị rơi vào chi vận hành.
+ */
+export function isDepositLedgerEntry(
+  entry: Pick<
+    ReportCashLedgerInput,
+    | 'category'
+    | 'description'
+    | 'sourceInvoiceId'
+    | 'adjustedFromId'
+    | 'originalCategory'
+    | 'originalDescription'
+    | 'originalSourceInvoiceId'
+  >,
+): boolean {
+  if (entry.sourceInvoiceId || entry.originalSourceInvoiceId) return false;
+  if (entry.adjustedFromId && (entry.originalCategory || entry.originalDescription)) {
+    return containsDepositKeyword(entry.originalCategory, entry.originalDescription);
+  }
+  return containsDepositKeyword(entry.category, entry.description);
 }
 
 export function formatShortMonthLabel(monthKey: string): string {
@@ -196,13 +261,14 @@ export function extractMonthKeyFromPeriodOrDate(
   if (periodCode && /^\d{4}-\d{2}$/.test(periodCode)) {
     return periodCode;
   }
-  return fallbackDate.toISOString().slice(0, 7);
+  return toReportVietnamMonthKey(fallbackDate);
 }
 
 export function buildContinuousMonthKeys(
   observedKeys: readonly string[],
   referenceDate: Date = new Date(),
   minMonths = 6,
+  maxMonths = 24,
 ): string[] {
   const validKeys = observedKeys
     .filter((k) => /^\d{4}-\d{2}$/.test(k))
@@ -211,7 +277,7 @@ export function buildContinuousMonthKeys(
   const endKey =
     validKeys.length > 0
       ? validKeys[validKeys.length - 1]!
-      : referenceDate.toISOString().slice(0, 7);
+      : toReportVietnamMonthKey(referenceDate);
 
   const [endYearStr, endMonthStr] = endKey.split('-');
   const endYear = Number(endYearStr);
@@ -222,8 +288,17 @@ export function buildContinuousMonthKeys(
     return d.toISOString().slice(0, 7);
   })();
 
-  const startKey =
+  const earliestAllowedKey = (() => {
+    const d = new Date(Date.UTC(endYear, endMonth - 1 - (maxMonths - 1), 1));
+    return d.toISOString().slice(0, 7);
+  })();
+
+  let startKey =
     validKeys.length > 0 && validKeys[0]! < startKeyFromMin ? validKeys[0]! : startKeyFromMin;
+  // H14: Khi dữ liệu vượt 24 tháng, giữ 24 tháng MỚI NHẤT thay vì cắt mất các tháng cuối!
+  if (startKey < earliestAllowedKey) {
+    startKey = earliestAllowedKey;
+  }
 
   const [startYearStr, startMonthStr] = startKey.split('-');
   let cursorYear = Number(startYearStr);
@@ -237,9 +312,8 @@ export function buildContinuousMonthKeys(
       cursorMonth = 1;
       cursorYear += 1;
     }
-    if (keys.length >= 24) break;
   }
-  return keys;
+  return keys.slice(-maxMonths);
 }
 
 export function buildOccupancyReport(rooms: readonly ReportRoomInput[]): OccupancyReportData {
@@ -281,7 +355,7 @@ export function buildFinancialSummary(
   } = {},
 ): FinancialSummaryData {
   const today = options.today ?? new Date();
-  const cutoffIso = options.to ?? today.toISOString().slice(0, 10);
+  const cutoffIso = options.to ?? toReportVietnamDateIso(today);
   const hasDateFilter = Boolean(options.from || options.to);
 
   const reportableInvoices = invoices.filter((inv) => isReportableInvoiceStatus(inv.status));
@@ -326,12 +400,20 @@ export function buildFinancialSummary(
   let cashInflowVnd = 0;
   let cashOutflowVnd = 0;
   let repairExpenseVnd = 0;
-  let depositExcludedVnd = 0;
+  let depositInflowNetVnd = 0;
   let refundedExcessVnd = 0;
 
-  for (const entry of ledgerEntries) {
+  for (const entry of enrichWithLedgerChain(ledgerEntries)) {
+    const isOffset =
+      Boolean(entry.adjustedFromId) || entry.category.toLowerCase().includes('bù trừ');
+
     if (isDepositLedgerEntry(entry)) {
-      depositExcludedVnd += entry.amountVnd;
+      // H13: Chỉ tính phần thu cọc ròng đã loại khỏi doanh thu thuê (không cộng gộp hoàn cọc / bù trừ cọc)
+      if (entry.direction === 'in' && !isOffset) {
+        depositInflowNetVnd += entry.amountVnd;
+      } else if (entry.direction === 'out' && isOffset) {
+        depositInflowNetVnd -= entry.amountVnd;
+      }
       continue;
     }
 
@@ -342,12 +424,12 @@ export function buildFinancialSummary(
       continue;
     }
 
-    const isOffset =
-      Boolean(entry.adjustedFromId) || entry.category.toLowerCase().includes('bù trừ');
-
     if (entry.direction === 'in') {
       if (isOffset) {
         cashOutflowVnd -= entry.amountVnd;
+        if (entry.sourceTicketId || entry.originalSourceTicketId) {
+          repairExpenseVnd -= entry.amountVnd;
+        }
       } else {
         cashInflowVnd += entry.amountVnd;
       }
@@ -366,6 +448,8 @@ export function buildFinancialSummary(
   const netReceivedVnd = Math.max(0, receivedVnd - refundedExcessVnd);
   const safeCashInflowVnd = Math.max(0, cashInflowVnd);
   const safeCashOutflowVnd = Math.max(0, cashOutflowVnd);
+  const safeRepairExpenseVnd = Math.max(0, repairExpenseVnd);
+  const depositExcludedVnd = Math.max(0, depositInflowNetVnd);
 
   const collectionRatePct =
     invoicedVnd > 0
@@ -389,7 +473,7 @@ export function buildFinancialSummary(
     cashOutflowVnd: safeCashOutflowVnd,
     expenseVnd: safeCashOutflowVnd,
     netCashVnd: cashInflowVnd - cashOutflowVnd,
-    repairExpenseVnd,
+    repairExpenseVnd: safeRepairExpenseVnd,
     depositExcludedVnd,
   };
 }
@@ -434,7 +518,8 @@ export function buildBillingReconciliationSeries(
   >();
 
   for (const inv of reportable) {
-    const key = extractMonthKeyFromPeriodOrDate(inv.billingPeriodCode, inv.issuedAt);
+    // H14: Gom nhóm biểu đồ đối soát theo đúng tháng phát hành giờ Việt Nam đồng nhất với bộ lọc KPI
+    const key = toReportVietnamMonthKey(inv.issuedAt);
     const cur = byMonth.get(key) ?? { issuedVnd: 0, collectedVnd: 0, outstandingVnd: 0 };
     cur.issuedVnd += inv.currentTotalVnd;
     cur.collectedVnd += inv.paidVnd;
@@ -462,9 +547,9 @@ export function buildCashFlowSeries(
 ): CashFlowMonthlyPoint[] {
   const byMonth = new Map<string, { inflowVnd: number; outflowVnd: number }>();
 
-  for (const entry of ledgerEntries) {
+  for (const entry of enrichWithLedgerChain(ledgerEntries)) {
     if (isDepositLedgerEntry(entry)) continue;
-    const key = entry.occurredAt.toISOString().slice(0, 7);
+    const key = toReportVietnamMonthKey(entry.occurredAt);
     const cur = byMonth.get(key) ?? { inflowVnd: 0, outflowVnd: 0 };
 
     if (entry.direction === 'out' && entry.sourcePaymentId) {
@@ -617,7 +702,11 @@ export function buildRoomPerformanceBreakdown(
 
 function csvEscape(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return '';
-  const str = String(value);
+  if (typeof value === 'number') return String(value);
+  let str = String(value);
+  if (/^[=+\-@]/.test(str)) {
+    str = `'${str}`;
+  }
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

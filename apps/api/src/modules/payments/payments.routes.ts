@@ -1,6 +1,12 @@
 import { Router } from 'express';
-import { Prisma, type PrismaClient } from '@prisma/client';
-import { fail, iso, type PortalContextHelpers } from '../../portal/context.js';
+import { Prisma } from '@prisma/client';
+import {
+  fail,
+  iso,
+  permissions,
+  type PortalContextHelpers,
+  type Tx,
+} from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
 import { buildInvoiceEtag } from '../billing/billing.domain.js';
 import { allocatePayment } from './payments.domain.js';
@@ -9,12 +15,25 @@ import {
   resolveExcessSchema,
 } from './payments.schemas.js';
 
-// Public interface for Person A Settlement (A6)
+export interface OutstandingDebtActor {
+  role: string;
+  status?: string;
+}
+
+// Public interface for Person A Settlement (A6) — accepts PrismaClient or Tx and enforces actor check (H18)
 export async function getContractOutstandingDebt(
-  db: PrismaClient,
+  db: Pick<Tx, 'invoice'>,
+  actor: OutstandingDebtActor,
   tenantId: string,
   contractId: string,
 ) {
+  if (
+    (actor.status && actor.status !== 'active') ||
+    !permissions(actor.role).includes('debts.read')
+  ) {
+    return fail(403, 'Bạn không có quyền truy vấn công nợ hợp đồng.');
+  }
+
   const unpaidInvoices = await db.invoice.findMany({
     where: {
       tenantId,
@@ -44,10 +63,11 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
   router.post('/me/invoices/:id/payments', async (req, res) => {
     const invoiceId = uuid.parse(req.params.id);
     const input = recordPaymentSchema.parse(req.body);
+    const normalizedExternalRef = input.externalReference?.trim() || null;
     const ifMatch = req.get('if-match')?.trim();
 
     const data = await mutate(req, 'payments.manage', async (tx, ctx) => {
-      // Idempotency check (FR.02.4.1: same key + same payload replays; different payload -> 409)
+      // Idempotency check (H10 & FR.02.4.1: compare full payload; same key + different payload -> 409)
       const existingPayment = await tx.payment.findUnique({
         where: {
           tenantId_idempotencyKey: {
@@ -60,7 +80,10 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
         const samePayload =
           existingPayment.invoiceId === invoiceId &&
           Number(existingPayment.amountVnd) === input.amountVnd &&
-          existingPayment.channel === input.channel;
+          existingPayment.channel === input.channel &&
+          (existingPayment.externalReference ?? null) === normalizedExternalRef &&
+          existingPayment.evidenceCode === input.evidenceCode &&
+          existingPayment.reason === input.reason;
         if (!samePayload) {
           return fail(
             409,
@@ -82,20 +105,41 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
         };
       }
 
+      if (normalizedExternalRef) {
+        const duplicateRef = await tx.payment.findFirst({
+          where: {
+            tenantId: ctx.tenantId,
+            externalReference: normalizedExternalRef,
+          },
+          select: { id: true },
+        });
+        if (duplicateRef) {
+          return fail(
+            409,
+            `Mã giao dịch tham chiếu "${normalizedExternalRef}" đã được ghi nhận trước đó, không thể ghi thu trùng.`,
+          );
+        }
+      }
+
       const invoice = await tx.invoice.findFirst({
         where: { id: invoiceId, tenantId: ctx.tenantId },
         include: { room: true },
       });
       if (!invoice) return fail(404, 'Không tìm thấy hóa đơn.');
-      if (invoice.status === 'void') {
-        return fail(409, 'Hóa đơn đã bị hủy, không thể ghi nhận thanh toán.');
+      if (invoice.status === 'void' || invoice.status === 'draft') {
+        return fail(
+          409,
+          invoice.status === 'void'
+            ? 'Hóa đơn đã bị hủy, không thể ghi nhận thanh toán.'
+            : 'Hóa đơn đang ở trạng thái nháp, chưa được phép thu tiền.',
+        );
       }
 
       const currentEtag = buildInvoiceEtag(invoice);
-      if (ifMatch && ifMatch !== '*' && ifMatch !== currentEtag) {
+      if (!ifMatch || ifMatch === '*' || ifMatch !== currentEtag) {
         return fail(
           412,
-          'Hóa đơn đã được cập nhật bởi thao tác khác. Vui lòng tải lại trước khi thu tiền.',
+          'Yêu cầu thu tiền bắt buộc có If-Match khớp phiên bản hóa đơn hiện tại. Vui lòng tải lại trước khi thu tiền.',
         );
       }
       if (invoice.version !== input.expectedVersion) {
@@ -124,7 +168,7 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
           excessVnd: new Prisma.Decimal(allocation.excessVnd),
           receivedAt,
           reason: input.reason,
-          externalReference: input.externalReference ?? null,
+          externalReference: normalizedExternalRef,
           evidenceCode: input.evidenceCode,
           evidenceFileName: input.evidenceFileName ?? null,
           evidenceDataUrl: input.evidenceDataUrl ?? null,

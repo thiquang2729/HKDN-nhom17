@@ -123,7 +123,7 @@ export function InvoiceBatchDialog({
         contractCode: item.contractCode,
         electricityConsumption: item.electricityConsumption,
         waterConsumption: item.waterConsumption,
-        estimatedTotalVnd: item.estimatedTotalVnd,
+        estimatedTotalVnd: item.estimatedTotalVnd ?? null,
       }))
     : (samplePreflight?.eligibleRooms ?? []).map((item) => ({
         key: item.contract.roomCode,
@@ -132,7 +132,7 @@ export function InvoiceBatchDialog({
         contractCode: item.contract.contractCode,
         electricityConsumption: item.electricityReading.consumption,
         waterConsumption: item.waterReading.consumption,
-        estimatedTotalVnd: item.estimatedTotalVnd,
+        estimatedTotalVnd: item.estimatedTotalVnd as number | null,
       }));
 
   const pendingRows = liveMode
@@ -155,7 +155,7 @@ export function InvoiceBatchDialog({
 
   const selectedEligibleItems = eligibleRows.filter((item) => selectedKeys.includes(item.key));
   const selectedTotalVnd = selectedEligibleItems.reduce(
-    (sum, item) => sum + item.estimatedTotalVnd,
+    (sum, item) => sum + (item.estimatedTotalVnd ?? 0),
     0,
   );
   const tariffsBlocked = liveMode && apiPreflight !== null && !apiPreflight.tariffsReady;
@@ -288,7 +288,16 @@ export function InvoiceBatchDialog({
                 {apiPreflight.missingTariffs
                   .map((u) => (u === 'electricity' ? 'Điện' : 'Nước'))
                   .join(', ')}
-                . Vui lòng cấu hình tại mục Cài đặt biểu giá trước khi phát hành.
+                .{' '}
+                <Link
+                  to="/admin/settings?tab=pricing"
+                  onClick={() => onOpenChange(false)}
+                  className="underline underline-offset-4"
+                >
+                  {role === 'admin'
+                    ? 'Cấu hình biểu giá ngay'
+                    : 'Xem biểu giá hiện hành & liên hệ Admin bổ sung'}
+                </Link>
               </FieldError>
             )}
 
@@ -345,9 +354,11 @@ export function InvoiceBatchDialog({
                                 </FieldDescription>
                               </FieldContent>
                             </div>
-                            <div className="shrink-0 text-right text-sm font-semibold text-foreground tabular-nums">
-                              {formatVnd(item.estimatedTotalVnd)}
-                            </div>
+                            {role === 'admin' && item.estimatedTotalVnd !== null && (
+                              <div className="shrink-0 text-right text-sm font-semibold text-foreground tabular-nums">
+                                {formatVnd(item.estimatedTotalVnd)}
+                              </div>
+                            )}
                           </Field>
                         );
                       })}

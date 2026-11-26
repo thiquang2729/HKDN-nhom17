@@ -202,9 +202,11 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
         path: '/admin/settings',
         screenCode: 'A01 / B05',
         icon: Settings,
-        roles: ['admin'],
+        roles: ['admin', 'manager'],
         summary:
           'Cấu hình một tòa nhà hoặc dãy trọ duy nhất (tên, địa chỉ, múi giờ, ngày chốt kỳ, hạn thanh toán, danh sách tầng) và quản trị biểu giá điện/nước, dịch vụ theo thời hiệu.',
+        managerConstraint:
+          'Theo FR.09.3.1 & docs/ROLES.md, manager được xem thông tin cơ sở và biểu giá/dịch vụ hiện hành để vận hành hóa đơn, hợp đồng; chỉ admin được thay đổi cấu hình.',
       },
     ],
   },

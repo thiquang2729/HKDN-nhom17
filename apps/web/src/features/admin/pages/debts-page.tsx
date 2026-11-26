@@ -69,14 +69,17 @@ import {
 import {
   fetchInvoiceByIdApi,
   mapApiInvoiceToUi,
+  resolvePaymentExcessApi,
 } from '@/features/admin/lib/billing-api';
 import {
   fetchDebtsApi,
+  fetchPaymentExceptionsApi,
   formatReminderDateTime,
   mapApiDebtToInvoiceItem,
   sendDebtRemindersApi,
   type ApiDebtItem,
   type ApiDebtSummary,
+  type ApiPaymentExceptionItem,
   type DebtReminderChannel,
 } from '@/features/admin/lib/debts-api';
 import { formatVnd } from '@/features/admin/lib/format';
@@ -103,6 +106,9 @@ export function DebtsPage() {
 
   const [apiDebts, setApiDebts] = React.useState<ApiDebtItem[]>([]);
   const [apiSummary, setApiSummary] = React.useState<ApiDebtSummary | null>(null);
+  const [pendingExceptions, setPendingExceptions] = React.useState<ApiPaymentExceptionItem[]>([]);
+  const [excessNoteMap, setExcessNoteMap] = React.useState<Record<string, string>>({});
+  const [resolvingPaymentId, setResolvingPaymentId] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(liveMode);
 
   const [filter, setFilter] = React.useState<DebtFilter>('all');
@@ -125,9 +131,15 @@ export function DebtsPage() {
     if (!liveMode) return;
     setLoading(true);
     try {
-      const res = await fetchDebtsApi();
+      const [res, exceptionsRes] = await Promise.all([
+        fetchDebtsApi(),
+        role === 'admin'
+          ? fetchPaymentExceptionsApi('false').catch(() => null)
+          : Promise.resolve(null),
+      ]);
       setApiDebts(res.items);
       setApiSummary(res.summary);
+      setPendingExceptions(exceptionsRes?.items ?? []);
     } catch (err) {
       toast.add({
         type: 'error',
@@ -138,7 +150,7 @@ export function DebtsPage() {
     } finally {
       setLoading(false);
     }
-  }, [liveMode]);
+  }, [liveMode, role]);
 
   React.useEffect(() => {
     void loadLiveDebts();
@@ -774,6 +786,96 @@ export function DebtsPage() {
           )}
         </CardContent>
       </Card>
+
+      {liveMode && role === 'admin' && pendingExceptions.length > 0 && (
+        <Card className="gap-0 border-[var(--status-attention)]/40 py-0 shadow-none">
+          <CardHeader className="border-b border-border px-5 py-4">
+            <CardTitle className="text-base">
+              Khoản thu thừa chờ xử lý ({pendingExceptions.length})
+            </CardTitle>
+            <CardDescription>
+              Các giao dịch có tiền thực thu lớn hơn công nợ hóa đơn gốc, chờ Admin hoàn trả hoặc đối soát kèm ghi chú.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="divide-y divide-border p-0">
+            {pendingExceptions.map((exc) => {
+              const noteVal = excessNoteMap[exc.paymentId] ?? '';
+              const isResolving = resolvingPaymentId === exc.paymentId;
+              return (
+                <div
+                  key={exc.paymentId}
+                  className="flex flex-col gap-3 px-5 py-3.5 lg:flex-row lg:items-center lg:justify-between"
+                >
+                  <div className="space-y-0.5 text-sm">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void openLiveInvoiceDetail(exc.invoiceId)}
+                        className="font-mono text-xs font-semibold text-primary hover:underline"
+                      >
+                        {exc.invoiceNumber}
+                      </button>
+                      <span className="font-medium text-foreground">{exc.roomCode}</span>
+                      <span className="text-muted-foreground">· {exc.primaryPayer}</span>
+                    </div>
+                    <div className="text-xs text-muted-foreground tabular-nums">
+                      Thực thu {formatVnd(exc.amountVnd)} · Đã gạch nợ {formatVnd(exc.allocatedVnd)} ·{' '}
+                      <strong className="text-[var(--status-attention)]">
+                        Thừa {formatVnd(exc.excessVnd)}
+                      </strong>{' '}
+                      · Chứng từ {exc.evidenceCode}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input
+                      aria-label={`Ghi chú xử lý tiền thừa ${exc.invoiceNumber}`}
+                      placeholder="Nhập ghi chú hoàn tiền (tối thiểu 3 ký tự)"
+                      value={noteVal}
+                      onChange={(e) =>
+                        setExcessNoteMap((prev) => ({
+                          ...prev,
+                          [exc.paymentId]: e.target.value,
+                        }))
+                      }
+                      className="h-8 w-64 text-xs"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      isDisabled={isResolving || noteVal.trim().length < 3}
+                      onClick={async () => {
+                        setResolvingPaymentId(exc.paymentId);
+                        try {
+                          await resolvePaymentExcessApi(exc.paymentId, noteVal.trim());
+                          toast.add({
+                            type: 'success',
+                            title: 'Đã xử lý khoản thu thừa',
+                            description: `Đã hoàn & khóa ngoại lệ thu thừa cho ${exc.invoiceNumber}.`,
+                          });
+                          await loadLiveDebts();
+                        } catch (err) {
+                          toast.add({
+                            type: 'error',
+                            title: 'Không thể xử lý tiền thừa',
+                            description:
+                              err instanceof Error ? err.message : 'Vui lòng thử lại.',
+                          });
+                        } finally {
+                          setResolvingPaymentId(null);
+                        }
+                      }}
+                    >
+                      {isResolving && <Spinner data-icon="inline-start" aria-hidden="true" />}
+                      Xác nhận hoàn thừa
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </CardContent>
+        </Card>
+      )}
 
       <InvoiceDetailSheet
         invoice={detailInvoice}

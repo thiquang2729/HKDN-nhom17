@@ -153,7 +153,11 @@ export function NoticeDetailSheet({
                     <span className="font-medium text-foreground tabular-nums">
                       {notice.audience === 'all_residents'
                         ? `Toàn bộ cư dân (${totalRecipients})`
-                        : `${totalRecipients} cư dân được chọn`}
+                        : notice.audience === 'floor'
+                          ? `Tầng ${notice.targetFilter || '—'} (${totalRecipients} cư dân)`
+                          : notice.audience === 'rooms'
+                            ? `Phòng ${notice.targetFilter || '—'} (${totalRecipients} cư dân)`
+                            : `${totalRecipients} cư dân được chọn`}
                     </span>
                   </div>
                   {(notice.visibleFromLabel || notice.expiresAtLabel) && (

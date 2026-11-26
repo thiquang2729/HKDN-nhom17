@@ -1,5 +1,10 @@
 import { Router } from 'express';
-import { currentLease, fail, type PortalContextHelpers } from '../../portal/context.js';
+import {
+  currentLease,
+  fail,
+  toVietnamDateIso,
+  type PortalContextHelpers,
+} from '../../portal/context.js';
 import {
   buildBillingReconciliationSeries,
   buildCashFlowSeries,
@@ -23,7 +28,7 @@ import {
 } from './reports.schemas.js';
 
 function isWithinDateRange(date: Date, from?: string, to?: string): boolean {
-  const isoDay = date.toISOString().slice(0, 10);
+  const isoDay = toVietnamDateIso(date);
   if (from && isoDay < from) return false;
   if (to && isoDay > to) return false;
   return true;
@@ -37,50 +42,75 @@ export function createReportsRouter(portal: PortalContextHelpers): Router {
     tenantId: string,
     filters: ReportFilterQuery,
   ): Promise<MonthlyManagementReport> {
-    const [organization, rawRooms, rawInvoices, rawPayments, rawLedgerEntries, rawMeterReadings] =
-      await Promise.all([
-        db.organization.findUnique({
-          where: { id: tenantId },
-          select: { id: true, name: true, address: true },
-        }),
-        db.room.findMany({
-          where: { tenantId, operationalStatus: { not: 'inactive' } },
-          include: {
-            contracts: {
-              where: currentLease(),
-              select: { id: true },
-            },
+    // H14: Tính lấp đầy theo khoảng ngày [from, to] khi có bộ lọc thời gian thay vì luôn lấy hôm nay
+    const hasDateWindow = Boolean(filters.from || filters.to);
+    const windowStartIso = filters.from ?? filters.to!;
+    const windowEndIso = filters.to ?? filters.from!;
+    const roomContractFilter = hasDateWindow
+      ? {
+          status: { in: ['active', 'expiring', 'expired', 'settling', 'terminated'] },
+          startsOn: { lte: new Date(`${windowEndIso}T00:00:00Z`) },
+          endsOn: { gt: new Date(`${windowStartIso}T00:00:00Z`) },
+        }
+      : currentLease();
+
+    const [
+      organization,
+      rawRooms,
+      rawInvoices,
+      rawPayments,
+      rawLedgerEntries,
+      rawMeterReadings,
+      rawTickets,
+    ] = await Promise.all([
+      db.organization.findUnique({
+        where: { id: tenantId },
+        select: { id: true, name: true, address: true },
+      }),
+      db.room.findMany({
+        where: { tenantId, operationalStatus: { not: 'inactive' } },
+        include: {
+          contracts: {
+            where: roomContractFilter,
+            select: { id: true },
           },
-          orderBy: [{ floor: 'asc' }, { code: 'asc' }],
-        }),
-        db.invoice.findMany({
-          where: { tenantId },
-          include: {
-            billingPeriod: { select: { code: true } },
-            room: { select: { id: true, code: true, floor: true } },
-            lines: { select: { kind: true, amountVnd: true } },
-          },
-          orderBy: { issuedAt: 'asc' },
-        }),
-        db.payment.findMany({
-          where: { tenantId },
-          include: {
-            invoice: { select: { id: true, roomId: true, status: true } },
-          },
-          orderBy: { receivedAt: 'asc' },
-        }),
-        db.cashLedgerEntry.findMany({
-          where: { tenantId },
-          orderBy: { occurredAt: 'asc' },
-        }),
-        db.meterReading.findMany({
-          where: { tenantId },
-          include: {
-            billingPeriod: { select: { code: true } },
-          },
-          orderBy: { readAt: 'asc' },
-        }),
-      ]);
+        },
+        orderBy: [{ floor: 'asc' }, { code: 'asc' }],
+      }),
+      db.invoice.findMany({
+        where: { tenantId },
+        include: {
+          billingPeriod: { select: { code: true } },
+          room: { select: { id: true, code: true, floor: true } },
+          lines: { select: { kind: true, amountVnd: true } },
+        },
+        orderBy: { issuedAt: 'asc' },
+      }),
+      db.payment.findMany({
+        where: { tenantId },
+        include: {
+          invoice: { select: { id: true, roomId: true, status: true } },
+        },
+        orderBy: { receivedAt: 'asc' },
+      }),
+      db.cashLedgerEntry.findMany({
+        where: { tenantId },
+        orderBy: { occurredAt: 'asc' },
+      }),
+      db.meterReading.findMany({
+        where: { tenantId },
+        include: {
+          billingPeriod: { select: { code: true } },
+        },
+        orderBy: { readAt: 'asc' },
+      }),
+      db.ticket
+        ? db.ticket.findMany({
+            where: { tenantId },
+            select: { id: true, roomId: true },
+          })
+        : Promise.resolve([]),
+    ]);
 
     const allRoomInputs: ReportRoomInput[] = rawRooms.map((r) => ({
       id: r.id,
@@ -116,7 +146,7 @@ export function createReportsRouter(portal: PortalContextHelpers): Router {
     const paidAsOfCutoffByInvoice = new Map<string, number>();
     if (filters.to) {
       for (const p of rawPayments) {
-        const receivedIso = p.receivedAt.toISOString().slice(0, 10);
+        const receivedIso = toVietnamDateIso(p.receivedAt);
         if (receivedIso <= filters.to) {
           paidAsOfCutoffByInvoice.set(
             p.invoiceId,
@@ -180,25 +210,43 @@ export function createReportsRouter(portal: PortalContextHelpers): Router {
     });
 
     const invoiceRoomById = new Map<string, string>(allInvoices.map((inv) => [inv.id, inv.roomId]));
+    const ticketRoomById = new Map<string, string>(rawTickets.map((t) => [t.id, t.roomId]));
+    const rawLedgerById = new Map(rawLedgerEntries.map((entry) => [entry.id, entry]));
 
-    const allLedger: ReportCashLedgerInput[] = rawLedgerEntries.map((entry) => ({
-      id: entry.id,
-      occurredAt: entry.occurredAt,
-      direction: entry.direction,
-      category: entry.category,
-      description: entry.description,
-      amountVnd: Number(entry.amountVnd),
-      sourceInvoiceId: entry.sourceInvoiceId,
-      sourcePaymentId: entry.sourcePaymentId,
-      sourceTicketId: entry.sourceTicketId,
-      adjustedFromId: entry.adjustedFromId ?? null,
-    }));
+    const allLedger: ReportCashLedgerInput[] = rawLedgerEntries.map((entry) => {
+      const original = entry.adjustedFromId ? rawLedgerById.get(entry.adjustedFromId) : undefined;
+      return {
+        id: entry.id,
+        occurredAt: entry.occurredAt,
+        direction: entry.direction,
+        category: entry.category,
+        description: entry.description,
+        amountVnd: Number(entry.amountVnd),
+        sourceInvoiceId: entry.sourceInvoiceId,
+        sourcePaymentId: entry.sourcePaymentId,
+        sourceTicketId: entry.sourceTicketId,
+        adjustedFromId: entry.adjustedFromId ?? null,
+        originalCategory: original?.category ?? null,
+        originalDescription: original?.description ?? null,
+        originalSourceInvoiceId: original?.sourceInvoiceId ?? null,
+        originalSourceTicketId: original?.sourceTicketId ?? null,
+      };
+    });
 
+    // H14: Khi lọc theo Tầng / Phòng, giữ cả bút toán chi phí sửa chữa (sourceTicketId) và dòng bù trừ tương ứng
     const roomScopedLedger = hasRoomScope
       ? allLedger.filter((entry) => {
-          if (!entry.sourceInvoiceId) return false;
-          const roomId = invoiceRoomById.get(entry.sourceInvoiceId);
-          return roomId ? scopedRoomIds.has(roomId) : false;
+          const invId = entry.sourceInvoiceId ?? entry.originalSourceInvoiceId;
+          if (invId) {
+            const roomId = invoiceRoomById.get(invId);
+            return roomId ? scopedRoomIds.has(roomId) : false;
+          }
+          const tktId = entry.sourceTicketId ?? entry.originalSourceTicketId;
+          if (tktId) {
+            const roomId = ticketRoomById.get(tktId);
+            return roomId ? scopedRoomIds.has(roomId) : false;
+          }
+          return false;
         })
       : allLedger;
 

@@ -116,8 +116,8 @@ export function createCashLedgerRouter(portal: PortalContextHelpers): Router {
       query.direction && query.direction !== 'all'
         ? normalizeDirection(query.direction)
         : null;
-    const fromTime = query.from ? new Date(`${query.from}T00:00:00.000Z`).getTime() : null;
-    const toTime = query.to ? new Date(`${query.to}T23:59:59.999Z`).getTime() : null;
+    const fromTime = query.from ? new Date(`${query.from}T00:00:00.000+07:00`).getTime() : null;
+    const toTime = query.to ? new Date(`${query.to}T23:59:59.999+07:00`).getTime() : null;
     const searchLower = query.search?.trim().toLowerCase() || '';
 
     const filtered = allEntries.filter((entry) => {

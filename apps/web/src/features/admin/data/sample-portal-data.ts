@@ -1415,13 +1415,14 @@ export const INITIAL_PROPERTY_SETTINGS: PropertySettingsSampleItem = {
 };
 
 export type NoticeImportance = 'normal' | 'emergency';
-export type NoticeAudience = 'all_residents' | 'selected_residents';
+export type NoticeAudience = 'all_residents' | 'selected_residents' | 'floor' | 'rooms';
 export type NoticeStatus = 'draft' | 'published' | 'withdrawn';
 
 export interface NoticeResidentDirectoryItem {
   id: string;
   roomCode: string;
   fullName: string;
+  floor?: number | null | undefined;
   floorName: string;
 }
 
@@ -1457,6 +1458,7 @@ export interface NoticeSampleItem {
   body: string;
   importance: NoticeImportance;
   audience: NoticeAudience;
+  targetFilter?: string | null | undefined;
   status: NoticeStatus;
   version: number;
   authorName: string;

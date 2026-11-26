@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { uuid } from '../../portal/validation.js';
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày phải có định dạng YYYY-MM-DD.');
 
@@ -77,3 +78,22 @@ export const updateServiceRateSchema = z
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, 'Cần ít nhất một trường để cập nhật.');
+
+export const contractServiceItemInputSchema = z
+  .object({
+    serviceId: uuid,
+    quantity: z.number().int().min(1, 'Số lượng dịch vụ tối thiểu là 1.').max(100),
+  })
+  .strict();
+
+export const replaceContractServicesSchema = z
+  .object({
+    items: z
+      .array(contractServiceItemInputSchema)
+      .max(50)
+      .refine(
+        (items) => new Set(items.map((i) => i.serviceId)).size === items.length,
+        'Không được chọn trùng cùng một dịch vụ trên hợp đồng.',
+      ),
+  })
+  .strict();

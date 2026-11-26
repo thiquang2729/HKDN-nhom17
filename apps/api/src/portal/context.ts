@@ -38,10 +38,35 @@ export const currentLease = () => ({
 
 export const iso = (d: Date | null | undefined) => d?.toISOString().slice(0, 10) ?? null;
 
+export const toVietnamDateIso = (d: Date = new Date()): string =>
+  new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
+
+export const toVietnamMonthKey = (d: Date = new Date()): string =>
+  toVietnamDateIso(d).slice(0, 7);
+
+export const isAdminRole = (role: string | null | undefined): boolean =>
+  role === 'admin' || role === 'landlord';
+
+export const normalizeProductRole = (
+  role: string | null | undefined,
+): 'admin' | 'manager' | 'resident' | null => {
+  if (role === 'admin' || role === 'landlord') return 'admin';
+  if (role === 'manager') return 'manager';
+  if (role === 'resident') return 'resident';
+  return null;
+};
+
 export function permissions(role: string): string[] {
+  const normalized = normalizeProductRole(role);
+  if (!normalized) return [];
   return [
-    ...(['landlord', 'manager', 'resident'].includes(role) ? ['organization.read'] : []),
-    ...(['landlord', 'manager'].includes(role)
+    'organization.read',
+    ...(normalized === 'admin' || normalized === 'manager'
       ? [
           'room.manage',
           'membership.read',
@@ -64,19 +89,21 @@ export function permissions(role: string): string[] {
           'settings.read',
         ]
       : []),
-    ...(role === 'landlord'
+    ...(normalized === 'admin'
       ? [
           'membership.manage',
           'contract.manage',
           'settings.manage',
           // Person B — Admin-only permissions (docs/ROLES.md)
           'pricing.manage',
+          'billing.void',
+          'billing.periods.manage',
           'payments.excess.resolve',
           'ledger.manage',
           'reports.read',
         ]
       : []),
-    ...(role === 'resident'
+    ...(normalized === 'resident'
       ? [
           'resident.invoices.read',
           'resident.tickets.manage',

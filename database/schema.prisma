@@ -34,6 +34,7 @@ model Organization {
   residents Resident[]
   tariffPlans TariffPlan[]
   services ServiceItem[]
+  contractServices ContractService[]
   billingPeriods BillingPeriod[]
   meterReadings MeterReading[]
   invoices Invoice[]
@@ -119,6 +120,7 @@ model Contract {
   meterReadings MeterReading[]
   invoices Invoice[]
   tickets Ticket[]
+  services ContractService[]
   @@unique([id,tenantId])
   @@index([roomId,status])
   @@index([residentId,status])
@@ -200,7 +202,25 @@ model ServiceItem {
   createdAt DateTime @default(now())
   tenant Organization @relation(fields:[tenantId], references:[id])
   rates ServiceRate[]
+  contractServices ContractService[]
   @@unique([tenantId, code])
+  @@unique([id, tenantId])
+}
+
+model ContractService {
+  id String @id @default(uuid()) @db.Char(36)
+  tenantId String @db.Char(36)
+  contractId String @db.Char(36)
+  serviceId String @db.Char(36)
+  quantity Int @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  tenant Organization @relation(fields:[tenantId], references:[id], onDelete: Cascade)
+  contract Contract @relation(fields:[contractId, tenantId], references:[id, tenantId], onDelete: Cascade)
+  service ServiceItem @relation(fields:[serviceId, tenantId], references:[id, tenantId], onDelete: Cascade)
+  @@unique([contractId, serviceId])
+  @@index([tenantId, contractId])
+  @@index([tenantId, serviceId])
 }
 
 model ServiceRate {
@@ -252,8 +272,11 @@ model MeterReading {
   lockedForBilling Boolean @default(false)
   actorId String @db.Char(36)
   actorName String @db.VarChar(120)
+  updatedById String? @db.Char(36)
+  updatedByName String? @db.VarChar(120)
   auditNote String? @db.VarChar(500)
   createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
   tenant Organization @relation(fields:[tenantId], references:[id])
   room Room @relation(fields:[roomId, tenantId], references:[id, tenantId])
   billingPeriod BillingPeriod? @relation(fields:[billingPeriodId, tenantId], references:[id, tenantId])
@@ -342,6 +365,7 @@ model Payment {
   tenant Organization @relation(fields:[tenantId], references:[id])
   invoice Invoice @relation(fields:[invoiceId, tenantId], references:[id, tenantId])
   @@unique([tenantId, idempotencyKey])
+  @@unique([tenantId, externalReference])
   @@index([tenantId, invoiceId, receivedAt])
 }
 
@@ -379,11 +403,14 @@ model CashLedgerEntry {
   sourceInvoiceId String? @db.Char(36)
   sourcePaymentId String? @db.Char(36)
   sourceTicketId String? @db.Char(36)
+  sourceTicketSeq Int?
   adjustedFromId String? @db.Char(36)
   idempotencyKey String? @db.VarChar(128)
   createdAt DateTime @default(now())
   tenant Organization @relation(fields:[tenantId], references:[id])
   @@unique([tenantId, idempotencyKey])
+  @@unique([tenantId, sourcePaymentId, direction])
+  @@unique([tenantId, sourceTicketId, sourceTicketSeq])
   @@index([tenantId, occurredAt])
   @@index([tenantId, direction, occurredAt])
   @@index([tenantId, adjustedFromId])

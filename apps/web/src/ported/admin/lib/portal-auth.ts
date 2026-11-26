@@ -6,7 +6,7 @@ export type PortalUser = SessionUser & {
   avatarDataUrl?: string | null;
 };
 export type SessionAccess = { kind: 'allowed' | 'pending' | 'denied'; user: PortalUser } | { kind: 'invalid' };
-const roles = new Set(['landlord', 'manager', 'staff', 'accountant', 'technician', 'security']);
+const roles = new Set(['admin', 'landlord', 'manager']);
 
 export function handoffBlocked(value: string | null, now: number): boolean {
   return value === 'blocked' || (value !== null && now - Number(value) < 30000);

@@ -4,6 +4,8 @@ import type {
   ManualPaymentRecord,
   PaymentChannel,
 } from '@/features/admin/data/sample-portal-data';
+import { formatVnd } from './format';
+import { resolveAdminTenantId } from './tenant-context';
 
 const API = '/api/v1';
 
@@ -96,10 +98,12 @@ export interface ApiInvoicePreflight {
     roomId: string;
     roomCode: string;
     primaryPayer: string;
-    rentAmountVnd: number;
+    rentAmountVnd?: number;
     electricityConsumption: number;
     waterConsumption: number;
-    estimatedTotalVnd: number;
+    unbilledSurchargeVnd?: number;
+    unbilledSurchargeCount?: number;
+    estimatedTotalVnd?: number;
   }>;
   pendingMeter: Array<{
     contractId: string;
@@ -166,27 +170,7 @@ export interface RecordPaymentPayload {
 }
 
 async function resolveTenantId(): Promise<string> {
-  const savedId = window.localStorage.getItem('hkdn_tenant_id');
-  const response = await fetch(`${API}/me/tenant-memberships`, {
-    credentials: 'include',
-    cache: 'no-store',
-  });
-  const result = (await response.json().catch(() => null)) as
-    | { detail?: string; data?: Array<{ tenantId: string; status: string }> }
-    | null;
-  if (!response.ok) {
-    throw new Error(result?.detail || 'Vui lòng đăng nhập lại.');
-  }
-  const active = (result?.data ?? []).filter((item) => item.status === 'active');
-  if (savedId && active.some((item) => item.tenantId === savedId)) {
-    return savedId;
-  }
-  if (active.length === 0) {
-    throw new Error('Tài khoản chưa được gán vào cơ sở nào.');
-  }
-  const chosen = active[0]!.tenantId;
-  window.localStorage.setItem('hkdn_tenant_id', chosen);
-  return chosen;
+  return resolveAdminTenantId();
 }
 
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -349,6 +333,57 @@ export async function fetchInvoicePdfPayloadApi(
   invoiceId: string,
 ): Promise<ApiInvoicePdfPayload> {
   return apiRequest<ApiInvoicePdfPayload>(`/me/invoices/${invoiceId}/pdf`);
+}
+
+function escapeHtml(value: string | number | null | undefined): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function buildSafePrintableInvoiceHtml(payload: ApiInvoicePdfPayload): string {
+  const inv = payload.invoice;
+  const linesHtml = inv.lines
+    .map(
+      (l) =>
+        `<tr><td style="padding:8px 6px;border-bottom:1px solid #e4e8ea">${escapeHtml(l.description)}</td><td style="padding:8px 6px;border-bottom:1px solid #e4e8ea;text-align:right;font-variant-numeric:tabular-nums">${escapeHtml(l.quantity)} ${escapeHtml(l.unitLabel)}</td><td style="padding:8px 6px;border-bottom:1px solid #e4e8ea;text-align:right;font-variant-numeric:tabular-nums">${escapeHtml(formatVnd(l.unitPriceVnd))}</td><td style="padding:8px 6px;border-bottom:1px solid #e4e8ea;text-align:right;font-variant-numeric:tabular-nums"><strong>${escapeHtml(formatVnd(l.amountVnd))}</strong></td></tr>`,
+    )
+    .join('');
+
+  const priorDebtRow =
+    inv.priorDebtDisplayVnd > 0
+      ? `<p style="text-align:right;color:#6e7b84;margin:4px 0">Nợ cũ tham chiếu (thuộc hóa đơn gốc): ${escapeHtml(formatVnd(inv.priorDebtDisplayVnd))}</p>`
+      : '';
+
+  return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${escapeHtml(inv.invoiceNumber)}</title></head><body style="font-family:'Be Vietnam Pro',system-ui,sans-serif;max-width:740px;margin:28px auto;padding:0 16px;color:#26343d"><h2 style="margin:0;color:#18364c">${escapeHtml(payload.organizationName)}</h2><p style="color:#6e7b84;margin:4px 0 16px">${escapeHtml(payload.organizationAddress)}</p><hr style="border:none;border-top:1px solid #e4e8ea"/><h3>HÓA ĐƠN THU PHÍ · ${escapeHtml(inv.invoiceNumber)}</h3><p style="margin:6px 0">Phòng: <strong>${escapeHtml(inv.roomCode)}</strong> · Hợp đồng: <strong>${escapeHtml(inv.contractCode)}</strong> · Cư dân: <strong>${escapeHtml(inv.primaryPayer)}</strong></p><p style="margin:6px 0;color:#6e7b84">Kỳ: ${escapeHtml(inv.periodLabel)} · Hạn thanh toán: <strong>${escapeHtml(formatApiDate(inv.dueOn))}</strong></p><table style="width:100%;border-collapse:collapse;margin-top:14px;font-size:14px"><thead><tr style="background:#f6f7f8"><th style="padding:8px 6px;text-align:left">Khoản mục</th><th style="padding:8px 6px;text-align:right">SL</th><th style="padding:8px 6px;text-align:right">Đơn giá</th><th style="padding:8px 6px;text-align:right">Thành tiền</th></tr></thead><tbody>${linesHtml}</tbody></table><p style="text-align:right;font-size:16px;margin:16px 0 4px"><strong>Tổng nghĩa vụ kỳ mới: ${escapeHtml(formatVnd(inv.currentTotalVnd))}</strong></p>${priorDebtRow}<p style="text-align:right;color:#6e7b84;margin:4px 0">Đã thu phân bổ: ${escapeHtml(formatVnd(inv.paidVnd))} · Còn nợ hóa đơn này: <strong style="color:#26343d">${escapeHtml(formatVnd(inv.outstandingVnd))}</strong></p><script>window.addEventListener('load',function(){window.focus();window.print();});</script></body></html>`;
+}
+
+export function openPrintableInvoicePdf(
+  payload: ApiInvoicePdfPayload,
+): 'opened' | 'downloaded' {
+  const html = buildSafePrintableInvoiceHtml(payload);
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  const blobUrl = URL.createObjectURL(blob);
+
+  // Do NOT pass 'noopener,noreferrer' here because modern browsers return null even when tab opens.
+  // Opening a same-origin blob: URL is completely isolated from external origins.
+  const win = window.open(blobUrl, '_blank');
+  if (win) {
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+    return 'opened';
+  }
+
+  const link = document.createElement('a');
+  link.href = blobUrl;
+  link.download = `${payload.invoice.invoiceNumber}.html`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 10_000);
+  return 'downloaded';
 }
 
 export async function recordManualPaymentApi(

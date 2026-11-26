@@ -1,6 +1,11 @@
 import { Router } from 'express';
 import { Prisma } from '@prisma/client';
-import { fail, type PortalContextHelpers, type Tx } from '../../portal/context.js';
+import {
+  fail,
+  permissions,
+  type PortalContextHelpers,
+  type Tx,
+} from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
 import {
   buildTicketEtag,
@@ -8,6 +13,7 @@ import {
   canOperatorTransition,
   canResidentAcceptOrReopen,
   checkTicketVersionMatch,
+  inspectTicketAttachmentDataUrl,
   isTerminalTicketStatus,
   summarizeTickets,
   validateCostUpdate,
@@ -232,11 +238,24 @@ function normalizeAttachmentsInput(
   return list;
 }
 
+export interface TicketSurchargeActor {
+  role: string;
+  status?: string;
+}
+
 export async function getContractUnbilledTicketSurcharges(
   db: Pick<Tx, 'ticket'>,
+  actor: TicketSurchargeActor,
   tenantId: string,
   contractId: string,
 ) {
+  if (
+    (actor.status && actor.status !== 'active') ||
+    !permissions(actor.role).includes('tickets.read')
+  ) {
+    return fail(403, 'Bạn không có quyền truy vấn phụ thu sửa chữa của hợp đồng.');
+  }
+
   const tickets = await db.ticket.findMany({
     where: {
       tenantId,
@@ -267,6 +286,74 @@ export async function getContractUnbilledTicketSurcharges(
     items,
     totalUnbilledSurchargeVnd: items.reduce((sum, item) => sum + item.amountVnd, 0),
   };
+}
+
+interface TicketLedgerEntrySnap {
+  id: string;
+  direction: string;
+  amountVnd: Prisma.Decimal | number;
+  evidenceCode: string;
+  adjustedFromId?: string | null;
+  sourceTicketSeq?: number | null;
+}
+
+async function resolveActiveTicketExpenseLedger(
+  tx: Pick<Tx, 'cashLedgerEntry'>,
+  tenantId: string,
+  ticketId: string,
+): Promise<{ activeEntry: TicketLedgerEntrySnap | null; nextSeq: number }> {
+  const ledgerClient = tx.cashLedgerEntry as unknown as {
+    findMany?: (args: { where: { tenantId: string; sourceTicketId: string } }) => Promise<TicketLedgerEntrySnap[]>;
+    findFirst: (args: { where: { tenantId: string; sourceTicketId: string } }) => Promise<TicketLedgerEntrySnap | null>;
+  };
+
+  if (typeof ledgerClient.findMany === 'function') {
+    const entries = await ledgerClient.findMany({
+      where: { tenantId, sourceTicketId: ticketId },
+    });
+    const offsetTargets = new Set(
+      entries
+        .map((e) => e.adjustedFromId)
+        .filter((id): id is string => Boolean(id)),
+    );
+    const activeEntry =
+      entries.find(
+        (e) => e.direction === 'out' && !e.adjustedFromId && !offsetTargets.has(e.id),
+      ) ?? null;
+    const maxSeq = entries.reduce(
+      (max, e) => Math.max(max, e.sourceTicketSeq ?? (e.direction === 'out' && !e.adjustedFromId ? 1 : 0)),
+      0,
+    );
+    return { activeEntry, nextSeq: maxSeq + 1 };
+  }
+
+  const first = await ledgerClient.findFirst({
+    where: { tenantId, sourceTicketId: ticketId },
+  });
+  return {
+    activeEntry: first && first.direction !== 'in' ? first : null,
+    nextSeq: first ? 2 : 1,
+  };
+}
+
+function buildVerifiedAttachmentRows(
+  normalizedAttachments: ReturnType<typeof normalizeAttachmentsInput>,
+) {
+  return normalizedAttachments.map((a) => {
+    const inspected = inspectTicketAttachmentDataUrl(a);
+    return {
+      mediaKind: a.mediaKind,
+      evidenceCode: a.evidenceCode,
+      fileName: a.fileName,
+      mimeType: a.mimeType,
+      dataUrl: a.dataUrl ?? null,
+      byteSize: inspected.ok ? inspected.actualByteSize : (a.byteSize ?? null),
+      durationSeconds:
+        a.mediaKind === 'video'
+          ? (inspected.ok ? inspected.verifiedDurationSeconds : null) ?? a.durationSeconds ?? null
+          : null,
+    };
+  });
 }
 
 export function createTicketsRouter(portal: PortalContextHelpers): Router {
@@ -418,15 +505,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
           ...(normalizedAttachments.length > 0
             ? {
                 attachments: {
-                  create: normalizedAttachments.map((a) => ({
-                    mediaKind: a.mediaKind,
-                    evidenceCode: a.evidenceCode,
-                    fileName: a.fileName,
-                    mimeType: a.mimeType,
-                    dataUrl: a.dataUrl ?? null,
-                    byteSize: a.byteSize ?? null,
-                    durationSeconds: a.durationSeconds ?? null,
-                  })),
+                  create: buildVerifiedAttachmentRows(normalizedAttachments),
                 },
               }
             : {}),
@@ -535,9 +614,20 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
         }
       }
 
+      const isCancelling = input.status === 'cancelled';
+      if (isCancelling && existing.surchargeStatus === 'billed') {
+        return fail(
+          409,
+          'Không thể hủy yêu cầu sửa chữa khi khoản phụ thu đã được lập vào hóa đơn.',
+        );
+      }
+
       const resolvedContractId = existing.contractId ?? existing.room.contracts[0]?.id ?? null;
-      const nextAllocation = (input.costAllocation ?? existing.costAllocation) as TicketCostAllocation;
-      const nextCostVnd =
+      const { activeEntry: activeExpenseEntry, nextSeq: nextTicketLedgerSeq } =
+        await resolveActiveTicketExpenseLedger(tx, ctx.tenantId, existing.id);
+
+      let nextAllocation = (input.costAllocation ?? existing.costAllocation) as TicketCostAllocation;
+      let nextCostVnd =
         input.costVnd !== undefined
           ? input.costVnd
           : input.costAllocation === 'none'
@@ -545,18 +635,21 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
             : Number(existing.costVnd);
 
       let nextSurchargeStatus = existing.surchargeStatus;
+      let shouldOffsetExistingLedger = false;
       let shouldPostLedgerExpense = false;
 
-      if (input.costAllocation !== undefined || input.costVnd !== undefined) {
-        const existingLedgerEntry = await tx.cashLedgerEntry.findFirst({
-          where: { tenantId: ctx.tenantId, sourceTicketId: existing.id },
-          select: { id: true },
-        });
+      if (isCancelling) {
+        // H15: Khi hủy ticket, tự động bù trừ chi phí sửa chữa đã ghi sổ quỹ và xóa trạng thái phụ thu chờ lập HĐ
+        nextAllocation = 'none';
+        nextCostVnd = 0;
+        nextSurchargeStatus = 'none';
+        shouldOffsetExistingLedger = Boolean(activeExpenseEntry);
+      } else if (input.costAllocation !== undefined || input.costVnd !== undefined) {
         const costCheck = validateCostUpdate({
           existingAllocation: existing.costAllocation,
           existingCostVnd: Number(existing.costVnd),
           existingSurchargeStatus: existing.surchargeStatus,
-          alreadyPostedToLedger: Boolean(existingLedgerEntry),
+          alreadyPostedToLedger: Boolean(activeExpenseEntry),
           nextAllocation,
           nextCostVnd,
           hasContract: Boolean(resolvedContractId),
@@ -564,8 +657,13 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
         if (!costCheck.ok) return fail(costCheck.status, costCheck.message);
 
         nextSurchargeStatus = costCheck.nextSurchargeStatus;
+        shouldOffsetExistingLedger = costCheck.shouldOffsetExistingLedger;
+        const costChanged =
+          nextAllocation !== existing.costAllocation || nextCostVnd !== Number(existing.costVnd);
         shouldPostLedgerExpense =
-          nextAllocation === 'expense' && nextCostVnd > 0 && !existingLedgerEntry;
+          nextAllocation === 'expense' &&
+          nextCostVnd > 0 &&
+          (!activeExpenseEntry || costChanged);
       }
 
       // Build work log entry automatically if no explicit note was supplied
@@ -585,6 +683,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
         autoLogParts.push('Cập nhật thông tin thợ ngoài');
       }
       if (
+        !isCancelling &&
         (input.costAllocation !== undefined || input.costVnd !== undefined) &&
         (nextAllocation !== existing.costAllocation || nextCostVnd !== Number(existing.costVnd))
       ) {
@@ -593,11 +692,14 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
 
       const workLogNote =
         input.workLogNote ??
-        (input.status === 'cancelled' && input.cancelledReason
+        (isCancelling && input.cancelledReason
           ? `Hủy yêu cầu: ${input.cancelledReason}`
           : autoLogParts.length > 0
             ? autoLogParts.join('; ') + '.'
             : null);
+
+      const shouldPersistCostFields =
+        isCancelling || input.costAllocation !== undefined || input.costVnd !== undefined;
 
       const saved = await tx.ticket.update({
         where: { id },
@@ -608,7 +710,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
           ...(input.externalContractorNote !== undefined
             ? { externalContractorNote: input.externalContractorNote?.trim() || null }
             : {}),
-          ...(input.costAllocation !== undefined || input.costVnd !== undefined
+          ...(shouldPersistCostFields
             ? {
                 costVnd: new Prisma.Decimal(nextCostVnd),
                 costAllocation: nextAllocation,
@@ -618,7 +720,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
                   : {}),
               }
             : {}),
-          ...(input.status === 'cancelled' ? { cancelledReason: input.cancelledReason ?? null } : {}),
+          ...(isCancelling ? { cancelledReason: input.cancelledReason ?? null } : {}),
           ...(workLogNote
             ? {
                 workLogs: {
@@ -635,6 +737,32 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
         include: ticketInclude,
       });
 
+      if (shouldOffsetExistingLedger && activeExpenseEntry) {
+        await tx.cashLedgerEntry.create({
+          data: {
+            tenantId: ctx.tenantId,
+            direction: 'in',
+            category: 'Điều chỉnh bù trừ',
+            description:
+              `Bù trừ chi sửa chữa ${existing.ticketNumber} — Phòng ${existing.room.code}`.slice(
+                0,
+                255,
+              ),
+            detail: isCancelling
+              ? `Bù trừ tự động do hủy yêu cầu sửa chữa ${existing.ticketNumber}`
+              : `Bù trừ tự động do điều chỉnh phân bổ chi phí yêu cầu ${existing.ticketNumber}`,
+            amountVnd: new Prisma.Decimal(Number(activeExpenseEntry.amountVnd)),
+            actorId: ctx.user.id,
+            actorName: ctx.user.displayName,
+            channelLabel: 'Điều chỉnh sổ quỹ',
+            evidenceCode: `BT_${activeExpenseEntry.evidenceCode}`.slice(0, 64),
+            sourceTicketId: existing.id,
+            sourceTicketSeq: null,
+            adjustedFromId: activeExpenseEntry.id,
+          },
+        });
+      }
+
       if (shouldPostLedgerExpense) {
         await tx.cashLedgerEntry.create({
           data: {
@@ -647,8 +775,12 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
             actorId: ctx.user.id,
             actorName: ctx.user.displayName,
             channelLabel: 'Chi vận hành',
-            evidenceCode: existing.ticketNumber,
+            evidenceCode:
+              nextTicketLedgerSeq > 1
+                ? `${existing.ticketNumber}_L${nextTicketLedgerSeq}`.slice(0, 64)
+                : existing.ticketNumber,
             sourceTicketId: existing.id,
+            sourceTicketSeq: nextTicketLedgerSeq,
           },
         });
       }
@@ -750,21 +882,23 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
       }
 
       const resolvedContractId = existing.contractId ?? existing.room.contracts[0]?.id ?? null;
-      const existingLedgerEntry = await tx.cashLedgerEntry.findFirst({
-        where: { tenantId: ctx.tenantId, sourceTicketId: existing.id },
-        select: { id: true },
-      });
+      const { activeEntry: activeExpenseEntry, nextSeq: nextTicketLedgerSeq } =
+        await resolveActiveTicketExpenseLedger(tx, ctx.tenantId, existing.id);
 
       const costCheck = validateCostUpdate({
         existingAllocation: existing.costAllocation,
         existingCostVnd: Number(existing.costVnd),
         existingSurchargeStatus: existing.surchargeStatus,
-        alreadyPostedToLedger: Boolean(existingLedgerEntry),
+        alreadyPostedToLedger: Boolean(activeExpenseEntry),
         nextAllocation: input.costAllocation,
         nextCostVnd: input.costVnd,
         hasContract: Boolean(resolvedContractId),
       });
       if (!costCheck.ok) return fail(costCheck.status, costCheck.message);
+
+      const costChanged =
+        input.costAllocation !== existing.costAllocation ||
+        input.costVnd !== Number(existing.costVnd);
 
       const saved = await tx.ticket.update({
         where: { id },
@@ -790,7 +924,35 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
         include: ticketInclude,
       });
 
-      if (input.costAllocation === 'expense' && input.costVnd > 0 && !existingLedgerEntry) {
+      if (costCheck.shouldOffsetExistingLedger && activeExpenseEntry) {
+        await tx.cashLedgerEntry.create({
+          data: {
+            tenantId: ctx.tenantId,
+            direction: 'in',
+            category: 'Điều chỉnh bù trừ',
+            description:
+              `Bù trừ chi sửa chữa ${existing.ticketNumber} — Phòng ${existing.room.code}`.slice(
+                0,
+                255,
+              ),
+            detail: `Bù trừ tự động do điều chỉnh phân bổ chi phí yêu cầu ${existing.ticketNumber}`,
+            amountVnd: new Prisma.Decimal(Number(activeExpenseEntry.amountVnd)),
+            actorId: ctx.user.id,
+            actorName: ctx.user.displayName,
+            channelLabel: 'Điều chỉnh sổ quỹ',
+            evidenceCode: `BT_${activeExpenseEntry.evidenceCode}`.slice(0, 64),
+            sourceTicketId: existing.id,
+            sourceTicketSeq: null,
+            adjustedFromId: activeExpenseEntry.id,
+          },
+        });
+      }
+
+      if (
+        input.costAllocation === 'expense' &&
+        input.costVnd > 0 &&
+        (!activeExpenseEntry || costChanged)
+      ) {
         await tx.cashLedgerEntry.create({
           data: {
             tenantId: ctx.tenantId,
@@ -802,8 +964,12 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
             actorId: ctx.user.id,
             actorName: ctx.user.displayName,
             channelLabel: 'Chi vận hành',
-            evidenceCode: existing.ticketNumber,
+            evidenceCode:
+              nextTicketLedgerSeq > 1
+                ? `${existing.ticketNumber}_L${nextTicketLedgerSeq}`.slice(0, 64)
+                : existing.ticketNumber,
             sourceTicketId: existing.id,
+            sourceTicketSeq: nextTicketLedgerSeq,
           },
         });
       }
@@ -909,15 +1075,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
           ...(normalizedAttachments.length > 0
             ? {
                 attachments: {
-                  create: normalizedAttachments.map((a) => ({
-                    mediaKind: a.mediaKind,
-                    evidenceCode: a.evidenceCode,
-                    fileName: a.fileName,
-                    mimeType: a.mimeType,
-                    dataUrl: a.dataUrl ?? null,
-                    byteSize: a.byteSize ?? null,
-                    durationSeconds: a.durationSeconds ?? null,
-                  })),
+                  create: buildVerifiedAttachmentRows(normalizedAttachments),
                 },
               }
             : {}),

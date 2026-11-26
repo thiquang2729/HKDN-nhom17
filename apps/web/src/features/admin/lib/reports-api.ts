@@ -1,3 +1,8 @@
+import {
+  AdminTenantResolutionError,
+  resolveAdminTenantId,
+} from './tenant-context';
+
 const API = '/api/v1';
 
 export class ReportsApiError extends Error {
@@ -113,27 +118,17 @@ export interface ApiReportPdfExportPayload {
 }
 
 async function resolveTenantId(): Promise<string> {
-  const savedId = window.localStorage.getItem('hkdn_tenant_id');
-  const response = await fetch(`${API}/me/tenant-memberships`, {
-    credentials: 'include',
-    cache: 'no-store',
-  });
-  const result = (await response.json().catch(() => null)) as
-    | { detail?: string; data?: Array<{ tenantId: string; status: string }> }
-    | null;
-  if (!response.ok) {
-    throw new ReportsApiError(response.status, result?.detail || 'Vui lòng đăng nhập lại.');
+  try {
+    return await resolveAdminTenantId();
+  } catch (err) {
+    if (err instanceof AdminTenantResolutionError) {
+      throw new ReportsApiError(err.status, err.message);
+    }
+    throw new ReportsApiError(
+      403,
+      err instanceof Error ? err.message : 'Tài khoản chưa được gán vào cơ sở nào.',
+    );
   }
-  const active = (result?.data ?? []).filter((item) => item.status === 'active');
-  if (savedId && active.some((item) => item.tenantId === savedId)) {
-    return savedId;
-  }
-  if (active.length === 0) {
-    throw new ReportsApiError(403, 'Tài khoản chưa được gán vào cơ sở nào.');
-  }
-  const chosen = active[0]!.tenantId;
-  window.localStorage.setItem('hkdn_tenant_id', chosen);
-  return chosen;
 }
 
 function buildFilterSearchParams(filters?: ApiReportFilters): URLSearchParams {

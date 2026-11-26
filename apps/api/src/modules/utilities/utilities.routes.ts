@@ -1,6 +1,13 @@
 import { Router } from 'express';
-import { Prisma, type PrismaClient } from '@prisma/client';
-import { fail, iso, type PortalContextHelpers } from '../../portal/context.js';
+import { Prisma } from '@prisma/client';
+import {
+  fail,
+  isAdminRole,
+  iso,
+  permissions,
+  type PortalContextHelpers,
+  type Tx,
+} from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
 import {
   buildReadingEtag,
@@ -58,19 +65,52 @@ function serializeMeterReading(r: FullMeterReading) {
     lockedForBilling: r.lockedForBilling,
     actorId: r.actorId,
     actorName: r.actorName,
+    updatedById: r.updatedById ?? null,
+    updatedByName: r.updatedByName ?? null,
     auditNote: r.auditNote,
     createdAt: r.createdAt.toISOString(),
+    updatedAt: r.updatedAt ? r.updatedAt.toISOString() : r.createdAt.toISOString(),
   };
 }
 
-export async function getLatestRoomReadings(db: PrismaClient, tenantId: string, roomId: string) {
+export interface RoomReadingsActor {
+  role: string;
+  status?: string;
+}
+
+export interface GetLatestRoomReadingsOptions {
+  purpose?: 'period_close' | 'move_out';
+  contractId?: string;
+}
+
+export async function getLatestRoomReadings(
+  db: Pick<Tx, 'meterReading'>,
+  actor: RoomReadingsActor,
+  tenantId: string,
+  roomId: string,
+  options?: GetLatestRoomReadingsOptions,
+) {
+  if (
+    (actor.status && actor.status !== 'active') ||
+    !permissions(actor.role).includes('utilities.read')
+  ) {
+    return fail(403, 'Bạn không có quyền truy vấn chỉ số điện nước của phòng.');
+  }
+
+  const baseFilter = {
+    tenantId,
+    roomId,
+    ...(options?.purpose ? { purpose: options.purpose } : {}),
+    ...(options?.contractId ? { contractId: options.contractId } : {}),
+  };
+
   const [electricity, water] = await Promise.all([
     db.meterReading.findFirst({
-      where: { tenantId, roomId, utility: 'electricity' },
+      where: { ...baseFilter, utility: 'electricity' },
       orderBy: [{ readAt: 'desc' }, { createdAt: 'desc' }],
     }),
     db.meterReading.findFirst({
-      where: { tenantId, roomId, utility: 'water' },
+      where: { ...baseFilter, utility: 'water' },
       orderBy: [{ readAt: 'desc' }, { createdAt: 'desc' }],
     }),
   ]);
@@ -78,6 +118,8 @@ export async function getLatestRoomReadings(db: PrismaClient, tenantId: string, 
     electricity: electricity
       ? {
           id: electricity.id,
+          purpose: electricity.purpose,
+          contractId: electricity.contractId,
           currentValue: Number(electricity.currentValue),
           consumption: Number(electricity.consumption),
           readAt: electricity.readAt.toISOString(),
@@ -87,6 +129,8 @@ export async function getLatestRoomReadings(db: PrismaClient, tenantId: string, 
     water: water
       ? {
           id: water.id,
+          purpose: water.purpose,
+          contractId: water.contractId,
           currentValue: Number(water.currentValue),
           consumption: Number(water.consumption),
           readAt: water.readAt.toISOString(),
@@ -141,8 +185,8 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
   });
 
   router.post('/me/billing-periods', async (req, res) => {
-    const input = createBillingPeriodSchema.parse(req.body);
-    const period = await mutate(req, 'billing.manage', async (tx, ctx) => {
+    const period = await mutate(req, 'billing.periods.manage', async (tx, ctx) => {
+      const input = createBillingPeriodSchema.parse(req.body);
       const duplicate = await tx.billingPeriod.findFirst({
         where: { tenantId: ctx.tenantId, code: input.code },
       });
@@ -178,7 +222,11 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
 
   router.get('/me/meter-readings/options', async (req, res) => {
     const ctx = await context(req, 'utilities.read');
-    const [rooms, billingPeriods, contracts] = await Promise.all([
+    const [org, rooms, billingPeriods, contracts] = await Promise.all([
+      db.organization.findUnique({
+        where: { id: ctx.tenantId },
+        select: { billingCloseDay: true, dueDays: true },
+      }),
       db.room.findMany({
         where: { tenantId: ctx.tenantId, operationalStatus: { not: 'inactive' } },
         orderBy: [{ floor: 'asc' }, { code: 'asc' }],
@@ -196,6 +244,10 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
 
     res.json({
       data: {
+        schedule: {
+          billingCloseDay: org?.billingCloseDay ?? 25,
+          dueDays: org?.dueDays ?? 5,
+        },
         rooms: rooms.map((r) => ({
           id: r.id,
           code: r.code,
@@ -270,6 +322,23 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
       orderBy: [{ readAt: 'asc' }],
     });
 
+    const locked = readings.filter((r) => r.lockedForBilling).length;
+    const counts = {
+      total: readings.length,
+      locked,
+      unlocked: readings.length - locked,
+    };
+
+    // H2 & docs/ROLES.md section 4: Manager only receives operational counts, not whole-building consumption aggregates.
+    if (!isAdminRole(ctx.member.role)) {
+      res.json({
+        data: {
+          counts,
+        },
+      });
+      return;
+    }
+
     const series = buildUtilityMonthlySeries(
       readings.map((r) => ({
         utility: r.utility,
@@ -278,19 +347,13 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
         billingPeriodStartsOn: r.billingPeriod?.startsOn ?? null,
       })),
     );
-
-    const locked = readings.filter((r) => r.lockedForBilling).length;
     const latestMonth = series[series.length - 1] ?? null;
 
     res.json({
       data: {
         series,
         latestMonth,
-        counts: {
-          total: readings.length,
-          locked,
-          unlocked: readings.length - locked,
-        },
+        counts,
       },
     });
   });
@@ -420,20 +483,40 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
         }
       }
 
-      let previousReading = null;
+      // H9: Enforce strict linear reading chain — never allow linking to an older reading to bypass non-negative consumption
+      const latestReading = await tx.meterReading.findFirst({
+        where: { tenantId: ctx.tenantId, roomId: input.roomId, utility: input.utility },
+        orderBy: [{ readAt: 'desc' }, { createdAt: 'desc' }],
+      });
+
       if (input.previousReadingId) {
-        previousReading = await tx.meterReading.findFirst({
-          where: { id: input.previousReadingId, tenantId: ctx.tenantId },
-        });
-        if (!previousReading) {
-          return fail(404, 'Không tìm thấy bản ghi chỉ số liền trước được liên kết.');
+        if (!latestReading) {
+          const linked = await tx.meterReading.findFirst({
+            where: { id: input.previousReadingId, tenantId: ctx.tenantId },
+          });
+          if (!linked) {
+            return fail(404, 'Không tìm thấy bản ghi chỉ số liền trước được liên kết.');
+          }
+          return fail(422, 'Chỉ số trước được liên kết không thuộc cùng phòng hoặc cùng loại điện/nước.');
         }
-      } else {
-        previousReading = await tx.meterReading.findFirst({
-          where: { tenantId: ctx.tenantId, roomId: input.roomId, utility: input.utility },
-          orderBy: [{ readAt: 'desc' }, { createdAt: 'desc' }],
-        });
+        if (input.previousReadingId !== latestReading.id) {
+          const existsInTenant = await tx.meterReading.findFirst({
+            where: { id: input.previousReadingId, tenantId: ctx.tenantId },
+          });
+          if (!existsInTenant) {
+            return fail(404, 'Không tìm thấy bản ghi chỉ số liền trước được liên kết.');
+          }
+          if (existsInTenant.roomId !== input.roomId || existsInTenant.utility !== input.utility) {
+            return fail(422, 'Chỉ số trước được liên kết không thuộc cùng phòng hoặc cùng loại công tơ.');
+          }
+          return fail(
+            409,
+            'Chỉ số liền trước phải là bản ghi mới nhất của phòng này, không được bỏ qua kỳ giữa.',
+          );
+        }
       }
+
+      const previousReading = latestReading;
 
       if (previousReading) {
         const linkError = validatePreviousReadingLink({
@@ -581,6 +664,9 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
           ...(input.evidenceDataUrl !== undefined
             ? { evidenceDataUrl: input.evidenceDataUrl }
             : {}),
+          updatedById: ctx.user.id,
+          updatedByName: ctx.user.displayName,
+          updatedAt: new Date(),
           auditNote: input.auditNote,
         },
         include: meterReadingInclude,
