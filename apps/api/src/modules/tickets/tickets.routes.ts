@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { Prisma } from '@prisma/client';
+import { Prisma, type FileObject } from '@prisma/client';
 import {
   day,
   fail,
@@ -8,13 +8,13 @@ import {
   type Tx,
 } from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
+import { assertAvailableFile, signFileUrlMap } from '../files/index.js';
 import {
   buildTicketEtag,
   buildTicketNumber,
   canOperatorTransition,
   canResidentAcceptOrReopen,
   checkTicketVersionMatch,
-  inspectTicketAttachmentDataUrl,
   isTerminalTicketStatus,
   summarizeTickets,
   validateCostUpdate,
@@ -37,8 +37,9 @@ const ELIGIBLE_CONTRACT_STATUSES = ['active', 'expiring', 'expired', 'settling']
 const ticketInclude = {
   room: { select: { id: true, code: true, floor: true } },
   resident: { include: { user: { select: { displayName: true } } } },
+  evidenceFile: true,
   workLogs: { orderBy: { createdAt: 'asc' as const } },
-  attachments: { orderBy: { createdAt: 'asc' as const } },
+  attachments: { orderBy: { createdAt: 'asc' as const }, include: { file: true } },
 } as const;
 
 type TicketRow = {
@@ -56,7 +57,8 @@ type TicketRow = {
   assigneeId: string | null;
   assigneeName: string | null;
   externalContractorNote: string | null;
-  evidenceDataUrl: string | null;
+  evidenceFileId: string | null;
+  evidenceFile?: Pick<FileObject, 'id' | 'objectKey' | 'status'> | null;
   costVnd: Prisma.Decimal | number;
   costAllocation: string;
   surchargeStatus: string;
@@ -85,15 +87,41 @@ type TicketRow = {
     evidenceCode: string;
     fileName: string;
     mimeType: string;
-    dataUrl: string | null;
+    fileId: string | null;
+    file?: Pick<FileObject, 'id' | 'objectKey' | 'status'> | null;
     byteSize: number | null;
     durationSeconds: number | null;
     createdAt: Date;
   }[];
 };
 
-function serializeTicket(t: TicketRow) {
-  const firstImage = t.attachments.find((a) => a.mediaKind === 'image' && a.dataUrl)?.dataUrl;
+async function collectTicketFileUrls(tickets: readonly TicketRow[]) {
+  const files = tickets.flatMap((t) => [
+    t.evidenceFile,
+    ...t.attachments.map((a) => a.file),
+  ]);
+  return signFileUrlMap(files);
+}
+
+async function serializeTicket(t: TicketRow, preSignedUrls?: ReadonlyMap<string, string>) {
+  const urlMap = preSignedUrls ?? (await collectTicketFileUrls([t]));
+  const directEvidenceUrl = t.evidenceFileId ? (urlMap.get(t.evidenceFileId) ?? null) : null;
+  const serializedAttachments = t.attachments.map((a) => ({
+    id: a.id,
+    fileId: a.fileId,
+    mediaKind: a.mediaKind,
+    evidenceCode: a.evidenceCode,
+    fileName: a.fileName,
+    mimeType: a.mimeType,
+    previewUrl: a.fileId ? (urlMap.get(a.fileId) ?? null) : null,
+    byteSize: a.byteSize,
+    durationSeconds: a.durationSeconds,
+    createdAt: a.createdAt.toISOString(),
+  }));
+  const firstImage = serializedAttachments.find(
+    (a) => a.mediaKind === 'image' && a.previewUrl,
+  )?.previewUrl;
+
   return {
     id: t.id,
     ticketNumber: t.ticketNumber,
@@ -115,18 +143,9 @@ function serializeTicket(t: TicketRow) {
     reportedById: t.reportedById,
     reportedByName: t.reportedByName,
     reportedByRole: t.reportedByRole,
-    evidencePreviewUrl: t.evidenceDataUrl ?? firstImage ?? null,
-    attachments: t.attachments.map((a) => ({
-      id: a.id,
-      mediaKind: a.mediaKind,
-      evidenceCode: a.evidenceCode,
-      fileName: a.fileName,
-      mimeType: a.mimeType,
-      previewUrl: a.dataUrl,
-      byteSize: a.byteSize,
-      durationSeconds: a.durationSeconds,
-      createdAt: a.createdAt.toISOString(),
-    })),
+    evidenceFileId: t.evidenceFileId,
+    evidencePreviewUrl: directEvidenceUrl ?? firstImage ?? null,
+    attachments: serializedAttachments,
     costVnd: Number(t.costVnd),
     costAllocation: t.costAllocation,
     surchargeStatus: t.surchargeStatus,
@@ -227,36 +246,63 @@ async function generateNextTicketNumber(tx: Pick<Tx, 'ticket'>, tenantId: string
   return `SC-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}-${Date.now().toString(36).toUpperCase().slice(-5)}`;
 }
 
-function normalizeAttachmentsInput(
+async function resolveTicketAttachmentRows(
+  tx: Tx,
+  tenantId: string,
   attachments:
     | readonly {
-        mediaKind: 'image' | 'video';
-        evidenceCode: string;
-        fileName: string;
-        mimeType: string;
-        dataUrl?: string | undefined;
-        byteSize?: number | undefined;
+        fileId: string;
+        evidenceCode?: string | undefined;
+        fileName?: string | undefined;
         durationSeconds?: number | null | undefined;
       }[]
     | undefined,
-  legacyEvidenceDataUrl: string | undefined,
+  fallbackEvidenceFileId: string | undefined,
 ) {
-  const list = attachments ? [...attachments] : [];
-  if (list.length === 0 && legacyEvidenceDataUrl) {
-    const mimeMatch = legacyEvidenceDataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,/);
-    const mimeType = mimeMatch?.[1] ?? 'image/png';
-    const ext = mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/webp' ? 'webp' : 'png';
-    list.push({
-      mediaKind: 'image' as const,
-      evidenceCode: `SC-${Date.now().toString(36).toUpperCase().slice(-6)}`,
-      fileName: `hien-trang.${ext}`,
-      mimeType,
-      dataUrl: legacyEvidenceDataUrl,
-      byteSize: Math.round((legacyEvidenceDataUrl.length * 3) / 4),
-      durationSeconds: null,
+  const rawList =
+    attachments && attachments.length > 0
+      ? attachments
+      : fallbackEvidenceFileId
+        ? [{ fileId: fallbackEvidenceFileId }]
+        : [];
+
+  const rows: {
+    fileId: string;
+    mediaKind: 'image' | 'video';
+    evidenceCode: string;
+    fileName: string;
+    mimeType: string;
+    byteSize: number;
+    durationSeconds: number | null;
+  }[] = [];
+
+  for (const item of rawList) {
+    const file = await assertAvailableFile(tx, {
+      fileId: item.fileId,
+      tenantId,
+      allowedPurposes: ['ticket_attachment', 'ticket_cost_evidence'],
+    });
+    const mediaKind: 'image' | 'video' = file.mediaKind === 'video' ? 'video' : 'image';
+    rows.push({
+      fileId: file.id,
+      mediaKind,
+      evidenceCode: item.evidenceCode?.trim() || `SC-${file.id.slice(0, 8).toUpperCase()}`,
+      fileName: item.fileName?.trim() || file.fileName,
+      mimeType: file.mimeType,
+      byteSize: file.byteSize,
+      durationSeconds: mediaKind === 'video' ? (item.durationSeconds ?? 1) : null,
     });
   }
-  return list;
+
+  const mediaCheck = validateTicketAttachments(rows);
+  if (!mediaCheck.ok) {
+    return fail(422, mediaCheck.message);
+  }
+
+  const primaryEvidenceFileId =
+    rows.find((a) => a.mediaKind === 'image')?.fileId ?? fallbackEvidenceFileId ?? null;
+
+  return { rows, primaryEvidenceFileId };
 }
 
 export interface TicketSurchargeActor {
@@ -357,26 +403,6 @@ async function resolveActiveTicketExpenseLedger(
   };
 }
 
-function buildVerifiedAttachmentRows(
-  normalizedAttachments: ReturnType<typeof normalizeAttachmentsInput>,
-) {
-  return normalizedAttachments.map((a) => {
-    const inspected = inspectTicketAttachmentDataUrl(a);
-    return {
-      mediaKind: a.mediaKind,
-      evidenceCode: a.evidenceCode,
-      fileName: a.fileName,
-      mimeType: a.mimeType,
-      dataUrl: a.dataUrl ?? null,
-      byteSize: inspected.ok ? inspected.actualByteSize : (a.byteSize ?? null),
-      durationSeconds:
-        a.mediaKind === 'video'
-          ? (inspected.ok ? inspected.verifiedDurationSeconds : null) ?? a.durationSeconds ?? null
-          : null,
-    };
-  });
-}
-
 export function createTicketsRouter(portal: PortalContextHelpers): Router {
   const router = Router();
   const { db, context, mutate, audit } = portal;
@@ -428,7 +454,10 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
         })
       : allTickets;
 
-    const serialized = filtered.map((t) => serializeTicket(t as unknown as TicketRow));
+    const ticketUrlMap = await collectTicketFileUrls(filtered as unknown as TicketRow[]);
+    const serialized = await Promise.all(
+      filtered.map((t) => serializeTicket(t as unknown as TicketRow, ticketUrlMap)),
+    );
     const summary = summarizeTickets(
       allTickets.map((t) => ({ status: t.status, priority: t.priority, rating: t.rating })),
     );
@@ -453,18 +482,12 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
     if (!ticket) return fail(404, 'Không tìm thấy yêu cầu sửa chữa.');
 
     res.setHeader('ETag', buildTicketEtag(ticket.id, ticket.version));
-    res.json({ data: serializeTicket(ticket as unknown as TicketRow) });
+    res.json({ data: await serializeTicket(ticket as unknown as TicketRow) });
   });
 
   // Admin / Manager: create operational repair ticket
   router.post('/me/tickets', async (req, res) => {
     const input = createAdminTicketSchema.parse(req.body);
-    const normalizedAttachments = normalizeAttachmentsInput(
-      input.attachments,
-      input.evidenceDataUrl,
-    );
-    const mediaCheck = validateTicketAttachments(normalizedAttachments);
-    if (!mediaCheck.ok) return fail(422, mediaCheck.message);
 
     const created = await mutate(req, 'tickets.manage', async (tx, ctx) => {
       const today = day();
@@ -507,10 +530,12 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
       const ticketNumber = await generateNextTicketNumber(tx, ctx.tenantId);
       const trimmedContractor = input.externalContractorNote?.trim() || null;
       const initialStatus = assigneeId || trimmedContractor ? 'assigned' : 'new';
-      const firstImageUrl =
-        normalizedAttachments.find((a) => a.mediaKind === 'image' && a.dataUrl)?.dataUrl ??
-        input.evidenceDataUrl ??
-        null;
+      const { rows: attachmentRows, primaryEvidenceFileId } = await resolveTicketAttachmentRows(
+        tx,
+        ctx.tenantId,
+        input.attachments,
+        input.evidenceFileId,
+      );
 
       const ticket = await tx.ticket.create({
         data: {
@@ -527,14 +552,14 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
           assigneeId,
           assigneeName,
           externalContractorNote: trimmedContractor,
-          evidenceDataUrl: firstImageUrl,
+          evidenceFileId: primaryEvidenceFileId,
           reportedById: ctx.user.id,
           reportedByName: ctx.user.displayName,
           reportedByRole: ctx.member.role,
-          ...(normalizedAttachments.length > 0
+          ...(attachmentRows.length > 0
             ? {
                 attachments: {
-                  create: buildVerifiedAttachmentRows(normalizedAttachments),
+                  create: attachmentRows,
                 },
               }
             : {}),
@@ -575,7 +600,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
     });
 
     res.setHeader('ETag', buildTicketEtag(created.id, created.version));
-    res.status(201).json({ data: serializeTicket(created as unknown as TicketRow) });
+    res.status(201).json({ data: await serializeTicket(created as unknown as TicketRow) });
   });
 
   // Admin / Manager: dispatch, Kanban transition, contractor note, cost allocation, work log
@@ -849,6 +874,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
               nextTicketLedgerSeq > 1
                 ? `${existing.ticketNumber}_L${nextTicketLedgerSeq}`.slice(0, 64)
                 : existing.ticketNumber,
+            evidenceFileId: existing.evidenceFileId ?? null,
             sourceTicketId: existing.id,
             sourceTicketSeq: nextTicketLedgerSeq,
           },
@@ -865,7 +891,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
     });
 
     res.setHeader('ETag', buildTicketEtag(updated.id, updated.version));
-    res.json({ data: serializeTicket(updated as unknown as TicketRow) });
+    res.json({ data: await serializeTicket(updated as unknown as TicketRow) });
   });
 
   // Admin / Manager: append work log entry
@@ -913,7 +939,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
     });
 
     res.setHeader('ETag', buildTicketEtag(updated.id, updated.version));
-    res.status(201).json({ data: serializeTicket(updated as unknown as TicketRow) });
+    res.status(201).json({ data: await serializeTicket(updated as unknown as TicketRow) });
   });
 
   // Admin / Manager: dedicated atomic cost recording endpoint (expense -> CashLedgerEntry, surcharge -> unbilled contract surcharge)
@@ -975,6 +1001,14 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
         input.costAllocation !== existing.costAllocation ||
         input.costVnd !== Number(existing.costVnd);
 
+      const verifiedCostEvidence = input.evidenceFileId
+        ? await assertAvailableFile(tx, {
+            fileId: input.evidenceFileId,
+            tenantId: ctx.tenantId,
+            allowedPurposes: ['ticket_cost_evidence', 'ticket_attachment'],
+          })
+        : null;
+
       const saved = await tx.ticket.update({
         where: { id },
         data: {
@@ -982,6 +1016,9 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
           costVnd: new Prisma.Decimal(input.costVnd),
           costAllocation: input.costAllocation,
           surchargeStatus: costCheck.nextSurchargeStatus,
+          ...(input.evidenceFileId !== undefined
+            ? { evidenceFileId: verifiedCostEvidence?.id ?? null }
+            : {}),
           ...(input.costAllocation === 'surcharge' && resolvedContractId && !existing.contractId
             ? { contractId: resolvedContractId }
             : {}),
@@ -1043,6 +1080,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
               nextTicketLedgerSeq > 1
                 ? `${existing.ticketNumber}_L${nextTicketLedgerSeq}`.slice(0, 64)
                 : existing.ticketNumber,
+            evidenceFileId: verifiedCostEvidence?.id ?? existing.evidenceFileId ?? null,
             sourceTicketId: existing.id,
             sourceTicketSeq: nextTicketLedgerSeq,
           },
@@ -1054,7 +1092,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
     });
 
     res.setHeader('ETag', buildTicketEtag(updated.id, updated.version));
-    res.status(201).json({ data: serializeTicket(updated as unknown as TicketRow) });
+    res.status(201).json({ data: await serializeTicket(updated as unknown as TicketRow) });
   });
 
   // Resident: view own tickets only
@@ -1071,8 +1109,11 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
       orderBy: [{ createdAt: 'desc' }],
     });
 
+    const residentUrlMap = await collectTicketFileUrls(tickets as unknown as TicketRow[]);
     res.json({
-      data: tickets.map((t) => serializeTicket(t as unknown as TicketRow)),
+      data: await Promise.all(
+        tickets.map((t) => serializeTicket(t as unknown as TicketRow, residentUrlMap)),
+      ),
       summary: summarizeTickets(
         tickets.map((t) => ({ status: t.status, priority: t.priority, rating: t.rating })),
       ),
@@ -1095,18 +1136,12 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
     if (!ticket) return fail(404, 'Không tìm thấy yêu cầu sửa chữa của bạn.');
 
     res.setHeader('ETag', buildTicketEtag(ticket.id, ticket.version));
-    res.json({ data: serializeTicket(ticket as unknown as TicketRow) });
+    res.json({ data: await serializeTicket(ticket as unknown as TicketRow) });
   });
 
   // Resident: submit new repair ticket for room with eligible non-liquidated contract
   router.post('/me/resident/tickets', async (req, res) => {
     const input = createResidentTicketSchema.parse(req.body);
-    const normalizedAttachments = normalizeAttachmentsInput(
-      input.attachments,
-      input.evidenceDataUrl,
-    );
-    const mediaCheck = validateTicketAttachments(normalizedAttachments);
-    if (!mediaCheck.ok) return fail(422, mediaCheck.message);
 
     const created = await mutate(req, 'resident.tickets.manage', async (tx, ctx) => {
       const today = day();
@@ -1130,10 +1165,12 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
       }
 
       const ticketNumber = await generateNextTicketNumber(tx, ctx.tenantId);
-      const firstImageUrl =
-        normalizedAttachments.find((a) => a.mediaKind === 'image' && a.dataUrl)?.dataUrl ??
-        input.evidenceDataUrl ??
-        null;
+      const { rows: attachmentRows, primaryEvidenceFileId } = await resolveTicketAttachmentRows(
+        tx,
+        ctx.tenantId,
+        input.attachments,
+        input.evidenceFileId,
+      );
 
       const ticket = await tx.ticket.create({
         data: {
@@ -1147,14 +1184,14 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
           category: input.category,
           priority: input.priority,
           status: 'new',
-          evidenceDataUrl: firstImageUrl,
+          evidenceFileId: primaryEvidenceFileId,
           reportedById: ctx.user.id,
           reportedByName: ctx.user.displayName,
           reportedByRole: 'resident',
-          ...(normalizedAttachments.length > 0
+          ...(attachmentRows.length > 0
             ? {
                 attachments: {
-                  create: buildVerifiedAttachmentRows(normalizedAttachments),
+                  create: attachmentRows,
                 },
               }
             : {}),
@@ -1191,7 +1228,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
     });
 
     res.setHeader('ETag', buildTicketEtag(created.id, created.version));
-    res.status(201).json({ data: serializeTicket(created as unknown as TicketRow) });
+    res.status(201).json({ data: await serializeTicket(created as unknown as TicketRow) });
   });
 
   // Resident: accept (completed + 1-5 rating) or reopen ticket awaiting acceptance
@@ -1250,7 +1287,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
     });
 
     res.setHeader('ETag', buildTicketEtag(updated.id, updated.version));
-    res.json({ data: serializeTicket(updated as unknown as TicketRow) });
+    res.json({ data: await serializeTicket(updated as unknown as TicketRow) });
   });
 
   return router;

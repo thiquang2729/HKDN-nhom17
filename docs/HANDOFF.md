@@ -577,3 +577,34 @@ Tài liệu này ghi nhận các phần đã hoàn thành theo quy tắc bàn gi
 - `npm test -w @hkdn/api` (`vitest run`): **Pass — 21/21 test files, 100/100 tests** (đã bổ sung kiểm thử hồi quy cho `M3`, `M4`, `M6`, `M7`, `M8`, `M9`, `M10`, `M11`, `L2`).
 - `npx eslint` trên toàn bộ 51 file Backend & Frontend chỉnh sửa: **Pass (0 lỗi, 0 cảnh báo)**.
 - `npm run build -w @hkdn/api` & `npm run build -w @hkdn/web`: **Pass**.
+
+---
+
+## 2026-11-26 — Chuyển toàn bộ lưu trữ hình ảnh và tệp đính kèm sang Cloudflare R2 (`ADR-008`, `FR.09.5.1`)
+
+### 1. Database & Migration (MySQL + Prisma)
+- **Schema (`database/schema.prisma`) & Migration (`database/migrations/202611260003_cloudflare_r2_files/migration.sql`):**
+  - Tạo bảng trung tâm `FileObject` lưu metadata (`tenantId`, `uploadedById`, `purpose`, `storageProvider`, `bucket`, `objectKey`, `fileName`, `mimeType`, `mediaKind`, `byteSize`, `checksumSha256`, `status`).
+  - Xóa hoàn toàn 7 cột base64 cũ (`User.avatarDataUrl`, `MeterReading.evidenceDataUrl`, `Payment.evidenceDataUrl`, `CashLedgerEntry.evidenceDataUrl`, `Ticket.evidenceDataUrl`, `TicketAttachment.dataUrl`, `NoticeAttachment.dataUrl`) và thay bằng khóa ngoại (`avatarFileId`, `evidenceFileId`, `fileId`) trỏ tới `FileObject`.
+  - Đã chạy `prisma validate` và `prisma migrate deploy` thành công trên MySQL `hkdn_db`.
+- **Cấu hình môi trường (`.env.example`):** bổ sung `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `R2_ENDPOINT`, `R2_PRESIGNED_TTL_SECONDS`.
+
+### 2. Backend (`@hkdn/api`) — Cloudflare R2 Adapter & Module `files`
+- **Adapter (`apps/api/src/infrastructure/storage/r2-storage.ts`):** dùng `@aws-sdk/client-s3` + `@aws-sdk/s3-request-presigner` (Private Bucket + Presigned GET URL ngắn hạn), fallback `InMemoryObjectStorageAdapter` trong unit test.
+- **Module `apps/api/src/modules/files/` (`files.domain.ts`, `files.routes.ts`, `index.ts`):**
+  - `POST /api/v1/me/files/upload` (`multipart/form-data`): kiểm tra quyền theo `purpose`, xác thực magic-bytes (JPEG/PNG/WebP/PDF/MP4/WebM), kiểm tra dung lượng (avatar ≤ 2 MB, ảnh/PDF ≤ 5 MB, video ≤ 15 MB), tính SHA-256, đẩy lên R2, lưu `FileObject`, ghi audit `files.uploaded`.
+  - `GET /api/v1/me/files/:id/url`: kiểm tra quyền đối tượng liên quan cho `admin`/`manager`/`resident` (chặn `manager` xem `ledger_evidence`, chặn `resident` xem tệp người khác/hóa đơn nháp, ghi `files.access.denied`) rồi cấp Presigned GET URL.
+  - Public helpers: `assertAvailableFile`, `signFileUrl`, `signFileUrlMap`.
+- **Chuyển đổi 7 luồng API (`portal/app.ts`, `utilities`, `billing`, `payments`, `cash-ledger`, `tickets`, `communications`):** xác minh `fileId`/`evidenceFileId`/`avatarFileId` trước khi liên kết và trả Presigned GET URL trên response; hạ giới hạn JSON body từ `35mb` xuống `2mb`.
+
+### 3. Frontend (`@hkdn/web`) — Xem trước cục bộ & Deferred Upload khi xác nhận
+- Tạo `apps/web/src/lib/files-api.ts` (`uploadFileApi`, `refreshFileUrlApi`).
+- Cập nhật `EvidenceUploadField` và `EvidencePreviewDialog`: chọn tệp chỉ tạo xem trước cục bộ (`URL.createObjectURL`, tự thu hồi khi gỡ/unmount), hỗ trợ xem ảnh/PDF/video qua Presigned `https://` URL.
+- Cập nhật 5 dialog (`manual-reading-dialog`, `manual-payment-dialog`, `cash-entry-dialog`, `notice-composer-dialog`, `ticket-composer-dialog`) và `tai-khoan/page.tsx` (avatar): chỉ tải tệp lên Cloudflare R2 khi người dùng bấm nút **Xác nhận / Lưu / Tải lên**.
+
+### 4. Kiểm thử đã chạy
+- `npm run db:validate` & `npx prisma migrate deploy`: **Pass**
+- `npm run typecheck -w @hkdn/api` & `npm run typecheck -w @hkdn/web`: **Pass (0 lỗi)**
+- `npm test -w @hkdn/api`: **Pass — 23/23 test files, 107/107 tests** (gồm `files.domain.test.ts` và `files.routes.test.ts`)
+- `npx eslint` trên toàn bộ file mới/chỉnh sửa: **Pass (0 lỗi)**
+- `npm run build -w @hkdn/api` & `npm run build -w @hkdn/web`: **Pass**.

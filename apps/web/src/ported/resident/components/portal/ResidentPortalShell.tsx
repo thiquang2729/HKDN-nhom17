@@ -29,7 +29,7 @@ export function ResidentPortalShell({ children }: { children: React.ReactNode })
         <span className="w-9 h-9 flex items-center justify-center text-muted rounded-sm" title="Thông báo"><Bell className="w-4 h-4" /></span>
         <Link href="/tai-khoan?portal=resident" aria-label="Mở tài khoản cư dân" title="Tài khoản" className="w-9 h-9 flex items-center justify-center text-muted rounded-sm hover:bg-slate-50 hover:text-navy"><MessageCircle className="w-4 h-4" /></Link>
         <Link href={profileUrl} aria-label="Mở hồ sơ cá nhân" className="rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-navy">
-          {user.avatarDataUrl ? <img src={user.avatarDataUrl} alt="" className="w-7 h-7 rounded-full object-cover" />
+          {user.avatarUrl ? <img src={user.avatarUrl} alt="" className="w-7 h-7 rounded-full object-cover" />
             : <div className="w-7 h-7 rounded-full bg-navy flex items-center justify-center text-white" title="Tài khoản cá nhân"><User className="w-4 h-4" /></div>}
         </Link>
       </div>

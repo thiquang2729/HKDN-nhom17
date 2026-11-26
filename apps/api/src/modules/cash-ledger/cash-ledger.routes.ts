@@ -1,7 +1,12 @@
-import { Prisma } from '@prisma/client';
+import { Prisma, type FileObject } from '@prisma/client';
 import { Router } from 'express';
 import { fail, type PortalContextHelpers } from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
+import {
+  assertAvailableFile,
+  signFileUrl,
+  signFileUrlMap,
+} from '../files/index.js';
 import {
   buildCashLedgerSummary,
   buildMonthlyCashFlowSeries,
@@ -28,7 +33,8 @@ interface CashLedgerRow {
   channelLabel: string;
   evidenceCode: string;
   evidenceFileName: string | null;
-  evidenceDataUrl: string | null;
+  evidenceFileId?: string | null;
+  evidenceFile?: Pick<FileObject, 'id' | 'objectKey' | 'status'> | null;
   sourceInvoiceId: string | null;
   sourcePaymentId: string | null;
   sourceTicketId: string | null;
@@ -40,6 +46,7 @@ interface CashLedgerRow {
 function serializeCashLedgerEntry(
   entry: CashLedgerRow,
   adjustedTotalVnd = 0,
+  evidencePreviewUrl: string | null = null,
 ) {
   const eligibility = canAdjustLedgerEntry(
     {
@@ -65,8 +72,9 @@ function serializeCashLedgerEntry(
     actorName: entry.actorName,
     channelLabel: entry.channelLabel,
     evidenceCode: entry.evidenceCode,
+    evidenceFileId: entry.evidenceFileId ?? null,
     evidenceFileName: entry.evidenceFileName,
-    evidencePreviewUrl: entry.evidenceDataUrl,
+    evidencePreviewUrl,
     sourceInvoiceId: entry.sourceInvoiceId,
     sourcePaymentId: entry.sourcePaymentId,
     sourceTicketId: entry.sourceTicketId,
@@ -89,6 +97,7 @@ export function createCashLedgerRouter(portal: PortalContextHelpers): Router {
 
     const allEntries = await db.cashLedgerEntry.findMany({
       where: { tenantId: ctx.tenantId },
+      include: { evidenceFile: true },
       orderBy: [{ occurredAt: 'desc' }, { createdAt: 'desc' }],
     });
 
@@ -143,8 +152,13 @@ export function createCashLedgerRouter(portal: PortalContextHelpers): Router {
       return true;
     });
 
+    const urlMap = await signFileUrlMap(filtered.map((entry) => entry.evidenceFile));
     const serializedEntries = filtered.map((entry) =>
-      serializeCashLedgerEntry(entry, adjustedByOriginal.get(entry.id) ?? 0),
+      serializeCashLedgerEntry(
+        entry,
+        adjustedByOriginal.get(entry.id) ?? 0,
+        entry.evidenceFileId ? (urlMap.get(entry.evidenceFileId) ?? null) : null,
+      ),
     );
     const summary = buildCashLedgerSummary(serializedEntries);
 
@@ -168,6 +182,7 @@ export function createCashLedgerRouter(portal: PortalContextHelpers): Router {
       if (scopedIdemKey) {
         const existing = await tx.cashLedgerEntry.findFirst({
           where: { tenantId: ctx.tenantId, idempotencyKey: scopedIdemKey },
+          include: { evidenceFile: true },
         });
         if (existing) {
           const samePayload =
@@ -179,12 +194,21 @@ export function createCashLedgerRouter(portal: PortalContextHelpers): Router {
           if (!samePayload) {
             return fail(409, 'Idempotency-Key đã được dùng cho một bút toán sổ quỹ khác.');
           }
+          const previewUrl = await signFileUrl(existing.evidenceFile);
           return {
             idempotentReplay: true,
-            data: { ...serializeCashLedgerEntry(existing), idempotentReplay: true },
+            data: { ...serializeCashLedgerEntry(existing, 0, previewUrl), idempotentReplay: true },
           };
         }
       }
+
+      const verifiedEvidence = input.evidenceFileId
+        ? await assertAvailableFile(tx, {
+            fileId: input.evidenceFileId,
+            tenantId: ctx.tenantId,
+            allowedPurposes: ['ledger_evidence'],
+          })
+        : null;
 
       const entry = await tx.cashLedgerEntry.create({
         data: {
@@ -199,17 +223,19 @@ export function createCashLedgerRouter(portal: PortalContextHelpers): Router {
           actorName: ctx.user.displayName,
           channelLabel: input.channelLabel ?? 'Sổ quỹ nội bộ',
           evidenceCode: input.evidenceCode,
-          evidenceFileName: input.evidenceFileName ?? null,
-          evidenceDataUrl: input.evidenceDataUrl ?? null,
+          evidenceFileName: input.evidenceFileName ?? verifiedEvidence?.fileName ?? null,
+          evidenceFileId: verifiedEvidence?.id ?? null,
           idempotencyKey: scopedIdemKey,
         },
+        include: { evidenceFile: true },
       });
 
       await audit(tx, ctx, 'ledger.entry.created', entry.id);
+      const previewUrl = await signFileUrl(entry.evidenceFile);
 
       return {
         idempotentReplay: false,
-        data: { ...serializeCashLedgerEntry(entry), idempotentReplay: false },
+        data: { ...serializeCashLedgerEntry(entry, 0, previewUrl), idempotentReplay: false },
       };
     });
 
@@ -229,6 +255,7 @@ export function createCashLedgerRouter(portal: PortalContextHelpers): Router {
       if (scopedIdemKey) {
         const existing = await tx.cashLedgerEntry.findFirst({
           where: { tenantId: ctx.tenantId, idempotencyKey: scopedIdemKey },
+          include: { evidenceFile: true },
         });
         if (existing) {
           const expectedAmount = input.amountVnd ?? Number(existing.amountVnd);
@@ -239,10 +266,11 @@ export function createCashLedgerRouter(portal: PortalContextHelpers): Router {
           if (!samePayload) {
             return fail(409, 'Idempotency-Key đã được dùng cho một yêu cầu bù trừ khác.');
           }
+          const previewUrl = await signFileUrl(existing.evidenceFile);
           return {
             idempotentReplay: true,
             data: {
-              ...serializeCashLedgerEntry(existing),
+              ...serializeCashLedgerEntry(existing, 0, previewUrl),
               adjustedFromId: originalId,
               idempotentReplay: true,
             },
@@ -310,6 +338,14 @@ export function createCashLedgerRouter(portal: PortalContextHelpers): Router {
         return fail(422, built.error);
       }
 
+      const verifiedEvidence = input.evidenceFileId
+        ? await assertAvailableFile(tx, {
+            fileId: input.evidenceFileId,
+            tenantId: ctx.tenantId,
+            allowedPurposes: ['ledger_evidence'],
+          })
+        : null;
+
       const entry = await tx.cashLedgerEntry.create({
         data: {
           tenantId: ctx.tenantId,
@@ -323,19 +359,21 @@ export function createCashLedgerRouter(portal: PortalContextHelpers): Router {
           actorName: ctx.user.displayName,
           channelLabel: built.spec.channelLabel,
           evidenceCode: built.spec.evidenceCode,
-          evidenceFileName: input.evidenceFileName ?? null,
-          evidenceDataUrl: input.evidenceDataUrl ?? null,
+          evidenceFileName: input.evidenceFileName ?? verifiedEvidence?.fileName ?? null,
+          evidenceFileId: verifiedEvidence?.id ?? null,
           adjustedFromId: original.id,
           idempotencyKey: scopedIdemKey,
         },
+        include: { evidenceFile: true },
       });
 
       await audit(tx, ctx, 'ledger.entry.adjusted', entry.id);
+      const previewUrl = await signFileUrl(entry.evidenceFile);
 
       return {
         idempotentReplay: false,
         data: {
-          ...serializeCashLedgerEntry(entry),
+          ...serializeCashLedgerEntry(entry, 0, previewUrl),
           adjustedFromId: original.id,
           idempotentReplay: false,
         },

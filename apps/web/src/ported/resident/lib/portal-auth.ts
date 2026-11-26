@@ -3,7 +3,8 @@ import type { SessionUser } from '@/ported/web/lib/api';
 export type PortalUser = SessionUser & {
   email?: string | null;
   phone?: string | null;
-  avatarDataUrl?: string | null;
+  avatarFileId?: string | null;
+  avatarUrl?: string | null;
 };
 export type SessionAccess = { kind: 'allowed' | 'pending' | 'denied'; user: PortalUser } | { kind: 'invalid' };
 

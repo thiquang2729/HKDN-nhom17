@@ -61,6 +61,7 @@ export interface ApiMeterReadingItem {
   unit: string;
   readAt: string;
   evidenceCode: string;
+  evidenceFileId?: string | null | undefined;
   evidenceFileName: string | null;
   evidencePreviewUrl: string | null;
   hasEvidenceImage?: boolean | undefined;
@@ -115,7 +116,7 @@ export interface CreateMeterReadingPayload {
   readAt?: string | undefined;
   evidenceCode: string;
   evidenceFileName?: string | undefined;
-  evidenceDataUrl: string;
+  evidenceFileId: string;
   auditNote?: string | undefined;
 }
 
@@ -125,7 +126,7 @@ export interface UpdateMeterReadingPayload {
   readAt?: string | undefined;
   evidenceCode?: string | undefined;
   evidenceFileName?: string | undefined;
-  evidenceDataUrl?: string | undefined;
+  evidenceFileId?: string | undefined;
   auditNote: string;
 }
 

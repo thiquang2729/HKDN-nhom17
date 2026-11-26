@@ -1,9 +1,5 @@
 import { z } from 'zod';
-
-const evidenceDataUrlSchema = z
-  .string()
-  .max(7_000_000, 'Chứng từ đính kèm vượt quá giới hạn 5 MB.')
-  .regex(/^data:(image\/(jpeg|png|webp)|application\/pdf);base64,[A-Za-z0-9+/]+={0,2}$/);
+import { uuid } from '../../portal/validation.js';
 
 const dateStringSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Định dạng ngày YYYY-MM-DD');
 
@@ -26,7 +22,7 @@ export const createCashEntrySchema = z
     channelLabel: z.string().trim().min(2).max(60).optional(),
     evidenceCode: z.string().trim().min(2).max(64),
     evidenceFileName: z.string().trim().max(255).optional(),
-    evidenceDataUrl: evidenceDataUrlSchema.optional(),
+    evidenceFileId: uuid.optional(),
   })
   .strict();
 
@@ -38,6 +34,6 @@ export const adjustCashEntrySchema = z
     channelLabel: z.string().trim().min(2).max(60).optional(),
     evidenceCode: z.string().trim().min(2).max(64).optional(),
     evidenceFileName: z.string().trim().max(255).optional(),
-    evidenceDataUrl: evidenceDataUrlSchema.optional(),
+    evidenceFileId: uuid.optional(),
   })
   .strict();

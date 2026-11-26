@@ -117,11 +117,11 @@ export interface TicketsListResponse {
 }
 
 export interface TicketAttachmentUploadPayload {
-  mediaKind: 'image' | 'video';
-  evidenceCode: string;
-  fileName: string;
-  mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'video/mp4' | 'video/webm';
-  dataUrl?: string | undefined;
+  fileId: string;
+  mediaKind?: 'image' | 'video' | undefined;
+  evidenceCode?: string | undefined;
+  fileName?: string | undefined;
+  mimeType?: 'image/jpeg' | 'image/png' | 'image/webp' | 'video/mp4' | 'video/webm' | undefined;
   byteSize?: number | undefined;
   durationSeconds?: number | null | undefined;
 }

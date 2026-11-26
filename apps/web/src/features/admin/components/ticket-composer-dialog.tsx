@@ -14,6 +14,7 @@ import { NativeSelect } from '@/components/ui/native-select';
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { buildCodeFromFileName } from '@/features/admin/components/evidence-upload-field';
+import { uploadFileApi } from '@/lib/files-api';
 import {
   TICKET_CATEGORIES,
   type TicketCategory,
@@ -58,18 +59,6 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () =>
-      typeof reader.result === 'string'
-        ? resolve(reader.result)
-        : reject(new Error('Không đọc được nội dung tệp.'));
-    reader.onerror = () => reject(new Error('Không đọc được tệp đã chọn.'));
-    reader.readAsDataURL(file);
-  });
-}
-
 function readVideoDurationSeconds(file: File): Promise<number> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
@@ -92,6 +81,16 @@ function readVideoDurationSeconds(file: File): Promise<number> {
   });
 }
 
+interface PendingTicketAttachment {
+  file: File;
+  mediaKind: 'image' | 'video';
+  evidenceCode: string;
+  fileName: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'video/mp4' | 'video/webm';
+  byteSize: number;
+  durationSeconds: number | null;
+}
+
 export function TicketComposerDialog({
   open,
   onOpenChange,
@@ -105,7 +104,7 @@ export function TicketComposerDialog({
   const [assigneeId, setAssigneeId] = React.useState<string>('');
   const [title, setTitle] = React.useState('');
   const [description, setDescription] = React.useState('');
-  const [attachments, setAttachments] = React.useState<TicketAttachmentUploadPayload[]>([]);
+  const [attachments, setAttachments] = React.useState<PendingTicketAttachment[]>([]);
   const [mediaError, setMediaError] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
@@ -135,7 +134,7 @@ export function TicketComposerDialog({
     let nextImages = attachments.filter((a) => a.mediaKind === 'image').length;
     let nextVideos = attachments.filter((a) => a.mediaKind === 'video').length;
 
-    const prepared: TicketAttachmentUploadPayload[] = [];
+    const prepared: PendingTicketAttachment[] = [];
     try {
       for (const file of files) {
         const isImage = ALLOWED_IMAGE_MIMES.has(file.type);
@@ -157,13 +156,12 @@ export function TicketComposerDialog({
             setMediaError(`Ảnh "${file.name}" vượt quá giới hạn 5 MB.`);
             return;
           }
-          const dataUrl = await readFileAsDataUrl(file);
           prepared.push({
+            file,
             mediaKind: 'image',
             evidenceCode: buildCodeFromFileName(file.name, 'SC'),
             fileName: file.name,
             mimeType: file.type as 'image/jpeg' | 'image/png' | 'image/webp',
-            dataUrl,
             byteSize: file.size,
             durationSeconds: null,
           });
@@ -184,13 +182,12 @@ export function TicketComposerDialog({
             );
             return;
           }
-          const dataUrl = await readFileAsDataUrl(file);
           prepared.push({
+            file,
             mediaKind: 'video',
             evidenceCode: buildCodeFromFileName(file.name, 'SCV'),
             fileName: file.name,
             mimeType: file.type as 'video/mp4' | 'video/webm',
-            dataUrl,
             byteSize: file.size,
             durationSeconds,
           });
@@ -226,6 +223,23 @@ export function TicketComposerDialog({
 
     setIsSubmitting(true);
     try {
+      const uploadedAttachments: TicketAttachmentUploadPayload[] = await Promise.all(
+        attachments.map(async (item) => {
+          const uploaded = await uploadFileApi(item.file, 'ticket_attachment', {
+            fileName: item.fileName,
+          });
+          return {
+            fileId: uploaded.id,
+            mediaKind: item.mediaKind,
+            evidenceCode: item.evidenceCode,
+            fileName: uploaded.fileName,
+            mimeType: uploaded.mimeType as TicketAttachmentUploadPayload['mimeType'],
+            byteSize: uploaded.byteSize,
+            durationSeconds: item.durationSeconds,
+          };
+        }),
+      );
+
       const created = await createTicketApi({
         roomId,
         category,
@@ -233,7 +247,7 @@ export function TicketComposerDialog({
         assigneeId: assigneeId || null,
         title: title.trim(),
         description: description.trim(),
-        attachments: attachments.length > 0 ? attachments : undefined,
+        attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined,
       });
 
       onCreated(created);

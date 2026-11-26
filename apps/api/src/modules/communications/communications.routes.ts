@@ -1,6 +1,8 @@
 import { Router } from 'express';
+import type { FileObject } from '@prisma/client';
 import { currentLease, fail, type PortalContextHelpers, type Tx } from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
+import { assertAvailableFile, signFileUrlMap } from '../files/index.js';
 import {
   buildNoticeEtag,
   buildNoticeRecipientsReadList,
@@ -36,7 +38,7 @@ const noticeInclude = {
       floor: true,
     },
   },
-  attachments: { orderBy: { createdAt: 'asc' as const } },
+  attachments: { orderBy: { createdAt: 'asc' as const }, include: { file: true } },
   revisions: { orderBy: { version: 'desc' as const } },
 } as const;
 
@@ -73,8 +75,9 @@ type NoticeRow = {
     id: string;
     evidenceCode: string;
     fileName: string;
-    dataUrl: string | null;
+    fileId: string | null;
     byteSize: number | null;
+    file?: Pick<FileObject, 'id' | 'objectKey' | 'status' | 'mimeType' | 'mediaKind'> | null;
   }[];
   revisions: {
     version: number;
@@ -120,11 +123,47 @@ async function loadResidentDirectory(
     .sort((a, b) => a.roomCode.localeCompare(b.roomCode, 'vi'));
 }
 
-function serializeAdminNotice(
+async function resolveNoticeAttachmentRows(
+  tx: Tx,
+  tenantId: string,
+  attachments: readonly {
+    fileId: string;
+    evidenceCode?: string | undefined;
+    fileName?: string | undefined;
+    byteSize?: number | null | undefined;
+  }[],
+) {
+  const rows: {
+    fileId: string;
+    evidenceCode: string;
+    fileName: string;
+    byteSize: number;
+  }[] = [];
+  for (let i = 0; i < attachments.length; i += 1) {
+    const att = attachments[i]!;
+    const file = await assertAvailableFile(tx, {
+      fileId: att.fileId,
+      tenantId,
+      allowedPurposes: ['notice_attachment'],
+    });
+    rows.push({
+      fileId: file.id,
+      evidenceCode: att.evidenceCode?.trim() || `TB-${file.id.slice(0, 8).toUpperCase()}`,
+      fileName: att.fileName?.trim() || file.fileName,
+      byteSize: file.byteSize,
+    });
+  }
+  return rows;
+}
+
+async function serializeAdminNotice(
   notice: NoticeRow,
   directory: readonly DirectoryResidentRecord[],
   now: Date = new Date(),
+  preSignedUrls?: ReadonlyMap<string, string>,
 ) {
+  const urlMap =
+    preSignedUrls ?? (await signFileUrlMap(notice.attachments.map((a) => a.file)));
   const recipientResidentIds = notice.recipients.map((r) => r.residentId);
   const readsByUserId = new Map<string, string>(
     notice.reads
@@ -182,9 +221,12 @@ function serializeAdminNotice(
     readCount: recipients.filter((r) => r.readAt !== null).length,
     attachments: notice.attachments.map((a) => ({
       id: a.id,
+      fileId: a.fileId,
       evidenceCode: a.evidenceCode,
       fileName: a.fileName,
-      dataUrl: a.dataUrl,
+      url: a.fileId ? (urlMap.get(a.fileId) ?? null) : null,
+      mimeType: a.file?.mimeType ?? null,
+      mediaKind: a.file?.mediaKind ?? null,
       byteSize: a.byteSize,
     })),
     revisions: notice.revisions.map((rev) => ({
@@ -219,7 +261,12 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
       loadResidentDirectory(db, ctx.tenantId),
     ]);
 
-    const allSerialized = notices.map((n) => serializeAdminNotice(n, directory, now));
+    const urlMap = await signFileUrlMap(
+      notices.flatMap((n) => n.attachments.map((a) => a.file)),
+    );
+    const allSerialized = await Promise.all(
+      notices.map((n) => serializeAdminNotice(n, directory, now, urlMap)),
+    );
     const summary = summarizeNotices(allSerialized);
 
     const search = query.search?.toLowerCase() ?? '';
@@ -274,7 +321,7 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
     ]);
     if (!notice) return fail(404, 'Không tìm thấy thông báo.');
 
-    const serialized = serializeAdminNotice(notice, directory, now);
+    const serialized = await serializeAdminNotice(notice, directory, now);
     res.setHeader('ETag', serialized.etag);
     res.json({ data: serialized });
   });
@@ -334,6 +381,11 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
           ? uniqueResidentIds.map((residentId) => ({ residentId }))
           : [];
 
+      const verifiedAttachments =
+        input.attachments.length > 0
+          ? await resolveNoticeAttachmentRows(tx, ctx.tenantId, input.attachments)
+          : [];
+
       const created = await tx.notice.create({
         data: {
           tenantId: ctx.tenantId,
@@ -358,15 +410,10 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
                 },
               }
             : {}),
-          ...(input.attachments.length > 0
+          ...(verifiedAttachments.length > 0
             ? {
                 attachments: {
-                  create: input.attachments.map((att) => ({
-                    evidenceCode: att.evidenceCode,
-                    fileName: att.fileName,
-                    dataUrl: att.dataUrl ?? null,
-                    byteSize: att.byteSize ?? null,
-                  })),
+                  create: verifiedAttachments,
                 },
               }
             : {}),
@@ -406,7 +453,7 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
         await audit(tx, ctx, 'notices.draft_created', created.id);
       }
 
-      return serializeAdminNotice(created, directory, now);
+      return await serializeAdminNotice(created, directory, now);
     });
 
     res.setHeader('ETag', result.etag);
@@ -511,7 +558,7 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
       });
       await audit(tx, ctx, 'notices.published', id);
 
-      return serializeAdminNotice(updated, directory, now);
+      return await serializeAdminNotice(updated, directory, now);
     });
 
     res.setHeader('ETag', result.etag);
@@ -647,15 +694,16 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
       }
 
       if (input.attachments !== undefined) {
+        const verifiedAttachments =
+          input.attachments.length > 0
+            ? await resolveNoticeAttachmentRows(tx, ctx.tenantId, input.attachments)
+            : [];
         await tx.noticeAttachment.deleteMany({ where: { noticeId: id } });
-        if (input.attachments.length > 0) {
+        if (verifiedAttachments.length > 0) {
           await tx.noticeAttachment.createMany({
-            data: input.attachments.map((att) => ({
+            data: verifiedAttachments.map((att) => ({
               noticeId: id,
-              evidenceCode: att.evidenceCode,
-              fileName: att.fileName,
-              dataUrl: att.dataUrl ?? null,
-              byteSize: att.byteSize ?? null,
+              ...att,
             })),
           });
         }
@@ -713,7 +761,7 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
         await audit(tx, ctx, 'notices.draft_updated', id);
       }
 
-      return serializeAdminNotice(updated, directory, now);
+      return await serializeAdminNotice(updated, directory, now);
     });
 
     res.setHeader('ETag', result.etag);
@@ -763,7 +811,7 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
       await audit(tx, ctx, 'notices.withdrawn', id);
 
       const directory = await loadResidentDirectory(tx, ctx.tenantId);
-      return serializeAdminNotice(updated, directory, now);
+      return await serializeAdminNotice(updated, directory, now);
     });
 
     res.setHeader('ETag', result.etag);
@@ -832,58 +880,64 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
       where: { tenantId: ctx.tenantId, status: 'published' },
       include: {
         recipients: { select: { residentId: true } },
-        attachments: { orderBy: { createdAt: 'asc' } },
+        attachments: { orderBy: { createdAt: 'asc' }, include: { file: true } },
         reads: { where: { userId: ctx.user.id }, select: { readAt: true, readRevision: true } },
       },
       orderBy: [{ publishedAt: 'desc' }],
     });
 
-    const visible = notices
-      .filter(
-        (n) =>
-          isNoticeVisibleToResidentAt(
-            { status: n.status, visibleFrom: n.visibleFrom, expiresAt: n.expiresAt },
-            now,
-          ) &&
-          matchesNoticeTarget(
-            {
-              targetScope: n.targetScope,
-              targetFilter: n.targetFilter,
-              recipientResidentIds: n.recipients.map((r) => r.residentId),
-            },
-            {
-              residentId: resident?.id ?? null,
-              roomCode: room?.code ?? null,
-              floor: room?.floor ?? null,
-            },
-          ),
-      )
-      .map((n) => {
-        const readRecord = n.reads[0];
-        const effectiveReadAt =
-          readRecord && (readRecord.readRevision ?? 1) >= n.revision
-            ? readRecord.readAt.toISOString()
-            : null;
-        return {
-          id: n.id,
-          title: n.title,
-          body: n.body,
-          importance: n.importance,
-          revision: n.revision,
-          publishedByName: n.publishedByName,
-          publishedAt: n.publishedAt?.toISOString() ?? n.createdAt.toISOString(),
-          visibleFrom: n.visibleFrom?.toISOString() ?? null,
-          expiresAt: n.expiresAt?.toISOString() ?? null,
-          readAt: effectiveReadAt,
-          attachments: n.attachments.map((a) => ({
-            id: a.id,
-            evidenceCode: a.evidenceCode,
-            fileName: a.fileName,
-            dataUrl: a.dataUrl,
-            byteSize: a.byteSize,
-          })),
-        };
-      });
+    const visibleNotices = notices.filter(
+      (n) =>
+        isNoticeVisibleToResidentAt(
+          { status: n.status, visibleFrom: n.visibleFrom, expiresAt: n.expiresAt },
+          now,
+        ) &&
+        matchesNoticeTarget(
+          {
+            targetScope: n.targetScope,
+            targetFilter: n.targetFilter,
+            recipientResidentIds: n.recipients.map((r) => r.residentId),
+          },
+          {
+            residentId: resident?.id ?? null,
+            roomCode: room?.code ?? null,
+            floor: room?.floor ?? null,
+          },
+        ),
+    );
+    const residentUrlMap = await signFileUrlMap(
+      visibleNotices.flatMap((n) => n.attachments.map((a) => a.file)),
+    );
+
+    const visible = visibleNotices.map((n) => {
+      const readRecord = n.reads[0];
+      const effectiveReadAt =
+        readRecord && (readRecord.readRevision ?? 1) >= n.revision
+          ? readRecord.readAt.toISOString()
+          : null;
+      return {
+        id: n.id,
+        title: n.title,
+        body: n.body,
+        importance: n.importance,
+        revision: n.revision,
+        publishedByName: n.publishedByName,
+        publishedAt: n.publishedAt?.toISOString() ?? n.createdAt.toISOString(),
+        visibleFrom: n.visibleFrom?.toISOString() ?? null,
+        expiresAt: n.expiresAt?.toISOString() ?? null,
+        readAt: effectiveReadAt,
+        attachments: n.attachments.map((a) => ({
+          id: a.id,
+          fileId: a.fileId,
+          evidenceCode: a.evidenceCode,
+          fileName: a.fileName,
+          url: a.fileId ? (residentUrlMap.get(a.fileId) ?? null) : null,
+          mimeType: a.file?.mimeType ?? null,
+          mediaKind: a.file?.mediaKind ?? null,
+          byteSize: a.byteSize,
+        })),
+      };
+    });
 
     const sorted = sortResidentNoticesNewestFirst(visible);
     const unreadCount = sorted.filter((n) => n.readAt === null).length;
@@ -908,7 +962,7 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
         where: { id, tenantId: ctx.tenantId, status: 'published' },
         include: {
           recipients: { select: { residentId: true } },
-          attachments: { orderBy: { createdAt: 'asc' } },
+          attachments: { orderBy: { createdAt: 'asc' }, include: { file: true } },
           reads: { where: { userId: ctx.user.id }, select: { readAt: true, readRevision: true } },
         },
       }),
@@ -945,6 +999,8 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
         ? readRecord.readAt.toISOString()
         : null;
 
+    const detailUrlMap = await signFileUrlMap(notice.attachments.map((a) => a.file));
+
     res.json({
       data: {
         id: notice.id,
@@ -959,9 +1015,12 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
         readAt: effectiveReadAt,
         attachments: notice.attachments.map((a) => ({
           id: a.id,
+          fileId: a.fileId,
           evidenceCode: a.evidenceCode,
           fileName: a.fileName,
-          dataUrl: a.dataUrl,
+          url: a.fileId ? (detailUrlMap.get(a.fileId) ?? null) : null,
+          mimeType: a.file?.mimeType ?? null,
+          mediaKind: a.file?.mediaKind ?? null,
           byteSize: a.byteSize,
         })),
       },

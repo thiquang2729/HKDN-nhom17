@@ -8,23 +8,15 @@ import {
   TICKET_STATUSES,
 } from './tickets.domain.js';
 
-const imageDataUrlSchema = z
-  .string()
-  .max(TICKET_MEDIA_LIMITS.maxImageDataUrlChars)
-  .regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/);
-
-const mediaDataUrlSchema = z
-  .string()
-  .max(TICKET_MEDIA_LIMITS.maxVideoDataUrlChars)
-  .regex(/^data:(image\/(jpeg|png|webp)|video\/(mp4|webm));base64,[A-Za-z0-9+/]+={0,2}$/);
-
 export const ticketAttachmentInputSchema = z
   .object({
-    mediaKind: z.enum(['image', 'video']).default('image'),
-    evidenceCode: z.string().trim().min(2).max(64),
-    fileName: z.string().trim().min(1).max(255),
-    mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm']),
-    dataUrl: mediaDataUrlSchema.optional(),
+    fileId: uuid,
+    mediaKind: z.enum(['image', 'video']).optional(),
+    evidenceCode: z.string().trim().min(2).max(64).optional(),
+    fileName: z.string().trim().min(1).max(255).optional(),
+    mimeType: z
+      .enum(['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm'])
+      .optional(),
     byteSize: z.number().int().min(1).max(20_000_000).optional(),
     durationSeconds: z
       .number()
@@ -34,32 +26,7 @@ export const ticketAttachmentInputSchema = z
       .nullable()
       .optional(),
   })
-  .strict()
-  .superRefine((val, ctx) => {
-    if (val.mediaKind === 'image' && !val.mimeType.startsWith('image/')) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['mimeType'],
-        message: 'Định dạng MIME không khớp với loại tệp ảnh.',
-      });
-    }
-    if (val.mediaKind === 'video') {
-      if (!val.mimeType.startsWith('video/')) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['mimeType'],
-          message: 'Định dạng MIME không khớp với loại tệp video.',
-        });
-      }
-      if (val.durationSeconds === undefined || val.durationSeconds === null || val.durationSeconds <= 0) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['durationSeconds'],
-          message: 'Video đính kèm bắt buộc khai báo thời lượng hợp lệ (1–30 giây).',
-        });
-      }
-    }
-  });
+  .strict();
 
 export const listTicketsQuerySchema = z.object({
   status: z.enum(TICKET_STATUSES).optional(),
@@ -75,7 +42,7 @@ export const createResidentTicketSchema = z
     description: z.string().trim().min(5).max(2000),
     category: z.string().trim().min(2).max(60),
     priority: z.enum(TICKET_PRIORITIES).default('normal'),
-    evidenceDataUrl: imageDataUrlSchema.optional(),
+    evidenceFileId: uuid.optional(),
     attachments: z.array(ticketAttachmentInputSchema).max(6).optional(),
   })
   .strict();
@@ -89,7 +56,7 @@ export const createAdminTicketSchema = z
     priority: z.enum(TICKET_PRIORITIES).default('normal'),
     assigneeId: uuid.nullable().optional(),
     externalContractorNote: z.string().trim().max(500).nullable().optional(),
-    evidenceDataUrl: imageDataUrlSchema.optional(),
+    evidenceFileId: uuid.optional(),
     attachments: z.array(ticketAttachmentInputSchema).max(6).optional(),
   })
   .strict();
@@ -141,6 +108,7 @@ export const recordTicketCostSchema = z
     costAllocation: z.enum(TICKET_COST_ALLOCATIONS),
     costVnd: z.number().int().min(0).max(1_000_000_000),
     note: z.string().trim().min(2).max(500).optional(),
+    evidenceFileId: uuid.nullable().optional(),
   })
   .strict();
 

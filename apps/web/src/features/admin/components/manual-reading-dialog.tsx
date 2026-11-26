@@ -25,6 +25,7 @@ import {
   EvidenceUploadField,
   type EvidenceAttachmentValue,
 } from '@/features/admin/components/evidence-upload-field';
+import { uploadFileApi } from '@/lib/files-api';
 import type {
   ReadingPurpose,
   UtilityKind,
@@ -240,8 +241,8 @@ export function ManualReadingDialog({
       return;
     }
 
-    if (!isEditMode && !evidence.previewUrl?.startsWith('data:image/')) {
-      setFormError('Ảnh đồng hồ phải là tệp ảnh JPEG, PNG hoặc WebP hợp lệ.');
+    if (!isEditMode && !evidence.file && !evidence.fileId) {
+      setFormError('Vui lòng chọn ảnh đồng hồ hợp lệ (JPEG, PNG hoặc WebP).');
       return;
     }
     if (!isEditMode && purpose === 'period_close' && !billingPeriodId) {
@@ -255,6 +256,16 @@ export function ManualReadingDialog({
 
     setSaving(true);
     try {
+      let resolvedFileId = evidence.fileId;
+      let resolvedFileName = evidence.fileName;
+      if (evidence.file) {
+        const uploaded = await uploadFileApi(evidence.file, 'meter_evidence', {
+          fileName: evidence.fileName,
+        });
+        resolvedFileId = uploaded.id;
+        resolvedFileName = uploaded.fileName;
+      }
+
       if (isEditMode && editingApiReading) {
         const updated = await updateMeterReadingApi(
           editingApiReading.id,
@@ -263,10 +274,10 @@ export function ManualReadingDialog({
             currentValue: currNumber,
             readAt: localDateTimeInputToIso(readAt),
             evidenceCode: evidence.evidenceCode,
-            evidenceFileName: evidence.fileName,
-            evidenceDataUrl:
-              evidence.previewUrl && evidence.previewUrl !== originalEvidenceUrl
-                ? evidence.previewUrl
+            evidenceFileName: resolvedFileName,
+            evidenceFileId:
+              resolvedFileId && evidence.previewUrl !== originalEvidenceUrl
+                ? resolvedFileId
                 : undefined,
             auditNote,
           },
@@ -277,6 +288,10 @@ export function ManualReadingDialog({
         );
         onOpenChange(false);
       } else {
+        if (!resolvedFileId) {
+          setFormError('Không thể tải ảnh đồng hồ lên hệ thống lưu trữ.');
+          return;
+        }
         const created = await createMeterReadingApi({
           roomId,
           utility,
@@ -288,8 +303,8 @@ export function ManualReadingDialog({
           currentValue: currNumber,
           readAt: localDateTimeInputToIso(readAt),
           evidenceCode: evidence.evidenceCode,
-          evidenceFileName: evidence.fileName,
-          evidenceDataUrl: evidence.previewUrl!,
+          evidenceFileName: resolvedFileName,
+          evidenceFileId: resolvedFileId,
         });
         onSaved?.(
           `Đã lưu chỉ số ${created.utility === 'electricity' ? 'điện' : 'nước'} phòng ${created.roomCode} (${formatNumber(created.consumption)} ${created.unit}) kèm ảnh ${created.evidenceCode}.`,

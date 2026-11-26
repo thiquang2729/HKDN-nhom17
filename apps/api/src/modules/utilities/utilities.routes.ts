@@ -9,6 +9,7 @@ import {
   type Tx,
 } from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
+import { assertAvailableFile, signFileUrl } from '../files/index.js';
 import {
   buildReadingEtag,
   buildUtilityMonthlySeries,
@@ -29,6 +30,7 @@ const meterReadingInclude = {
   room: true,
   billingPeriod: true,
   contract: { include: { resident: { include: { user: true } } } },
+  evidenceFile: true,
 } as const;
 
 const meterReadingListSelect = {
@@ -47,6 +49,7 @@ const meterReadingListSelect = {
   readAt: true,
   evidenceCode: true,
   evidenceFileName: true,
+  evidenceFileId: true,
   lockedForBilling: true,
   actorId: true,
   actorName: true,
@@ -61,11 +64,9 @@ const meterReadingListSelect = {
 } as const;
 
 type FullMeterReading = Prisma.MeterReadingGetPayload<{ include: typeof meterReadingInclude }>;
-type ListMeterReading = Prisma.MeterReadingGetPayload<{ select: typeof meterReadingListSelect }> & {
-  evidenceDataUrl?: string | null;
-};
+type ListMeterReading = Prisma.MeterReadingGetPayload<{ select: typeof meterReadingListSelect }>;
 
-function serializeMeterReading(
+async function serializeMeterReading(
   r: FullMeterReading | ListMeterReading,
   options?: { includeEvidenceData?: boolean },
 ) {
@@ -76,6 +77,12 @@ function serializeMeterReading(
     (r.purpose === 'move_out'
       ? `Trả phòng${contractCode ? ` · ${contractCode}` : ''}`
       : 'Chốt kỳ');
+  const evidencePreviewUrl =
+    options?.includeEvidenceData === false
+      ? null
+      : 'evidenceFile' in r
+        ? await signFileUrl(r.evidenceFile)
+        : null;
 
   return {
     id: r.id,
@@ -97,9 +104,9 @@ function serializeMeterReading(
     unit: r.unit,
     readAt: r.readAt.toISOString(),
     evidenceCode: r.evidenceCode,
+    evidenceFileId: r.evidenceFileId ?? null,
     evidenceFileName: r.evidenceFileName,
-    evidencePreviewUrl:
-      options?.includeEvidenceData === false ? null : (r.evidenceDataUrl ?? null),
+    evidencePreviewUrl,
     lockedForBilling: r.lockedForBilling,
     actorId: r.actorId,
     actorName: r.actorName,
@@ -440,7 +447,9 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
     const paged = filtered.slice(offset, offset + query.pageSize);
 
     res.json({
-      data: paged.map((r) => serializeMeterReading(r, { includeEvidenceData: false })),
+      data: await Promise.all(
+        paged.map((r) => serializeMeterReading(r, { includeEvidenceData: false })),
+      ),
       pagination: {
         page: safePage,
         pageSize: query.pageSize,
@@ -460,7 +469,7 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
     });
     if (!reading) return fail(404, 'Không tìm thấy bản ghi chỉ số.');
     res.setHeader('ETag', buildReadingEtag(reading));
-    res.json({ data: serializeMeterReading(reading) });
+    res.json({ data: await serializeMeterReading(reading) });
   });
 
   router.post('/me/meter-readings', async (req, res) => {
@@ -592,6 +601,12 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
       const calc = computeConsumption(previousValue, currentValue);
       if (!calc.ok) return fail(422, calc.message);
 
+      const evidenceFile = await assertAvailableFile(tx, {
+        fileId: input.evidenceFileId,
+        tenantId: ctx.tenantId,
+        allowedPurposes: ['meter_evidence'],
+      });
+
       const created = await tx.meterReading.create({
         data: {
           tenantId: ctx.tenantId,
@@ -607,8 +622,8 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
           unit: UTILITY_UNITS[input.utility],
           readAt,
           evidenceCode: input.evidenceCode,
-          evidenceFileName: input.evidenceFileName ?? null,
-          evidenceDataUrl: input.evidenceDataUrl,
+          evidenceFileName: input.evidenceFileName ?? evidenceFile.fileName,
+          evidenceFileId: evidenceFile.id,
           actorId: ctx.user.id,
           actorName: ctx.user.displayName,
           auditNote: input.auditNote ?? null,
@@ -621,7 +636,7 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
     });
 
     res.setHeader('ETag', buildReadingEtag(data));
-    res.status(201).json({ data: serializeMeterReading(data) });
+    res.status(201).json({ data: await serializeMeterReading(data) });
   });
 
   router.patch('/me/meter-readings/:id', async (req, res) => {
@@ -699,6 +714,14 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
       const calc = computeConsumption(nextPreviousValue, nextCurrentValue);
       if (!calc.ok) return fail(422, calc.message);
 
+      const verifiedEvidence = input.evidenceFileId
+        ? await assertAvailableFile(tx, {
+            fileId: input.evidenceFileId,
+            tenantId: ctx.tenantId,
+            allowedPurposes: ['meter_evidence'],
+          })
+        : null;
+
       const updated = await tx.meterReading.update({
         where: { id },
         data: {
@@ -709,10 +732,10 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
           ...(input.evidenceCode ? { evidenceCode: input.evidenceCode } : {}),
           ...(input.evidenceFileName !== undefined
             ? { evidenceFileName: input.evidenceFileName }
-            : {}),
-          ...(input.evidenceDataUrl !== undefined
-            ? { evidenceDataUrl: input.evidenceDataUrl }
-            : {}),
+            : verifiedEvidence
+              ? { evidenceFileName: verifiedEvidence.fileName }
+              : {}),
+          ...(verifiedEvidence ? { evidenceFileId: verifiedEvidence.id } : {}),
           updatedById: ctx.user.id,
           updatedByName: ctx.user.displayName,
           updatedAt: new Date(),
@@ -726,7 +749,7 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
     });
 
     res.setHeader('ETag', buildReadingEtag(data));
-    res.json({ data: serializeMeterReading(data) });
+    res.json({ data: await serializeMeterReading(data) });
   });
 
   return router;

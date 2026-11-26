@@ -229,6 +229,27 @@ function createTicketsTestHarness() {
         return entry;
       },
     },
+    fileObject: {
+      findUnique: async ({ where }: { where: { id: string } }) =>
+        where.id === '77777777-7777-4777-8777-777777777711'
+          ? {
+              id: where.id,
+              tenantId: TENANT_ID,
+              uploadedById: USER_RES_1,
+              purpose: 'ticket_attachment',
+              storageProvider: 'memory',
+              bucket: 'hkdn-test-memory',
+              objectKey: `hkdn/${TENANT_ID}/ticket_attachment/2026/11/ro-nuoc.png`,
+              fileName: 'ro-nuoc.png',
+              mimeType: 'image/png',
+              mediaKind: 'image',
+              byteSize: 120,
+              checksumSha256: 'a'.repeat(64),
+              status: 'available',
+              createdAt: new Date(),
+            }
+          : null,
+    },
     outboxJob: {
       create: async ({ data }: { data: { jobType: string; idempotencyKey: string } }) => {
         const job = { id: nextUuid(), jobType: data.jobType, idempotencyKey: data.idempotencyKey };
@@ -480,12 +501,9 @@ describe('tickets.routes', () => {
         priority: 'urgent',
         attachments: [
           {
-            mediaKind: 'image',
+            fileId: '77777777-7777-4777-8777-777777777711',
             evidenceCode: 'SC-001',
             fileName: 'ro-nuoc.png',
-            mimeType: 'image/png',
-            dataUrl: TINY_PNG,
-            byteSize: 120,
           },
         ],
       });

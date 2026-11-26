@@ -21,22 +21,33 @@ interface EvidencePreviewDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-const SAFE_PREVIEW_DATA_URL_REGEX =
-  /^data:(image\/(jpeg|png|webp|svg\+xml)|video\/(mp4|webm)|application\/pdf);/i;
+function isSafePreviewUrl(rawUrl: string | undefined): rawUrl is string {
+  if (!rawUrl) return false;
+  if (rawUrl.startsWith('https://') || rawUrl.startsWith('blob:')) return true;
+  if (rawUrl.startsWith('http://localhost') || rawUrl.startsWith('http://127.0.0.1')) return true;
+  return false;
+}
+
+function detectKindFromUrl(url: string | undefined): 'pdf' | 'video' | 'image' {
+  if (!url) return 'image';
+  try {
+    const pathname = new URL(url).pathname.toLowerCase();
+    if (pathname.endsWith('.pdf')) return 'pdf';
+    if (pathname.endsWith('.mp4') || pathname.endsWith('.webm')) return 'video';
+  } catch {
+    // ignore malformed URL
+  }
+  return 'image';
+}
 
 export function EvidencePreviewDialog({
   item,
   onOpenChange,
 }: EvidencePreviewDialogProps) {
-  const safeUrl =
-    item?.previewUrl && SAFE_PREVIEW_DATA_URL_REGEX.test(item.previewUrl)
-      ? item.previewUrl
-      : undefined;
-
-  const isVideo =
-    item?.mediaKind === 'video' || Boolean(safeUrl?.startsWith('data:video/'));
-  const isPdf =
-    item?.mediaKind === 'pdf' || Boolean(safeUrl?.startsWith('data:application/pdf'));
+  const safeUrl = isSafePreviewUrl(item?.previewUrl) ? item.previewUrl : undefined;
+  const resolvedKind = item?.mediaKind ?? detectKindFromUrl(safeUrl);
+  const isVideo = resolvedKind === 'video';
+  const isPdf = resolvedKind === 'pdf';
 
   return (
     <Dialog
@@ -65,6 +76,8 @@ export function EvidencePreviewDialog({
             <DialogFooter>
               <a
                 href={safeUrl}
+                target="_blank"
+                rel="noreferrer"
                 download={`${item?.code ?? 'tai-lieu'}.pdf`}
                 className="inline-flex"
               >

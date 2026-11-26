@@ -25,6 +25,7 @@ import {
   EvidenceUploadField,
   type EvidenceAttachmentValue,
 } from '@/features/admin/components/evidence-upload-field';
+import { uploadFileApi } from '@/lib/files-api';
 import { createCashLedgerEntryApi } from '@/features/admin/lib/cash-ledger-api';
 import {
   formatVnd,
@@ -120,9 +121,15 @@ export function CashEntryDialog({
         ? new Date().toISOString()
         : parsedDate.toISOString();
       const fallbackCode = `${direction === 'income' ? 'PT_QUY' : 'PC_QUY'}_${String(Date.now()).slice(-6)}`;
-      const isAllowedDataUrl =
-        evidence?.previewUrl &&
-        /^data:(image\/(jpeg|png|webp)|application\/pdf);base64,/.test(evidence.previewUrl);
+      let resolvedFileId = evidence?.fileId;
+      let resolvedFileName = evidence?.fileName;
+      if (evidence?.file) {
+        const uploaded = await uploadFileApi(evidence.file, 'ledger_evidence', {
+          fileName: evidence.fileName,
+        });
+        resolvedFileId = uploaded.id;
+        resolvedFileName = uploaded.fileName;
+      }
 
       await createCashLedgerEntryApi(
         {
@@ -134,8 +141,8 @@ export function CashEntryDialog({
           occurredAt: isoOccurredAt,
           channelLabel: direction === 'income' ? 'Thu ngoài hóa đơn' : 'Chi vận hành',
           evidenceCode: evidence?.evidenceCode?.trim() || fallbackCode,
-          ...(evidence?.fileName ? { evidenceFileName: evidence.fileName } : {}),
-          ...(isAllowedDataUrl ? { evidenceDataUrl: evidence.previewUrl } : {}),
+          ...(resolvedFileName ? { evidenceFileName: resolvedFileName } : {}),
+          ...(resolvedFileId ? { evidenceFileId: resolvedFileId } : {}),
         },
         idempotencyKeyRef.current,
       );
@@ -263,6 +270,7 @@ export function CashEntryDialog({
 
             <EvidenceUploadField
               id="ce-evidence-file"
+              purpose="ledger_evidence"
               label="Chứng từ đối soát (ảnh / PDF)"
               value={evidence}
               sampleCodePrefix={direction === 'income' ? 'PT_QUY' : 'PC_QUY'}

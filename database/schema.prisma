@@ -11,14 +11,17 @@ model User {
   displayName String @db.VarChar(120)
   passwordHash String @db.VarChar(255)
   phone String? @unique @db.VarChar(24)
-  avatarDataUrl String? @db.MediumText
+  avatarFileId String? @db.Char(36)
   status String @default("active") @db.VarChar(20)
   emailVerifiedAt DateTime @default(now())
   createdAt DateTime @default(now())
+  avatarFile FileObject? @relation("UserAvatarFile", fields:[avatarFileId], references:[id], onDelete: SetNull)
+  uploadedFiles FileObject[] @relation("UploadedFiles")
   memberships Membership[]
   sessions Session[]
   residents Resident[]
   noticeReads NoticeRead[]
+  @@index([avatarFileId])
 }
 model Organization {
   id String @id @default(uuid()) @db.Char(36)
@@ -44,6 +47,7 @@ model Organization {
   tickets Ticket[]
   notices Notice[]
   outboxJobs OutboxJob[]
+  files FileObject[]
 }
 model Floor {
   id String @id @default(uuid()) @db.Char(36)
@@ -272,7 +276,7 @@ model MeterReading {
   readAt DateTime @default(now())
   evidenceCode String @db.VarChar(64)
   evidenceFileName String? @db.VarChar(255)
-  evidenceDataUrl String? @db.MediumText
+  evidenceFileId String? @db.Char(36)
   lockedForBilling Boolean @default(false)
   actorId String @db.Char(36)
   actorName String @db.VarChar(120)
@@ -285,9 +289,11 @@ model MeterReading {
   room Room @relation(fields:[roomId, tenantId], references:[id, tenantId])
   billingPeriod BillingPeriod? @relation(fields:[billingPeriodId, tenantId], references:[id, tenantId])
   contract Contract? @relation(fields:[contractId, tenantId], references:[id, tenantId])
+  evidenceFile FileObject? @relation(fields:[evidenceFileId], references:[id], onDelete: SetNull)
   invoiceLines InvoiceLine[]
   @@index([tenantId, roomId, utility, readAt])
   @@index([tenantId, billingPeriodId, roomId, utility])
+  @@index([evidenceFileId])
 }
 
 model Invoice {
@@ -356,7 +362,7 @@ model Payment {
   externalReference String? @db.VarChar(120)
   evidenceCode String @db.VarChar(64)
   evidenceFileName String? @db.VarChar(255)
-  evidenceDataUrl String? @db.MediumText
+  evidenceFileId String? @db.Char(36)
   actorId String @db.Char(36)
   actorName String @db.VarChar(120)
   excessResolved Boolean @default(false)
@@ -368,9 +374,11 @@ model Payment {
   createdAt DateTime @default(now())
   tenant Organization @relation(fields:[tenantId], references:[id])
   invoice Invoice @relation(fields:[invoiceId, tenantId], references:[id, tenantId])
+  evidenceFile FileObject? @relation(fields:[evidenceFileId], references:[id], onDelete: SetNull)
   @@unique([tenantId, idempotencyKey])
   @@unique([tenantId, externalReference])
   @@index([tenantId, invoiceId, receivedAt])
+  @@index([evidenceFileId])
 }
 
 model DebtReminder {
@@ -403,7 +411,7 @@ model CashLedgerEntry {
   channelLabel String @db.VarChar(60)
   evidenceCode String @db.VarChar(64)
   evidenceFileName String? @db.VarChar(255)
-  evidenceDataUrl String? @db.MediumText
+  evidenceFileId String? @db.Char(36)
   sourceInvoiceId String? @db.Char(36)
   sourcePaymentId String? @db.Char(36)
   sourceTicketId String? @db.Char(36)
@@ -412,6 +420,7 @@ model CashLedgerEntry {
   idempotencyKey String? @db.VarChar(128)
   createdAt DateTime @default(now())
   tenant Organization @relation(fields:[tenantId], references:[id])
+  evidenceFile FileObject? @relation(fields:[evidenceFileId], references:[id], onDelete: SetNull)
   @@unique([tenantId, idempotencyKey])
   @@unique([tenantId, sourcePaymentId, direction])
   @@unique([tenantId, sourceTicketId, sourceTicketSeq])
@@ -420,6 +429,7 @@ model CashLedgerEntry {
   @@index([tenantId, adjustedFromId])
   @@index([tenantId, sourcePaymentId])
   @@index([tenantId, sourceTicketId])
+  @@index([evidenceFileId])
 }
 
 model Ticket {
@@ -438,7 +448,7 @@ model Ticket {
   assigneeId String? @db.Char(36)
   assigneeName String? @db.VarChar(120)
   externalContractorNote String? @db.VarChar(500)
-  evidenceDataUrl String? @db.MediumText
+  evidenceFileId String? @db.Char(36)
   costVnd Decimal @default(0) @db.Decimal(18,0)
   costAllocation String @default("none") @db.VarChar(20)
   surchargeStatus String @default("none") @db.VarChar(20)
@@ -455,6 +465,7 @@ model Ticket {
   room Room @relation(fields:[roomId, tenantId], references:[id, tenantId])
   resident Resident? @relation(fields:[residentId, tenantId], references:[id, tenantId])
   contract Contract? @relation(fields:[contractId, tenantId], references:[id, tenantId])
+  evidenceFile FileObject? @relation(fields:[evidenceFileId], references:[id], onDelete: SetNull)
   workLogs TicketWorkLog[]
   attachments TicketAttachment[]
   surchargeInvoiceLines InvoiceLine[]
@@ -462,6 +473,7 @@ model Ticket {
   @@index([tenantId, status, createdAt])
   @@index([tenantId, residentId])
   @@index([tenantId, contractId, surchargeStatus])
+  @@index([evidenceFileId])
 }
 
 model TicketAttachment {
@@ -471,12 +483,14 @@ model TicketAttachment {
   evidenceCode String @db.VarChar(64)
   fileName String @db.VarChar(255)
   mimeType String @db.VarChar(80)
-  dataUrl String? @db.MediumText
+  fileId String? @db.Char(36)
   byteSize Int?
   durationSeconds Int?
   createdAt DateTime @default(now())
   ticket Ticket @relation(fields:[ticketId], references:[id], onDelete: Cascade)
+  file FileObject? @relation(fields:[fileId], references:[id], onDelete: SetNull)
   @@index([ticketId])
+  @@index([fileId])
 }
 
 model TicketWorkLog {
@@ -543,11 +557,13 @@ model NoticeAttachment {
   noticeId String @db.Char(36)
   evidenceCode String @db.VarChar(64)
   fileName String @db.VarChar(255)
-  dataUrl String? @db.MediumText
+  fileId String? @db.Char(36)
   byteSize Int?
   createdAt DateTime @default(now())
   notice Notice @relation(fields:[noticeId], references:[id], onDelete: Cascade)
+  file FileObject? @relation(fields:[fileId], references:[id], onDelete: SetNull)
   @@index([noticeId])
+  @@index([fileId])
 }
 
 model NoticeRevision {
@@ -594,4 +610,33 @@ model OutboxJob {
   tenant Organization @relation(fields:[tenantId], references:[id])
   @@unique([tenantId, idempotencyKey])
   @@index([tenantId, status, createdAt])
+}
+
+model FileObject {
+  id String @id @default(uuid()) @db.Char(36)
+  tenantId String? @db.Char(36)
+  uploadedById String @db.Char(36)
+  purpose String @db.VarChar(40)
+  storageProvider String @default("r2") @db.VarChar(24)
+  bucket String @db.VarChar(120)
+  objectKey String @unique @db.VarChar(512)
+  fileName String @db.VarChar(255)
+  mimeType String @db.VarChar(100)
+  mediaKind String @default("image") @db.VarChar(16)
+  byteSize Int
+  checksumSha256 String @db.Char(64)
+  status String @default("available") @db.VarChar(24)
+  createdAt DateTime @default(now())
+  tenant Organization? @relation(fields:[tenantId], references:[id], onDelete: Cascade)
+  uploadedBy User @relation("UploadedFiles", fields:[uploadedById], references:[id])
+  userAvatars User[] @relation("UserAvatarFile")
+  meterReadings MeterReading[]
+  payments Payment[]
+  cashLedgerEntries CashLedgerEntry[]
+  tickets Ticket[]
+  ticketAttachments TicketAttachment[]
+  noticeAttachments NoticeAttachment[]
+  @@index([tenantId, purpose, createdAt])
+  @@index([uploadedById, createdAt])
+  @@index([status])
 }

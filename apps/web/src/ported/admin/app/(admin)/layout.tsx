@@ -96,7 +96,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
             </button>
             <div className="h-4 w-px bg-border" />
             <Link href="/tai-khoan?portal=admin" className="flex items-center gap-2 text-xs rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-navy" aria-label={`Mở hồ sơ cá nhân của ${user.displayName}`}>
-              {user.avatarDataUrl ? <img src={user.avatarDataUrl} alt="" className="w-7 h-7 rounded-full object-cover" />
+              {user.avatarUrl ? <img src={user.avatarUrl} alt="" className="w-7 h-7 rounded-full object-cover" />
                 : <div className="w-7 h-7 rounded-full bg-navy text-white text-[11px] font-semibold flex items-center justify-center">
                   {user.displayName.slice(0, 2).toUpperCase()}
                 </div>}

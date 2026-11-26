@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from '@/ported/compat/navigation';
 import Link from '@/ported/compat/link';
 import { Skeleton } from '@/components/ui/skeleton';
+import { uploadFileApi } from '@/lib/files-api';
 import { AuthShell, Feedback, Icon, PasswordField } from '../../components/auth-ui';
 import { api, ApiError, loadSession, message, type SessionUser } from '../../lib/api';
 
@@ -11,8 +12,6 @@ const roleNames: Record<string, string> = {
   landlord: 'Chủ nhà', manager: 'Quản lý tòa nhà', accountant: 'Kế toán',
   technician: 'Nhân viên kỹ thuật', security: 'Nhân viên bảo vệ', staff: 'Nhân viên', resident: 'Cư dân',
 };
-const MAX_AVATAR_LENGTH = 60_000;
-
 function initials(name: string) {
   return name.trim().split(/\s+/).slice(-2).map(part => part[0] || '').join('').toUpperCase() || 'H';
 }
@@ -23,32 +22,29 @@ function dateLabel(value?: string) {
   return Number.isNaN(date.getTime()) ? 'Chưa có thông tin' : date.toLocaleDateString('vi-VN');
 }
 
-async function makeAvatarDataUrl(file: File): Promise<string> {
+async function prepareAvatarBlob(file: File): Promise<Blob> {
   if (!file.type.startsWith('image/')) throw new Error('Hãy chọn một tệp ảnh.');
   if (file.size > 8 * 1024 * 1024) throw new Error('Ảnh gốc không được lớn hơn 8 MB.');
   const bitmap = await createImageBitmap(file);
   try {
-    for (const size of [256, 192, 128]) {
-      const scale = Math.min(1, size / Math.max(bitmap.width, bitmap.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('Trình duyệt không thể đọc ảnh này.');
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      for (const quality of [0.82, 0.7, 0.58, 0.46]) {
-        const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('Không thể xử lý ảnh.')), 'image/jpeg', quality));
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Không thể đọc ảnh.'));
-          reader.onerror = () => reject(new Error('Không thể đọc ảnh.'));
-          reader.readAsDataURL(blob);
-        });
-        if (dataUrl.length <= MAX_AVATAR_LENGTH) return dataUrl;
-      }
-    }
-  } finally { bitmap.close(); }
-  throw new Error('Ảnh sau khi nén vẫn quá lớn. Hãy chọn ảnh khác.');
+    const scale = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Trình duyệt không thể đọc ảnh này.');
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob(
+        (value) => (value ? resolve(value) : reject(new Error('Không thể xử lý ảnh.'))),
+        'image/jpeg',
+        0.85,
+      ),
+    );
+    return blob;
+  } finally {
+    bitmap.close();
+  }
 }
 
 export default function ProfilePage() {
@@ -56,7 +52,8 @@ export default function ProfilePage() {
   const fileInput = useRef<HTMLInputElement>(null);
   const [user, setUser] = useState<SessionUser | null>(null);
   const [displayName, setDisplayName] = useState('');
-  const [avatarDataUrl, setAvatarDataUrl] = useState<string | null>(null);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [pendingAvatar, setPendingAvatar] = useState<{ blob: Blob; previewUrl: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
@@ -77,7 +74,7 @@ export default function ProfilePage() {
       if (!alive) return;
       setUser(result.data);
       setDisplayName(result.data.displayName);
-      setAvatarDataUrl(result.data.avatarDataUrl || null);
+      setAvatarUrl(result.data.avatarUrl || null);
       if (!requestedPortal && !result.data.memberships.some(member => ['landlord', 'manager', 'staff', 'accountant', 'technician', 'security'].includes(member.role))) {
         setReturnPath('/resident');
       }
@@ -90,17 +87,39 @@ export default function ProfilePage() {
   }, [router]);
 
   async function pickAvatar(file?: File) {
-    if (!file) return;
-    if (saving) return;
+    if (!file || saving) return;
+    setError(''); setSuccess('');
+    try {
+      const avatarBlob = await prepareAvatarBlob(file);
+      const previewUrl = URL.createObjectURL(avatarBlob);
+      setPendingAvatar((prev) => {
+        if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+        return { blob: avatarBlob, previewUrl };
+      });
+    } catch (cause) { setError(message(cause)); }
+    finally { if (fileInput.current) fileInput.current.value = ''; }
+  }
+
+  function cancelPendingAvatar() {
+    setPendingAvatar((prev) => {
+      if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+      return null;
+    });
+  }
+
+  async function confirmUploadAvatar() {
+    if (!pendingAvatar || saving) return;
     setError(''); setSuccess(''); setSaving(true);
     try {
-      const nextAvatar = await makeAvatarDataUrl(file);
-      const result = await api<{ data: SessionUser }>('/me/profile', 'PATCH', { avatarDataUrl: nextAvatar });
+      const uploaded = await uploadFileApi(pendingAvatar.blob, 'avatar', { fileName: 'avatar.jpg' });
+      const result = await api<{ data: SessionUser }>('/me/profile', 'PATCH', { avatarFileId: uploaded.id });
       setUser(result.data);
-      setAvatarDataUrl(result.data.avatarDataUrl || null);
+      setAvatarUrl(result.data.avatarUrl || uploaded.url);
+      URL.revokeObjectURL(pendingAvatar.previewUrl);
+      setPendingAvatar(null);
       setSuccess('Ảnh đại diện đã được cập nhật.');
     } catch (cause) { setError(message(cause)); }
-    finally { setSaving(false); if (fileInput.current) fileInput.current.value = ''; }
+    finally { setSaving(false); }
   }
 
   async function saveDisplayName(value: string) {
@@ -147,12 +166,22 @@ export default function ProfilePage() {
         <section className="profile-avatar-panel" aria-label="Thông tin tài khoản">
           <div className="profile-avatar-wrap">
             <div className="profile-avatar">
-              {avatarDataUrl ? <img src={avatarDataUrl} alt={`Ảnh đại diện của ${displayName || user.displayName}`} />
+              {(pendingAvatar?.previewUrl ?? avatarUrl) ? <img src={pendingAvatar?.previewUrl ?? avatarUrl ?? ''} alt={`Ảnh đại diện của ${displayName || user.displayName}`} />
                 : <span>{initials(displayName || user.displayName)}</span>}
             </div>
             <input ref={fileInput} type="file" accept="image/*" hidden onChange={event => void pickAvatar(event.target.files?.[0])} />
             <button type="button" className="avatar-edit-button" aria-label="Chỉnh sửa ảnh đại diện" onClick={() => fileInput.current?.click()}><Icon type="camera" /></button>
           </div>
+          {pendingAvatar && (
+            <div className="flex items-center gap-2">
+              <button type="button" className="primary" style={{ padding: '6px 14px', fontSize: '13px' }} disabled={saving} onClick={() => void confirmUploadAvatar()}>
+                {saving ? 'Đang tải lên…' : 'Tải lên ảnh đại diện'}
+              </button>
+              <button type="button" className="secondary-link" style={{ border: 'none', background: 'transparent', cursor: 'pointer', fontSize: '13px' }} disabled={saving} onClick={cancelPendingAvatar}>
+                Hủy
+              </button>
+            </div>
+          )}
           <div className="profile-summary" aria-label="Thông tin tài khoản">
             <div className="profile-summary-row" role="group" aria-label={`Họ và tên: ${user.displayName}`}><Icon type="user" /><strong>{user.displayName}</strong></div>
             <div className="profile-summary-row" role="group" aria-label={`Email: ${user.email || 'Chưa cập nhật'}`}><Icon type="mail" /><strong>{user.email || 'Chưa cập nhật'}</strong></div>

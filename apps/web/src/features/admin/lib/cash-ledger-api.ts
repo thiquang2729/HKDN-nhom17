@@ -65,7 +65,7 @@ export interface CreateCashLedgerEntryPayload {
   channelLabel?: string | undefined;
   evidenceCode: string;
   evidenceFileName?: string | undefined;
-  evidenceDataUrl?: string | undefined;
+  evidenceFileId?: string | undefined;
 }
 
 export interface AdjustCashLedgerEntryPayload {
@@ -75,7 +75,7 @@ export interface AdjustCashLedgerEntryPayload {
   channelLabel?: string | undefined;
   evidenceCode?: string | undefined;
   evidenceFileName?: string | undefined;
-  evidenceDataUrl?: string | undefined;
+  evidenceFileId?: string | undefined;
 }
 
 async function resolveTenantId(): Promise<string> {

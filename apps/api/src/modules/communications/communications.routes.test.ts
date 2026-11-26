@@ -119,7 +119,11 @@ function createCommunicationsTestHarness() {
       })),
     attachments: noticeAttachments
       .filter((a) => a.noticeId === n.id)
-      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()),
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map((a) => ({
+        ...a,
+        file: a.fileId ? (mockFiles.get(a.fileId) ?? null) : null,
+      })),
     revisions: noticeRevisions
       .filter((rev) => rev.noticeId === n.id)
       .sort((a, b) => b.version - a.version),
@@ -129,7 +133,52 @@ function createCommunicationsTestHarness() {
     },
   });
 
+  const mockFiles = new Map([
+    [
+      '77777777-7777-4777-8777-777777777721',
+      {
+        id: '77777777-7777-4777-8777-777777777721',
+        tenantId: TENANT_ID,
+        uploadedById: '99999999-9999-4999-8999-999999999999',
+        purpose: 'notice_attachment',
+        storageProvider: 'memory',
+        bucket: 'hkdn-test-memory',
+        objectKey: `hkdn/${TENANT_ID}/notice_attachment/2026/11/noi-quy-pccc.pdf`,
+        fileName: 'noi-quy-pccc.pdf',
+        mimeType: 'application/pdf',
+        mediaKind: 'pdf',
+        byteSize: 1024,
+        checksumSha256: 'a'.repeat(64),
+        status: 'available',
+        createdAt: new Date(),
+      },
+    ],
+    [
+      '77777777-7777-4777-8777-777777777722',
+      {
+        id: '77777777-7777-4777-8777-777777777722',
+        tenantId: TENANT_ID,
+        uploadedById: '99999999-9999-4999-8999-999999999999',
+        purpose: 'notice_attachment',
+        storageProvider: 'memory',
+        bucket: 'hkdn-test-memory',
+        objectKey: `hkdn/${TENANT_ID}/notice_attachment/2026/11/so-do.png`,
+        fileName: 'so-do-thoat-hiem.png',
+        mimeType: 'image/png',
+        mediaKind: 'image',
+        byteSize: 512,
+        checksumSha256: 'b'.repeat(64),
+        status: 'available',
+        createdAt: new Date(),
+      },
+    ],
+  ]);
+
   const dbMock = {
+    fileObject: {
+      findUnique: async ({ where }: { where: { id: string } }) =>
+        mockFiles.get(where.id) ?? null,
+    },
     resident: {
       findMany: async () => residents,
       findFirst: async ({ where }: { where: { tenantId: string; userId: string } }) =>
@@ -230,9 +279,9 @@ function createCommunicationsTestHarness() {
           data.attachments as
             | {
                 create?: {
+                  fileId?: string | null;
                   evidenceCode: string;
                   fileName: string;
-                  dataUrl?: string | null;
                   byteSize?: number | null;
                 }[];
               }
@@ -243,9 +292,9 @@ function createCommunicationsTestHarness() {
             noticeAttachments.push({
               id: nextUuid(),
               noticeId: id,
+              fileId: att.fileId ?? null,
               evidenceCode: att.evidenceCode,
               fileName: att.fileName,
-              dataUrl: att.dataUrl ?? null,
               byteSize: att.byteSize ?? null,
               createdAt: now,
             });
@@ -544,9 +593,9 @@ describe('communications.routes (FR.06.1.1 + FR.06.2.1)', () => {
         residentIds: [RES_1_ID],
         attachments: [
           {
+            fileId: '77777777-7777-4777-8777-777777777721',
             evidenceCode: 'TB-202611-01',
             fileName: 'thong-bao-bao-tri.pdf',
-            byteSize: 120400,
           },
         ],
         publishImmediately: false,
@@ -862,25 +911,23 @@ describe('communications.routes (FR.06.1.1 + FR.06.2.1)', () => {
         targetScope: 'all_residents',
         attachments: [
           {
+            fileId: '77777777-7777-4777-8777-777777777721',
             evidenceCode: 'TB-PDF-01',
             fileName: 'noi-quy-pccc.pdf',
-            dataUrl: 'data:application/pdf;base64,JVBERi0xLjQK',
-            byteSize: 1024,
           },
           {
+            fileId: '77777777-7777-4777-8777-777777777722',
             evidenceCode: 'TB-IMG-02',
             fileName: 'so-do-thoat-hiem.png',
-            dataUrl:
-              'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
-            byteSize: 512,
           },
         ],
       });
     expect(validPdfRes.status).toBe(201);
     expect(validPdfRes.body.data.attachments).toHaveLength(2);
-    expect(validPdfRes.body.data.attachments[0].dataUrl).toBe(
-      'data:application/pdf;base64,JVBERi0xLjQK',
+    expect(validPdfRes.body.data.attachments[0].fileId).toBe(
+      '77777777-7777-4777-8777-777777777721',
     );
+    expect(validPdfRes.body.data.attachments[0].url).toMatch(/^https:\/\//);
   });
 
   it('enforces ETag/If-Match (M3), blocks moved-out residents, resets read status on new revision, and freezes recipient snapshot (M11)', async () => {

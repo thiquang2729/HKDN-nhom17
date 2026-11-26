@@ -32,6 +32,7 @@ import {
   buildCodeFromFileName,
   type EvidenceAttachmentValue,
 } from '@/features/admin/components/evidence-upload-field';
+import { uploadFileApi } from '@/lib/files-api';
 import type {
   NoticeAudience,
   NoticeImportance,
@@ -125,6 +126,7 @@ export function NoticeComposerDialog({
       );
       setAttachments(
         editingNotice.attachments.map((att) => ({
+          fileId: att.fileId ?? undefined,
           evidenceCode: att.evidenceCode,
           fileName: att.fileName,
           previewUrl: att.previewUrl,
@@ -200,45 +202,54 @@ export function NoticeComposerDialog({
     }
 
     setAttachmentError(null);
-    try {
-      const readItems = await Promise.all(
-        selectedFiles.map(
-          (file) =>
-            new Promise<EvidenceAttachmentValue>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => {
-                resolve({
-                  evidenceCode: buildCodeFromFileName(file.name, 'TB'),
-                  fileName: file.name,
-                  byteSize: file.size,
-                  previewUrl:
-                    typeof reader.result === 'string' ? reader.result : undefined,
-                });
-              };
-              reader.onerror = () => reject(new Error('Không thể đọc tệp đính kèm.'));
-              reader.readAsDataURL(file);
-            }),
-        ),
-      );
-      setAttachments((prev) => [...prev, ...readItems]);
-    } catch (err) {
-      setAttachmentError(
-        err instanceof Error ? err.message : 'Không thể đọc tệp đính kèm.',
-      );
-    }
+    const localItems: EvidenceAttachmentValue[] = selectedFiles.map((file) => ({
+      file,
+      evidenceCode: buildCodeFromFileName(file.name, 'TB'),
+      fileName: file.name,
+      mimeType: file.type,
+      byteSize: file.size,
+      previewUrl: URL.createObjectURL(file),
+    }));
+    setAttachments((prev) => [...prev, ...localItems]);
   };
 
   const handleRemoveAttachment = (index: number) => {
-    setAttachments((prev) => prev.filter((_, idx) => idx !== index));
+    setAttachments((prev) => {
+      const target = prev[index];
+      if (target?.file && target.previewUrl?.startsWith('blob:')) {
+        URL.revokeObjectURL(target.previewUrl);
+      }
+      return prev.filter((_, idx) => idx !== index);
+    });
   };
 
-  const buildAttachmentsPayload = () =>
-    attachments.map((item) => ({
-      evidenceCode: item.evidenceCode,
-      fileName: item.fileName ?? `${item.evidenceCode}.pdf`,
-      dataUrl: item.previewUrl ?? null,
-      byteSize: item.byteSize ?? null,
-    }));
+  const uploadAndBuildAttachmentsPayload = async () => {
+    const resolved = await Promise.all(
+      attachments.map(async (item) => {
+        if (item.fileId) {
+          return {
+            fileId: item.fileId,
+            evidenceCode: item.evidenceCode,
+            fileName: item.fileName ?? `${item.evidenceCode}.pdf`,
+            byteSize: item.byteSize ?? null,
+          };
+        }
+        if (item.file) {
+          const uploaded = await uploadFileApi(item.file, 'notice_attachment', {
+            fileName: item.fileName,
+          });
+          return {
+            fileId: uploaded.id,
+            evidenceCode: item.evidenceCode,
+            fileName: uploaded.fileName,
+            byteSize: uploaded.byteSize,
+          };
+        }
+        return null;
+      }),
+    );
+    return resolved.filter((x): x is NonNullable<typeof x> => x !== null);
+  };
 
   const handleSave = async (publishImmediately: boolean) => {
     if (submittingMode !== null) return;
@@ -292,10 +303,10 @@ export function NoticeComposerDialog({
       return;
     }
 
-    const attachments = buildAttachmentsPayload();
     setSubmittingMode(publishImmediately ? 'publish' : 'draft');
 
     try {
+      const attachments = await uploadAndBuildAttachmentsPayload();
       if (editingNotice) {
         const updated = await reviseNoticeApi(
           editingNotice.id,

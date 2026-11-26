@@ -31,6 +31,7 @@ import {
   EvidenceUploadField,
   type EvidenceAttachmentValue,
 } from '@/features/admin/components/evidence-upload-field';
+import { uploadFileApi } from '@/lib/files-api';
 import type {
   InvoiceSampleItem,
   PaymentChannel,
@@ -146,6 +147,16 @@ export function ManualPaymentDialog({
 
     setSaving(true);
     try {
+      let resolvedFileId = evidence.fileId;
+      let resolvedFileName = evidence.fileName;
+      if (evidence.file) {
+        const uploaded = await uploadFileApi(evidence.file, 'payment_evidence', {
+          fileName: evidence.fileName,
+        });
+        resolvedFileId = uploaded.id;
+        resolvedFileName = uploaded.fileName;
+      }
+
       const res = await recordManualPaymentApi(invoice.id, {
         idempotencyKey: idempotencyKeyRef.current,
         expectedVersion: invoice.version,
@@ -155,10 +166,8 @@ export function ManualPaymentDialog({
         reason: reason.trim(),
         externalReference: externalReference.trim() || undefined,
         evidenceCode: evidence.evidenceCode,
-        evidenceFileName: evidence.fileName,
-        evidenceDataUrl: evidence.previewUrl?.startsWith('data:image/')
-          ? evidence.previewUrl
-          : undefined,
+        evidenceFileName: resolvedFileName,
+        evidenceFileId: resolvedFileId,
       });
       const newOutstanding = res.invoice?.outstandingVnd ?? remainingPreview;
       const summaryText =
@@ -362,8 +371,9 @@ export function ManualPaymentDialog({
 
             <EvidenceUploadField
               id="mp-evidence-file"
+              purpose="payment_evidence"
               variant="preview-card"
-              accept="image/png,image/jpeg,image/webp"
+              accept="image/png,image/jpeg,image/webp,application/pdf"
               label={
                 channel === 'bank_manual'
                   ? '5. Chứng từ / Biên lai chuyển khoản'

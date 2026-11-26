@@ -25,7 +25,7 @@ import {
 
 interface AdminSidebarUser {
   displayName: string;
-  avatarDataUrl?: string | null;
+  avatarUrl?: string | null;
 }
 
 interface AdminSidebarProps {
@@ -132,9 +132,9 @@ export function AdminSidebar({ role, user }: AdminSidebarProps) {
                   to="/tai-khoan?portal=admin"
                   aria-label={`Mở hồ sơ cá nhân của ${user.displayName}`}
                 >
-                  {user.avatarDataUrl ? (
+                  {user.avatarUrl ? (
                     <img
-                      src={user.avatarDataUrl}
+                      src={user.avatarUrl}
                       alt=""
                       className="size-7 shrink-0 rounded-full object-cover"
                     />

@@ -198,9 +198,12 @@ export interface NoticeResidentDirectoryItem {
 
 export interface NoticeAttachmentItem {
   id: string;
+  fileId?: string | null | undefined;
   evidenceCode: string;
   fileName: string;
   previewUrl?: string | undefined;
+  mimeType?: string | null | undefined;
+  mediaKind?: string | null | undefined;
   byteSize?: number | undefined;
 }
 

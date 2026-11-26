@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { uuid } from '../../portal/validation.js';
 
 export const recordPaymentSchema = z
   .object({
@@ -11,11 +12,7 @@ export const recordPaymentSchema = z
     externalReference: z.string().trim().max(120).optional(),
     evidenceCode: z.string().trim().min(2).max(64),
     evidenceFileName: z.string().trim().max(255).optional(),
-    evidenceDataUrl: z
-      .string()
-      .max(1_500_000)
-      .regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/)
-      .optional(),
+    evidenceFileId: uuid.optional(),
   })
   .strict();
 

@@ -23,7 +23,8 @@ export interface SessionUser {
   displayName: string;
   email?: string;
   phone?: string | null;
-  avatarDataUrl?: string | null;
+  avatarFileId?: string | null;
+  avatarUrl?: string | null;
   status: string;
   createdAt?: string;
   emailVerifiedAt?: string | null;

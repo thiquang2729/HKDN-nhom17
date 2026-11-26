@@ -80,7 +80,12 @@ function createBillingTestHarness() {
       unit: 'kWh',
       readAt: new Date('2026-11-30T08:00:00Z'),
       evidenceCode: 'IMG_P101_E',
-      evidenceDataUrl: 'data:image/png;base64,AA==',
+      evidenceFileId: '77777777-7777-4777-8777-777777777701',
+      evidenceFile: {
+        id: '77777777-7777-4777-8777-777777777701',
+        objectKey: `hkdn/${TENANT_ID}/meter_evidence/2026/11/elec.png`,
+        status: 'available',
+      },
       lockedForBilling: false,
     },
     {
@@ -95,7 +100,12 @@ function createBillingTestHarness() {
       unit: 'm³',
       readAt: new Date('2026-11-30T08:05:00Z'),
       evidenceCode: 'IMG_P101_W',
-      evidenceDataUrl: 'data:image/png;base64,AA==',
+      evidenceFileId: '77777777-7777-4777-8777-777777777702',
+      evidenceFile: {
+        id: '77777777-7777-4777-8777-777777777702',
+        objectKey: `hkdn/${TENANT_ID}/meter_evidence/2026/11/water.png`,
+        status: 'available',
+      },
       lockedForBilling: false,
     },
   ];
@@ -863,8 +873,9 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
       .get(`/api/v1/me/invoices/${inv.id}`)
       .set('x-test-role', 'landlord');
     expect(detailRes.status).toBe(200);
-    expect(detailRes.body.data.lines[1].meterEvidence.evidencePreviewUrl).toBe(
-      'data:image/png;base64,AA==',
+    expect(detailRes.body.data.lines[1].meterEvidence.evidenceFileId).toBe(
+      '77777777-7777-4777-8777-777777777701',
     );
+    expect(detailRes.body.data.lines[1].meterEvidence.evidencePreviewUrl).toMatch(/^https:\/\//);
   });
 });

@@ -9,6 +9,7 @@ import {
   type Tx,
 } from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
+import { signFileUrlMap } from '../files/index.js';
 import {
   calculateProratedAmount,
   calculateUtilityCharge,
@@ -36,8 +37,8 @@ const invoiceInclude = {
   room: true,
   billingPeriod: true,
   contract: true,
-  lines: { include: { meterReading: true } },
-  payments: { orderBy: { receivedAt: 'desc' as const } },
+  lines: { include: { meterReading: { include: { evidenceFile: true } } } },
+  payments: { orderBy: { receivedAt: 'desc' as const }, include: { evidenceFile: true } },
 } as const;
 
 const invoiceListInclude = {
@@ -56,6 +57,7 @@ const invoiceListInclude = {
           unit: true,
           readAt: true,
           evidenceCode: true,
+          evidenceFileId: true,
         },
       },
     },
@@ -72,6 +74,7 @@ const invoiceListInclude = {
       reason: true,
       externalReference: true,
       evidenceCode: true,
+      evidenceFileId: true,
       evidenceFileName: true,
       actorName: true,
       excessResolved: true,
@@ -83,11 +86,20 @@ const invoiceListInclude = {
 type FullInvoice = Prisma.InvoiceGetPayload<{ include: typeof invoiceInclude }>;
 type ListInvoice = Prisma.InvoiceGetPayload<{ include: typeof invoiceListInclude }>;
 
+async function collectInvoiceEvidenceUrls(invoices: ReadonlyArray<FullInvoice>) {
+  const files = invoices.flatMap((inv) => [
+    ...inv.lines.map((l) => l.meterReading?.evidenceFile),
+    ...inv.payments.map((p) => p.evidenceFile),
+  ]);
+  return signFileUrlMap(files);
+}
+
 export function serializeInvoice(
   inv: FullInvoice | ListInvoice,
-  options?: { includeEvidenceData?: boolean },
+  options?: { includeEvidenceData?: boolean; fileUrlMap?: ReadonlyMap<string, string> },
 ) {
   const includeEvidence = options?.includeEvidenceData !== false;
+  const urlMap = options?.fileUrlMap;
   const paidVnd = Number(inv.paidVnd);
   const outstandingVnd = inv.status === 'void' ? 0 : Number(inv.outstandingVnd);
   const today = day();
@@ -131,9 +143,10 @@ export function serializeInvoice(
             unit: l.meterReading.unit,
             readAt: l.meterReading.readAt.toISOString(),
             evidenceCode: l.meterReading.evidenceCode,
+            evidenceFileId: l.meterReading.evidenceFileId ?? null,
             evidencePreviewUrl:
-              includeEvidence && 'evidenceDataUrl' in l.meterReading
-                ? l.meterReading.evidenceDataUrl
+              includeEvidence && l.meterReading.evidenceFileId
+                ? (urlMap?.get(l.meterReading.evidenceFileId) ?? null)
                 : null,
           }
         : null,
@@ -148,9 +161,12 @@ export function serializeInvoice(
       reason: p.reason,
       externalReference: p.externalReference,
       evidenceCode: p.evidenceCode,
+      evidenceFileId: p.evidenceFileId ?? null,
       evidenceFileName: p.evidenceFileName,
       evidencePreviewUrl:
-        includeEvidence && 'evidenceDataUrl' in p ? p.evidenceDataUrl : null,
+        includeEvidence && p.evidenceFileId
+          ? (urlMap?.get(p.evidenceFileId) ?? null)
+          : null,
       actorName: p.actorName,
       excessResolved: p.excessResolved,
       excessResolutionNote: p.excessResolutionNote,
@@ -1001,8 +1017,9 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
       include: invoiceInclude,
     });
     if (!inv) return fail(404, 'Không tìm thấy hóa đơn.');
+    const fileUrlMap = await collectInvoiceEvidenceUrls([inv]);
     res.setHeader('ETag', buildInvoiceEtag(inv));
-    res.json({ data: serializeInvoice(inv) });
+    res.json({ data: serializeInvoice(inv, { fileUrlMap }) });
   });
 
   // Void an unpaid issued invoice (H1: Admin-only 'billing.void'; FR.02.1.1: terminal state)
@@ -1076,8 +1093,9 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
       return voided;
     });
 
+    const fileUrlMap = await collectInvoiceEvidenceUrls([updated]);
     res.setHeader('ETag', buildInvoiceEtag(updated));
-    res.json({ data: serializeInvoice(updated) });
+    res.json({ data: serializeInvoice(updated, { fileUrlMap }) });
   });
 
   // Resident view: only own non-draft invoices + meter evidence
@@ -1096,7 +1114,8 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
       include: invoiceInclude,
       orderBy: [{ issuedAt: 'desc' }],
     });
-    res.json({ data: invoices.map((inv) => serializeInvoice(inv)) });
+    const fileUrlMap = await collectInvoiceEvidenceUrls(invoices);
+    res.json({ data: invoices.map((inv) => serializeInvoice(inv, { fileUrlMap })) });
   });
 
   // Printable document / PDF payload for both Admin/Manager and owning Resident
@@ -1119,7 +1138,8 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
         return fail(403, 'Bạn chỉ có quyền xem hóa đơn của chính mình.');
       }
     }
-    const serialized = serializeInvoice(inv);
+    const fileUrlMap = await collectInvoiceEvidenceUrls([inv]);
+    const serialized = serializeInvoice(inv, { fileUrlMap });
     const wantsBinaryPdf =
       req.query.format === 'pdf' ||
       (req.get('accept') ?? '').toLowerCase().includes('application/pdf');

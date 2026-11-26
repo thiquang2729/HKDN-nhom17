@@ -8,6 +8,7 @@ import {
   type Tx,
 } from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
+import { assertAvailableFile } from '../files/index.js';
 import { buildInvoiceEtag } from '../billing/billing.domain.js';
 import { allocatePayment } from './payments.domain.js';
 import {
@@ -156,6 +157,13 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
 
       const allocation = allocatePayment(currentOutstanding, input.amountVnd);
       const receivedAt = input.receivedAt ? new Date(input.receivedAt) : new Date();
+      const verifiedEvidence = input.evidenceFileId
+        ? await assertAvailableFile(tx, {
+            fileId: input.evidenceFileId,
+            tenantId: ctx.tenantId,
+            allowedPurposes: ['payment_evidence'],
+          })
+        : null;
 
       const payment = await tx.payment.create({
         data: {
@@ -170,8 +178,8 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
           reason: input.reason,
           externalReference: normalizedExternalRef,
           evidenceCode: input.evidenceCode,
-          evidenceFileName: input.evidenceFileName ?? null,
-          evidenceDataUrl: input.evidenceDataUrl ?? null,
+          evidenceFileName: input.evidenceFileName ?? verifiedEvidence?.fileName ?? null,
+          evidenceFileId: verifiedEvidence?.id ?? null,
           actorId: ctx.user.id,
           actorName: ctx.user.displayName,
         },
@@ -202,8 +210,8 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
           actorName: ctx.user.displayName,
           channelLabel: input.channel === 'cash' ? 'Tiền mặt' : 'Chuyển khoản thủ công',
           evidenceCode: input.evidenceCode,
-          evidenceFileName: input.evidenceFileName ?? null,
-          evidenceDataUrl: input.evidenceDataUrl ?? null,
+          evidenceFileName: input.evidenceFileName ?? verifiedEvidence?.fileName ?? null,
+          evidenceFileId: verifiedEvidence?.id ?? null,
           sourceInvoiceId: invoice.id,
           sourcePaymentId: payment.id,
         },

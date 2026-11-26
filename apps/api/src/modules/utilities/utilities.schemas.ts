@@ -4,15 +4,6 @@ import { validateReadingPurpose } from './utilities.domain.js';
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày phải có định dạng YYYY-MM-DD.');
 
-export const evidenceImageDataUrlSchema = z
-  .string()
-  .min(32, 'Ảnh đồng hồ không hợp lệ.')
-  .max(1_500_000, 'Ảnh đồng hồ vượt quá dung lượng cho phép (~1 MB sau nén).')
-  .regex(
-    /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/,
-    'Ảnh đồng hồ phải có định dạng JPEG, PNG hoặc WebP.',
-  );
-
 export const createBillingPeriodSchema = z
   .object({
     code: z.string().trim().min(2, 'Mã kỳ tối thiểu 2 ký tự.').max(32),
@@ -52,7 +43,7 @@ export const createMeterReadingSchema = z
     readAt: z.string().datetime({ offset: true }).optional(),
     evidenceCode: z.string().trim().min(2, 'Mã chứng từ ảnh tối thiểu 2 ký tự.').max(64),
     evidenceFileName: z.string().trim().max(255).optional(),
-    evidenceDataUrl: evidenceImageDataUrlSchema,
+    evidenceFileId: uuid,
     auditNote: z.string().trim().max(500).optional(),
   })
   .strict()
@@ -74,7 +65,7 @@ export const updateMeterReadingSchema = z
     readAt: z.string().datetime({ offset: true }).optional(),
     evidenceCode: z.string().trim().min(2).max(64).optional(),
     evidenceFileName: z.string().trim().max(255).optional(),
-    evidenceDataUrl: evidenceImageDataUrlSchema.optional(),
+    evidenceFileId: uuid.optional(),
     auditNote: z
       .string()
       .trim()

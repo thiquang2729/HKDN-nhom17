@@ -14,10 +14,14 @@ import {
   FieldError,
   FieldLabel,
 } from '@/components/ui/field';
+import type { FilePurpose } from '@/lib/files-api';
 
 export interface EvidenceAttachmentValue {
+  file?: File | Blob | undefined;
+  fileId?: string | undefined;
   evidenceCode: string;
   fileName?: string | undefined;
+  mimeType?: string | undefined;
   previewUrl?: string | undefined;
   byteSize?: number | undefined;
 }
@@ -25,6 +29,7 @@ export interface EvidenceAttachmentValue {
 interface EvidenceUploadFieldProps {
   id: string;
   label: string;
+  purpose?: FilePurpose | undefined;
   required?: boolean;
   hint?: string;
   accept?: string;
@@ -44,33 +49,43 @@ const ALLOWED_MIME_TYPES = new Set([
   'application/pdf',
 ]);
 
-function buildSampleEvidencePng(title: string, code: string): string {
-  const fallback1x1 =
-    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-  if (typeof document === 'undefined') return fallback1x1;
-  const canvas = document.createElement('canvas');
-  canvas.width = 420;
-  canvas.height = 220;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return fallback1x1;
-  ctx.fillStyle = '#f6f7f8';
-  ctx.fillRect(0, 0, 420, 220);
-  ctx.fillStyle = '#18364c';
-  ctx.fillRect(20, 20, 380, 36);
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '600 14px sans-serif';
-  ctx.fillText(title.slice(0, 42), 34, 43);
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(20, 72, 380, 96);
-  ctx.strokeStyle = '#cfd6da';
-  ctx.strokeRect(20, 72, 380, 96);
-  ctx.fillStyle = '#26343d';
-  ctx.font = '700 18px monospace';
-  ctx.fillText(code.slice(0, 28), 34, 110);
-  ctx.fillStyle = '#55626b';
-  ctx.font = '12px sans-serif';
-  ctx.fillText('Chứng từ mẫu kiểm tra HKDN', 34, 140);
-  return canvas.toDataURL('image/png');
+async function buildSampleEvidenceBlob(title: string, code: string): Promise<Blob> {
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas');
+    canvas.width = 420;
+    canvas.height = 220;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#f6f7f8';
+      ctx.fillRect(0, 0, 420, 220);
+      ctx.fillStyle = '#18364c';
+      ctx.fillRect(20, 20, 380, 36);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '600 14px sans-serif';
+      ctx.fillText(title.slice(0, 42), 34, 43);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(20, 72, 380, 96);
+      ctx.strokeStyle = '#cfd6da';
+      ctx.strokeRect(20, 72, 380, 96);
+      ctx.fillStyle = '#26343d';
+      ctx.font = '700 18px monospace';
+      ctx.fillText(code.slice(0, 28), 34, 110);
+      ctx.fillStyle = '#55626b';
+      ctx.font = '12px sans-serif';
+      ctx.fillText('Chứng từ mẫu kiểm tra HKDN', 34, 140);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((b) => resolve(b), 'image/png'),
+      );
+      if (blob) return blob;
+    }
+  }
+  const pngBytes = Uint8Array.from(
+    atob(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    ),
+    (c) => c.charCodeAt(0),
+  );
+  return new Blob([pngBytes], { type: 'image/png' });
 }
 
 export function buildCodeFromFileName(fileName: string, prefix: string): string {
@@ -86,8 +101,9 @@ export function buildCodeFromFileName(fileName: string, prefix: string): string 
 
 function isPdfValue(value: EvidenceAttachmentValue): boolean {
   return Boolean(
-    value.previewUrl?.startsWith('data:application/pdf') ||
-      value.fileName?.toLowerCase().endsWith('.pdf'),
+    value.mimeType === 'application/pdf' ||
+      value.fileName?.toLowerCase().endsWith('.pdf') ||
+      value.previewUrl?.toLowerCase().includes('.pdf'),
   );
 }
 
@@ -105,7 +121,21 @@ export function EvidenceUploadField({
   onChange,
 }: EvidenceUploadFieldProps) {
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const ownedBlobUrlRef = React.useRef<string | null>(null);
   const [fileError, setFileError] = React.useState<string | null>(null);
+
+  const revokeOwnedBlobUrl = React.useCallback(() => {
+    if (ownedBlobUrlRef.current) {
+      URL.revokeObjectURL(ownedBlobUrlRef.current);
+      ownedBlobUrlRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      revokeOwnedBlobUrl();
+    };
+  }, [revokeOwnedBlobUrl]);
 
   const acceptsPdf = accept.includes('application/pdf');
 
@@ -134,36 +164,42 @@ export function EvidenceUploadField({
     }
 
     setFileError(null);
+    revokeOwnedBlobUrl();
+    const previewUrl = URL.createObjectURL(file);
+    ownedBlobUrlRef.current = previewUrl;
     const code = buildCodeFromFileName(file.name, sampleCodePrefix);
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      onChange({
-        evidenceCode: code,
-        fileName: file.name,
-        byteSize: file.size,
-        previewUrl: typeof reader.result === 'string' ? reader.result : undefined,
-      });
-    };
-    reader.onerror = () => {
-      setFileError('Không thể đọc nội dung tệp đã chọn. Vui lòng thử lại.');
-    };
-    reader.readAsDataURL(file);
+    onChange({
+      file,
+      evidenceCode: code,
+      fileName: file.name,
+      mimeType: file.type,
+      byteSize: file.size,
+      previewUrl,
+    });
   };
 
-  const handleUseSampleAttachment = () => {
+  const handleUseSampleAttachment = async () => {
     setFileError(null);
     const code = `${sampleCodePrefix}_MAU_${String(Date.now()).slice(-4)}`;
+    const blob = await buildSampleEvidenceBlob(sampleTitle, code);
+    revokeOwnedBlobUrl();
+    const previewUrl = URL.createObjectURL(blob);
+    ownedBlobUrlRef.current = previewUrl;
+
     onChange({
+      file: blob,
       evidenceCode: code,
       fileName: `${code.toLowerCase()}.png`,
-      byteSize: 48_200,
-      previewUrl: buildSampleEvidencePng(sampleTitle, code),
+      mimeType: 'image/png',
+      byteSize: blob.size,
+      previewUrl,
     });
   };
 
   const handleClear = () => {
     setFileError(null);
+    revokeOwnedBlobUrl();
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -190,7 +226,7 @@ export function EvidenceUploadField({
                 type="button"
                 variant="ghost"
                 size="xs"
-                onClick={handleUseSampleAttachment}
+                onClick={() => void handleUseSampleAttachment()}
                 className="text-primary"
               >
                 Dùng ảnh mẫu thử
@@ -206,7 +242,7 @@ export function EvidenceUploadField({
               type="button"
               variant="ghost"
               size="xs"
-              onClick={handleUseSampleAttachment}
+              onClick={() => void handleUseSampleAttachment()}
               className="text-primary"
             >
               Dùng ảnh mẫu thử
@@ -288,7 +324,11 @@ export function EvidenceUploadField({
 
             <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--status-occupied)]">
               <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
-              <span>Đã đính kèm chứng từ · Mã {value.evidenceCode}</span>
+              <span>
+                {value.file
+                  ? `Sẵn sàng tải lên khi xác nhận · Mã ${value.evidenceCode}`
+                  : `Đã đính kèm chứng từ · Mã ${value.evidenceCode}`}
+              </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 pt-1">

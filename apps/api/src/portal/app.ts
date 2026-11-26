@@ -20,6 +20,11 @@ import { createTicketsRouter, getContractUnbilledTicketSurcharges } from '../mod
 import { createCommunicationsRouter } from '../modules/communications/index.js';
 import { createSettingsRouter } from '../modules/settings/index.js';
 import { createOutboxRouter } from '../modules/outbox/index.js';
+import {
+  assertAvailableFile,
+  createFilesRouter,
+  signFileUrl,
+} from '../modules/files/index.js';
 
 export interface PortalOptions {
   origin: string;
@@ -29,8 +34,8 @@ export interface PortalOptions {
   localMail: boolean;
   sendCode: (email:string,code:string)=>Promise<void>;
 }
-const userInclude = {memberships:{include:{tenant:true}}} as const;
-const publicUser=(u:Prisma.UserGetPayload<{include:typeof userInclude}>)=>({id:u.id,email:u.email,displayName:u.displayName,phone:u.phone,avatarDataUrl:u.avatarDataUrl,status:u.status,createdAt:u.createdAt,emailVerifiedAt:u.emailVerifiedAt,memberships:u.memberships.map(m=>({id:m.id,tenantId:m.tenantId,tenantName:m.tenant.name,role:m.role,status:m.status}))});
+const userInclude = {memberships:{include:{tenant:true}},avatarFile:true} as const;
+const publicUser=async (u:Prisma.UserGetPayload<{include:typeof userInclude}>)=>({id:u.id,email:u.email,displayName:u.displayName,phone:u.phone,avatarFileId:u.avatarFileId,avatarUrl:await signFileUrl(u.avatarFile),status:u.status,createdAt:u.createdAt,emailVerifiedAt:u.emailVerifiedAt,memberships:u.memberships.map(m=>({id:m.id,tenantId:m.tenantId,tenantName:m.tenant.name,role:m.role,status:m.status}))});
 const day=()=>new Date(new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())+'T00:00:00Z');
 const currentLease=()=>({status:'active',startsOn:{lte:day()},endsOn:{gt:day()}});
 const iso=(d:Date|null|undefined)=>d?.toISOString().slice(0,10)??null;
@@ -52,7 +57,7 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
   }
   const isAllowedOrigin=(origin:string|undefined)=>!!origin&&allowedOrigins.has(origin);
   app.disable('x-powered-by');app.use(helmet());app.use(cors({origin:(origin,callback)=>callback(null,isAllowedOrigin(origin)),credentials:true,exposedHeaders:['Retry-After','ETag','Content-Disposition']}));
-  app.use(cookieParser());app.use(express.json({limit:'35mb'}));
+  app.use(cookieParser());app.use(express.json({limit:'2mb'}));
   app.use((_req,res,next)=>{res.setHeader('Cache-Control','no-store');next();});
   app.get('/health/live',(_req,res)=>res.json({status:'ok'}));
   app.get('/health/ready',async(_req,res)=>{await db.$queryRaw`SELECT 1`;res.json({status:'ok',database:'mysql'});});
@@ -130,7 +135,7 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
     const input=z.object({login:email,password:z.string().min(1).max(128)}).strict().parse(req.body);
     const user=await db.user.findUnique({where:{email:input.login},include:userInclude});
     if(!user||user.status!=='active'||!await verifyPassword(input.password,user.passwordHash))return fail(401,'Email hoặc mật khẩu không đúng.');
-    await issue(res,user.id);res.json({data:publicUser(user)});
+    await issue(res,user.id);res.json({data:await publicUser(user)});
   });
   router.post('/auth/tokens',async(req,res)=>{
     const hash=digest(String(req.cookies.hkdn_refresh||''));const access=token(),refresh=token();
@@ -138,13 +143,14 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
     if(!session||session.expiresAt<new Date()||session.user.status!=='active')return fail(401,'Vui lòng đăng nhập lại.');
     const changed=await db.session.updateMany({where:{id:session.id,refreshHash:hash,expiresAt:{gt:new Date()}},data:{tokenHash:digest(access),refreshHash:digest(refresh),accessExpiresAt:new Date(Date.now()+900_000)}});
     if(!changed.count)return fail(401,'Phiên đăng nhập đã được thay thế.');
-    cookie(res,'hkdn_access',access,900_000);cookie(res,'hkdn_refresh',refresh,Math.max(0,session.expiresAt.getTime()-Date.now()),'/api/v1/auth');res.json({data:publicUser(session.user)});
+    cookie(res,'hkdn_access',access,900_000);cookie(res,'hkdn_refresh',refresh,Math.max(0,session.expiresAt.getTime()-Date.now()),'/api/v1/auth');res.json({data:await publicUser(session.user)});
   });
   router.delete('/auth/sessions',async(req,res)=>{await db.session.deleteMany({where:{OR:[{tokenHash:digest(String(req.cookies.hkdn_access||''))},{refreshHash:digest(String(req.cookies.hkdn_refresh||''))}]}});cookie(res,'hkdn_access','',0);cookie(res,'hkdn_refresh','',0,'/api/v1/auth');res.sendStatus(204);});
-  router.get(['/me','/me/profile'],async(req,res)=>res.json({data:publicUser((await actor(req)).user)}));
+  router.get(['/me','/me/profile'],async(req,res)=>res.json({data:await publicUser((await actor(req)).user)}));
   router.patch('/me/profile',async(req,res)=>{
-    const {user}=await actor(req);const input=z.object({displayName:name.optional(),phone:phone.optional(),avatarDataUrl:z.string().max(60000).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/).nullable().optional()}).strict().refine(v=>Object.keys(v).length>0).parse(req.body);
-    const updated=await db.user.update({where:{id:user.id},data:{...(input.displayName!==undefined?{displayName:input.displayName}:{}),...(input.avatarDataUrl!==undefined?{avatarDataUrl:input.avatarDataUrl}:{}),...(input.phone!==undefined?{phone:input.phone||null}:{})},include:userInclude});res.json({data:publicUser(updated)});
+    const {user}=await actor(req);const input=z.object({displayName:name.optional(),phone:phone.optional(),avatarFileId:uuid.nullable().optional()}).strict().refine(v=>Object.keys(v).length>0).parse(req.body);
+    if(input.avatarFileId){await assertAvailableFile(db,{fileId:input.avatarFileId,tenantId:null,allowedPurposes:['avatar'],uploadedById:user.id});}
+    const updated=await db.user.update({where:{id:user.id},data:{...(input.displayName!==undefined?{displayName:input.displayName}:{}),...(input.avatarFileId!==undefined?{avatarFileId:input.avatarFileId}:{}),...(input.phone!==undefined?{phone:input.phone||null}:{})},include:userInclude});res.json({data:await publicUser(updated)});
   });
   router.post('/me/password',async(req,res)=>{
     const {user,session}=await actor(req);const input=z.object({currentPassword:z.string().min(1).max(128),newPassword:password}).strict().refine(v=>v.currentPassword!==v.newPassword,'Mật khẩu mới phải khác mật khẩu hiện tại.').parse(req.body);
@@ -152,7 +158,7 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
     const passwordHash=await hashPassword(input.newPassword);
     await db.$transaction(async tx=>{const changed=await tx.user.updateMany({where:{id:user.id,passwordHash:user.passwordHash},data:{passwordHash}});if(!changed.count)return fail(409,'Mật khẩu đã thay đổi. Vui lòng đăng nhập lại.');await tx.session.deleteMany({where:{userId:user.id,id:{not:session.id}}});});res.json({message:'Mật khẩu đã được thay đổi.'});
   });
-  router.get('/me/tenant-memberships',async(req,res)=>res.json({data:publicUser((await actor(req)).user).memberships,page:{hasMore:false,nextCursor:null}}));
+  router.get('/me/tenant-memberships',async(req,res)=>res.json({data:(await publicUser((await actor(req)).user)).memberships,page:{hasMore:false,nextCursor:null}}));
   router.post('/identity/tenant-context',async(req,res)=>{
     const {tenantId}=z.object({tenantId:uuid}).strict().parse(req.body);const {user}=await actor(req);const m=user.memberships.find(m=>m.tenantId===tenantId&&m.status==='active');if(!m)return fail(403,'Không có quyền truy cập tổ chức.');res.json({data:{tenantId,permissionCodes:permissions(m.role)}});
   });
@@ -358,6 +364,7 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
     }});
   });
   const portalCtx = createPortalContext(db);
+  router.use(createFilesRouter(portalCtx));
   router.use(createPricingRouter(portalCtx));
   router.use(createUtilitiesRouter(portalCtx));
   router.use(createBillingRouter(portalCtx));

@@ -11,8 +11,23 @@ const ROOM_ID = '11111111-1111-4111-8111-111111111111';
 const PERIOD_1_ID = '22222222-2222-4222-8222-222222222221';
 const PERIOD_2_ID = '22222222-2222-4222-8222-222222222222';
 const CONTRACT_ID = '33333333-3333-4333-8333-333333333333';
-const VALID_PNG =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const EVIDENCE_FILE_ID = '77777777-7777-4777-8777-777777777701';
+const MOCK_EVIDENCE_FILE = {
+  id: EVIDENCE_FILE_ID,
+  tenantId: TENANT_ID,
+  uploadedById: '99999999-9999-4999-8999-999999999999',
+  purpose: 'meter_evidence',
+  storageProvider: 'memory',
+  bucket: 'hkdn-test-memory',
+  objectKey: `hkdn/${TENANT_ID}/meter_evidence/2026/11/sample.png`,
+  fileName: 'cong-to.png',
+  mimeType: 'image/png',
+  mediaKind: 'image',
+  byteSize: 120,
+  checksumSha256: 'a'.repeat(64),
+  status: 'available',
+  createdAt: new Date(),
+};
 
 interface StoredReading {
   id: string;
@@ -30,7 +45,7 @@ interface StoredReading {
   readAt: Date;
   evidenceCode: string;
   evidenceFileName: string | null;
-  evidenceDataUrl: string | null;
+  evidenceFileId: string | null;
   lockedForBilling: boolean;
   actorId: string;
   actorName: string;
@@ -89,6 +104,7 @@ function createTestHarness() {
     room: rooms.find((rm) => rm.id === r.roomId)!,
     billingPeriod: billingPeriods.find((bp) => bp.id === r.billingPeriodId) ?? null,
     contract: contracts.find((c) => c.id === r.contractId) ?? null,
+    evidenceFile: r.evidenceFileId === EVIDENCE_FILE_ID ? MOCK_EVIDENCE_FILE : null,
   });
 
   const filterReadings = (where: Record<string, unknown> = {}) =>
@@ -107,6 +123,10 @@ function createTestHarness() {
     });
 
   const fakeDb = {
+    fileObject: {
+      findUnique: async ({ where }: { where: { id: string } }) =>
+        where.id === EVIDENCE_FILE_ID ? MOCK_EVIDENCE_FILE : null,
+    },
     room: {
       findMany: async () => rooms,
       findFirst: async ({ where }: { where: { id: string; tenantId: string } }) =>
@@ -247,7 +267,7 @@ describe('utilities.routes (FR.01.3.1)', () => {
         currentValue: 1125.5,
         readAt: '2026-10-31T08:00:00.000Z',
         evidenceCode: 'IMG_P101_E10',
-        evidenceDataUrl: VALID_PNG,
+        evidenceFileId: EVIDENCE_FILE_ID,
       });
 
     expect(createRes.status).toBe(201);
@@ -308,7 +328,7 @@ describe('utilities.routes (FR.01.3.1)', () => {
         currentValue: 600,
         readAt: '2026-10-31T08:00:00.000Z',
         evidenceCode: 'IMG_P101_E10',
-        evidenceDataUrl: VALID_PNG,
+        evidenceFileId: EVIDENCE_FILE_ID,
       });
     expect(r1.status).toBe(201);
     const id1 = r1.body.data.id as string;
@@ -326,7 +346,7 @@ describe('utilities.routes (FR.01.3.1)', () => {
         currentValue: 620,
         readAt: '2026-10-31T09:00:00.000Z',
         evidenceCode: 'IMG_P101_E10_DUP',
-        evidenceDataUrl: VALID_PNG,
+        evidenceFileId: EVIDENCE_FILE_ID,
       });
     expect(dup.status).toBe(409);
 
@@ -344,7 +364,7 @@ describe('utilities.routes (FR.01.3.1)', () => {
         currentValue: 720,
         readAt: '2026-11-30T08:00:00.000Z',
         evidenceCode: 'IMG_P101_E11',
-        evidenceDataUrl: VALID_PNG,
+        evidenceFileId: EVIDENCE_FILE_ID,
       });
     expect(r2.status).toBe(201);
     const id2 = r2.body.data.id as string;
@@ -406,7 +426,7 @@ describe('utilities.routes (FR.01.3.1)', () => {
         currentValue: 650,
         readAt: '2026-12-01T08:00:00.000Z',
         evidenceCode: 'IMG_SKIP_CHAIN',
-        evidenceDataUrl: VALID_PNG,
+        evidenceFileId: EVIDENCE_FILE_ID,
       });
     expect(skipChain.status).toBe(409);
 
@@ -427,7 +447,7 @@ describe('utilities.routes (FR.01.3.1)', () => {
         previousValue: 50,
         currentValue: 40,
         evidenceCode: 'IMG_P101_W_OUT',
-        evidenceDataUrl: VALID_PNG,
+        evidenceFileId: EVIDENCE_FILE_ID,
       });
     expect(moveOut.status).toBe(422);
 
@@ -442,7 +462,7 @@ describe('utilities.routes (FR.01.3.1)', () => {
         previousValue: 50,
         currentValue: 58.5,
         evidenceCode: 'IMG_P101_W_OUT',
-        evidenceDataUrl: VALID_PNG,
+        evidenceFileId: EVIDENCE_FILE_ID,
       });
     expect(moveOutOk.status).toBe(201);
     expect(moveOutOk.body.data.consumption).toBe(8.5);
@@ -461,7 +481,7 @@ describe('utilities.routes (FR.01.3.1)', () => {
         previousValue: 58.5,
         currentValue: 60,
         evidenceCode: 'IMG_P101_W_OUT_DUP',
-        evidenceDataUrl: VALID_PNG,
+        evidenceFileId: EVIDENCE_FILE_ID,
       });
     expect(moveOutDup.status).toBe(409);
 
@@ -478,6 +498,7 @@ describe('utilities.routes (FR.01.3.1)', () => {
       .get(`/api/v1/me/meter-readings/${moveOutOk.body.data.id}`)
       .set('x-test-role', 'manager');
     expect(detailRes.status).toBe(200);
-    expect(detailRes.body.data.evidencePreviewUrl).toBe(VALID_PNG);
+    expect(detailRes.body.data.evidenceFileId).toBe(EVIDENCE_FILE_ID);
+    expect(detailRes.body.data.evidencePreviewUrl).toMatch(/^https:\/\//);
   });
 });

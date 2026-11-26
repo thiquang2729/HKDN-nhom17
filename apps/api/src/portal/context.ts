@@ -18,7 +18,10 @@ export const fail = (status: number, message: string): never => {
   throw new Problem(status, message);
 };
 
-export const userInclude = { memberships: { include: { tenant: true } } } as const;
+export const userInclude = {
+  memberships: { include: { tenant: true } },
+  avatarFile: true,
+} as const;
 
 export const day = () =>
   new Date(

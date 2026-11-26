@@ -159,7 +159,8 @@ describe('utilities.domain', () => {
 });
 
 describe('utilities.schemas', () => {
-  it('requires evidenceDataUrl and valid purpose fields when creating meter reading', () => {
+  it('requires evidenceFileId and valid purpose fields when creating meter reading', () => {
+    const FILE_ID = '99999999-9999-4999-8999-999999999901';
     const valid = createMeterReadingSchema.safeParse({
       roomId: ROOM_ID,
       billingPeriodId: PERIOD_ID,
@@ -168,11 +169,11 @@ describe('utilities.schemas', () => {
       previousValue: 100,
       currentValue: 150,
       evidenceCode: 'IMG_P101_E10',
-      evidenceDataUrl: VALID_PNG_DATA_URL,
+      evidenceFileId: FILE_ID,
     });
     expect(valid.success).toBe(true);
 
-    // Missing photo
+    // Missing file reference
     const missingPhoto = createMeterReadingSchema.safeParse({
       roomId: ROOM_ID,
       billingPeriodId: PERIOD_ID,
@@ -183,17 +184,17 @@ describe('utilities.schemas', () => {
     });
     expect(missingPhoto.success).toBe(false);
 
-    // SVG photo rejected (only JPEG/PNG/WebP allowed)
-    const svgPhoto = createMeterReadingSchema.safeParse({
+    // Legacy base64 dataUrl rejected by strict schema
+    const legacyBase64 = createMeterReadingSchema.safeParse({
       roomId: ROOM_ID,
       billingPeriodId: PERIOD_ID,
       utility: 'electricity',
       purpose: 'period_close',
       currentValue: 150,
       evidenceCode: 'IMG_P101_E10',
-      evidenceDataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+      evidenceDataUrl: VALID_PNG_DATA_URL,
     });
-    expect(svgPhoto.success).toBe(false);
+    expect(legacyBase64.success).toBe(false);
 
     // move_out requires contractId
     const moveOutMissingContract = createMeterReadingSchema.safeParse({
@@ -202,7 +203,7 @@ describe('utilities.schemas', () => {
       purpose: 'move_out',
       currentValue: 20,
       evidenceCode: 'IMG_P101_W10',
-      evidenceDataUrl: VALID_PNG_DATA_URL,
+      evidenceFileId: FILE_ID,
     });
     expect(moveOutMissingContract.success).toBe(false);
   });

@@ -14,9 +14,12 @@ const API = '/api/v1';
 
 export interface ApiNoticeAttachment {
   id: string;
+  fileId: string | null;
   evidenceCode: string;
   fileName: string;
-  dataUrl: string | null;
+  url: string | null;
+  mimeType?: string | null;
+  mediaKind?: string | null;
   byteSize: number | null;
 }
 
@@ -82,10 +85,10 @@ export interface CreateNoticeApiPayload {
   targetFilter?: string | null;
   residentIds: string[];
   attachments: {
-    evidenceCode: string;
-    fileName: string;
-    dataUrl?: string | null;
-    byteSize?: number | null;
+    fileId: string;
+    evidenceCode?: string | undefined;
+    fileName?: string | undefined;
+    byteSize?: number | null | undefined;
   }[];
   publishImmediately: boolean;
   visibleFrom?: string | null;
@@ -100,10 +103,10 @@ export interface ReviseNoticeApiPayload {
   targetFilter?: string | null;
   residentIds: string[];
   attachments: {
-    evidenceCode: string;
-    fileName: string;
-    dataUrl?: string | null;
-    byteSize?: number | null;
+    fileId: string;
+    evidenceCode?: string | undefined;
+    fileName?: string | undefined;
+    byteSize?: number | null | undefined;
   }[];
   changeNote?: string | undefined;
   visibleFrom?: string | null;
@@ -144,9 +147,12 @@ function normalizeStatus(value: string): NoticeStatus {
 export function mapApiNoticeToSampleItem(item: ApiNoticeItem): NoticeSampleItem {
   const attachments: NoticeAttachmentItem[] = item.attachments.map((att) => ({
     id: att.id,
+    fileId: att.fileId,
     evidenceCode: att.evidenceCode,
     fileName: att.fileName,
-    previewUrl: att.dataUrl ?? undefined,
+    previewUrl: att.url ?? undefined,
+    mimeType: att.mimeType ?? undefined,
+    mediaKind: att.mediaKind ?? undefined,
     byteSize: att.byteSize ?? undefined,
   }));
 

@@ -166,7 +166,7 @@ export interface RecordPaymentPayload {
   externalReference?: string | undefined;
   evidenceCode: string;
   evidenceFileName?: string | undefined;
-  evidenceDataUrl?: string | undefined;
+  evidenceFileId?: string | undefined;
 }
 
 async function resolveTenantId(): Promise<string> {
