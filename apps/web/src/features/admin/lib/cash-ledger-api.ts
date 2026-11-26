@@ -2,7 +2,7 @@ import type {
   CashFlowMonthlyPoint,
   CashLedgerSampleItem,
 } from '@/features/admin/data/sample-portal-data';
-import { resolveAdminTenantId } from './tenant-context';
+import { fetchWithSessionRefresh, resolveAdminTenantId } from './tenant-context';
 
 const API = '/api/v1';
 
@@ -84,7 +84,7 @@ async function resolveTenantId(): Promise<string> {
 
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const tenantId = await resolveTenantId();
-  const response = await fetch(`${API}${path}`, {
+  const response = await fetchWithSessionRefresh(`${API}${path}`, {
     ...init,
     credentials: 'include',
     cache: 'no-store',

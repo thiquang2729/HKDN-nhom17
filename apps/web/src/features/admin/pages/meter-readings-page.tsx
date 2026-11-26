@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {
+  AlertCircle,
   CalendarPlus,
   Camera,
   Lock,
@@ -10,6 +11,7 @@ import {
   Search,
 } from 'lucide-react';
 import { useOutletContext } from 'react-router-dom';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -38,19 +40,14 @@ import {
   type PreviewEvidenceItem,
 } from '@/features/admin/components/evidence-preview-dialog';
 import { ManualReadingDialog } from '@/features/admin/components/manual-reading-dialog';
-import { SampleDataNotice } from '@/features/admin/components/sample-data-notice';
 import { StatusIndicator } from '@/features/admin/components/status-indicator';
 import { TablePagination, usePagination } from '@/features/admin/components/table-pagination';
 import { UtilityConsumptionChart } from '@/features/admin/components/utility-consumption-chart';
-import { useAdminSampleStore } from '@/features/admin/data/admin-sample-store';
-import {
-  FACILITY_SUMMARY,
-  type ManualReadingSampleItem,
-  type UtilitySeriesPoint,
-} from '@/features/admin/data/sample-portal-data';
+import type { UtilitySeriesPoint } from '@/features/admin/data/sample-portal-data';
 import { formatNumber } from '@/features/admin/lib/format';
 import {
   createBillingPeriodApi,
+  fetchMeterReadingByIdApi,
   fetchMeterReadingOptions,
   fetchMeterReadings,
   fetchMeterReadingSummary,
@@ -59,7 +56,6 @@ import {
   type ApiMeterReadingSummary,
 } from '@/features/admin/lib/utilities-api';
 import { cn } from '@/lib/utils';
-import { useOptionalPortalSession } from '@/ported/admin/components/auth/PortalSessionGate';
 
 type ReadingLockFilter = 'all' | 'unlocked' | 'locked';
 type UtilityTypeFilter = 'all' | 'electricity' | 'water';
@@ -97,7 +93,6 @@ function buildCurrentMonthPeriodPayload(schedule?: {
   const closeDay = Math.min(28, Math.max(1, schedule?.billingCloseDay ?? 25));
   const dueDays = Math.min(60, Math.max(0, schedule?.dueDays ?? 5));
 
-  // Chu kỳ chốt liên tục không đứt quãng: từ (closeDay + 1) tháng trước đến closeDay tháng này
   const prevCloseUtc = new Date(Date.UTC(year, month - 2, closeDay));
   const startsUtc = new Date(prevCloseUtc.getTime() + 86_400_000);
   const endsUtc = new Date(Date.UTC(year, month - 1, closeDay));
@@ -113,11 +108,7 @@ function buildCurrentMonthPeriodPayload(schedule?: {
 }
 
 export function MeterReadingsPage() {
-  const { role } = useOutletContext<AdminOutletContext>();
-  const sessionUser = useOptionalPortalSession();
-  const liveMode = Boolean(sessionUser);
-
-  const { readings: sampleReadings, utilitySeries: sampleSeries } = useAdminSampleStore();
+  const { role, facilityName } = useOutletContext<AdminOutletContext>();
 
   const [filter, setFilter] = React.useState<ReadingLockFilter>('all');
   const [utilityFilter, setUtilityFilter] = React.useState<UtilityTypeFilter>('all');
@@ -126,20 +117,19 @@ export function MeterReadingsPage() {
   const [apiReadings, setApiReadings] = React.useState<ApiMeterReadingItem[]>([]);
   const [apiSummary, setApiSummary] = React.useState<ApiMeterReadingSummary | null>(null);
   const [apiOptions, setApiOptions] = React.useState<ApiMeterReadingOptions | null>(null);
-  const [loading, setLoading] = React.useState(liveMode);
+  const [loading, setLoading] = React.useState(true);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
   const [creatingPeriod, setCreatingPeriod] = React.useState(false);
 
   const [dialogOpen, setDialogOpen] = React.useState(false);
-  const [editingReading, setEditingReading] =
-    React.useState<ManualReadingSampleItem | null>(null);
   const [editingApiReading, setEditingApiReading] =
     React.useState<ApiMeterReadingItem | null>(null);
   const [previewEvidence, setPreviewEvidence] =
     React.useState<PreviewEvidenceItem | null>(null);
 
   const loadLiveData = React.useCallback(async () => {
-    if (!liveMode) return;
     setLoading(true);
+    setLoadError(null);
     try {
       const [list, summary, opts] = await Promise.all([
         fetchMeterReadings(),
@@ -150,23 +140,51 @@ export function MeterReadingsPage() {
       setApiSummary(summary);
       setApiOptions(opts);
     } catch (err) {
-      toast.add({
-        type: 'error',
-        title: 'Không tải được chỉ số điện nước',
-        description:
-          err instanceof Error ? err.message : 'Vui lòng kiểm tra kết nối máy chủ API.',
-      });
+      setLoadError(
+        err instanceof Error ? err.message : 'Vui lòng kiểm tra kết nối máy chủ API.',
+      );
     } finally {
       setLoading(false);
     }
-  }, [liveMode]);
+  }, []);
 
   React.useEffect(() => {
     void loadLiveData();
   }, [loadLiveData]);
 
+  const handleOpenEvidencePreview = React.useCallback(
+    async (item: ApiMeterReadingItem) => {
+      const formattedTime = formatApiTimestamp(item.readAt);
+      if (item.evidencePreviewUrl) {
+        setPreviewEvidence({
+          code: item.evidenceCode,
+          title: `Ảnh đồng hồ ${item.utility === 'electricity' ? 'điện' : 'nước'} ${item.roomCode}`,
+          subtitle: `${item.periodLabel} · ${formattedTime}`,
+          previewUrl: item.evidencePreviewUrl,
+        });
+        return;
+      }
+
+      try {
+        const detail = await fetchMeterReadingByIdApi(item.id);
+        setPreviewEvidence({
+          code: detail.evidenceCode,
+          title: `Ảnh đồng hồ ${detail.utility === 'electricity' ? 'điện' : 'nước'} ${detail.roomCode}`,
+          subtitle: `${detail.periodLabel} · ${formatApiTimestamp(detail.readAt)}`,
+          previewUrl: detail.evidencePreviewUrl ?? undefined,
+        });
+      } catch (err) {
+        toast.add({
+          type: 'error',
+          title: 'Không tải được ảnh đồng hồ',
+          description: err instanceof Error ? err.message : 'Vui lòng thử lại.',
+        });
+      }
+    },
+    [],
+  );
+
   const chartSeries: readonly UtilitySeriesPoint[] = React.useMemo(() => {
-    if (!liveMode) return sampleSeries;
     const raw = apiSummary?.series ?? [];
     if (raw.length === 0) return [];
     const maxElec = Math.max(...raw.map((p) => p.electricityKwh), 0);
@@ -176,61 +194,41 @@ export function MeterReadingsPage() {
       waterCubicMeters: point.waterCubicMeters,
       isPeak: maxElec > 0 && point.electricityKwh === maxElec,
     }));
-  }, [liveMode, sampleSeries, apiSummary]);
+  }, [apiSummary]);
 
   const latestUtility = chartSeries[chartSeries.length - 1];
 
   const normalizedRows = React.useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    const list = liveMode
-      ? apiReadings.map((item) => ({
-          id: item.id,
-          roomCode: item.roomCode,
-          utility: item.utility,
-          periodLabel: item.periodLabel,
-          readAt: formatApiTimestamp(item.readAt),
-          previousValue: item.previousValue,
-          currentValue: item.currentValue,
-          consumption: item.consumption,
-          unit: item.unit,
-          evidenceCode: item.evidenceCode,
-          evidencePreviewUrl: item.evidencePreviewUrl ?? undefined,
-          lockedForBilling: item.lockedForBilling,
-          auditNote: item.auditNote ?? undefined,
-          rawApi: item,
-          rawSample: null as ManualReadingSampleItem | null,
-        }))
-      : sampleReadings.map((item) => ({
-          id: item.id,
-          roomCode: item.roomCode,
-          utility: item.utility,
-          periodLabel: item.periodLabel,
-          readAt: item.readAt,
-          previousValue: item.previousValue,
-          currentValue: item.currentValue,
-          consumption: item.consumption,
-          unit: item.unit,
-          evidenceCode: item.evidenceCode,
-          evidencePreviewUrl: item.evidencePreviewUrl,
-          lockedForBilling: item.lockedForBilling,
-          auditNote: item.auditNote,
-          rawApi: null as ApiMeterReadingItem | null,
-          rawSample: item,
-        }));
-
-    return list.filter((item) => {
-      if (filter === 'unlocked' && item.lockedForBilling) return false;
-      if (filter === 'locked' && !item.lockedForBilling) return false;
-      if (utilityFilter !== 'all' && item.utility !== utilityFilter) return false;
-      if (!query) return true;
-      return (
-        item.roomCode.toLowerCase().includes(query) ||
-        item.evidenceCode.toLowerCase().includes(query) ||
-        item.periodLabel.toLowerCase().includes(query) ||
-        (item.auditNote?.toLowerCase().includes(query) ?? false)
-      );
-    });
-  }, [liveMode, apiReadings, sampleReadings, filter, utilityFilter, searchQuery]);
+    return apiReadings
+      .map((item) => ({
+        id: item.id,
+        roomCode: item.roomCode,
+        utility: item.utility,
+        periodLabel: item.periodLabel,
+        readAt: formatApiTimestamp(item.readAt),
+        previousValue: item.previousValue,
+        currentValue: item.currentValue,
+        consumption: item.consumption,
+        unit: item.unit,
+        evidenceCode: item.evidenceCode,
+        lockedForBilling: item.lockedForBilling,
+        auditNote: item.auditNote ?? undefined,
+        rawApi: item,
+      }))
+      .filter((item) => {
+        if (filter === 'unlocked' && item.lockedForBilling) return false;
+        if (filter === 'locked' && !item.lockedForBilling) return false;
+        if (utilityFilter !== 'all' && item.utility !== utilityFilter) return false;
+        if (!query) return true;
+        return (
+          item.roomCode.toLowerCase().includes(query) ||
+          item.evidenceCode.toLowerCase().includes(query) ||
+          item.periodLabel.toLowerCase().includes(query) ||
+          (item.auditNote?.toLowerCase().includes(query) ?? false)
+        );
+      });
+  }, [apiReadings, filter, utilityFilter, searchQuery]);
 
   const {
     currentPage,
@@ -243,7 +241,6 @@ export function MeterReadingsPage() {
   } = usePagination(normalizedRows, 8);
 
   const handleOpenCreate = () => {
-    setEditingReading(null);
     setEditingApiReading(null);
     setDialogOpen(true);
   };
@@ -276,15 +273,14 @@ export function MeterReadingsPage() {
     setPage(1);
   };
 
-  const hasNoPeriodsLive = liveMode && !loading && (apiOptions?.billingPeriods.length ?? 0) === 0;
+  const hasNoPeriodsLive = !loading && !loadError && (apiOptions?.billingPeriods.length ?? 0) === 0;
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-foreground">
-            Chỉ số điện nước thủ công
-            {!liveMode && ` · ${FACILITY_SUMMARY.periodLabel}`}
+            Chỉ số điện nước thủ công{facilityName ? ` · ${facilityName}` : ''}
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Nhập tay chỉ số điện/nước kèm ảnh đồng hồ bắt buộc (FR.01.3.1).
@@ -292,59 +288,58 @@ export function MeterReadingsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-5">
-          {role === 'admin' ? (
-            <div className="flex gap-6 text-left sm:text-right">
-              <div>
-                <div className="text-xs text-muted-foreground">
-                  Điện {latestUtility?.month ?? 'gần nhất'}
+          {(!loadError || apiSummary !== null) &&
+            (role === 'admin' ? (
+              <div className="flex gap-6 text-left sm:text-right">
+                <div>
+                  <div className="text-xs text-muted-foreground">
+                    Điện {latestUtility?.month ?? 'gần nhất'}
+                  </div>
+                  <div className="text-lg font-semibold text-foreground tabular-nums">
+                    {formatNumber(latestUtility?.electricityKwh ?? 0)} kWh
+                  </div>
                 </div>
-                <div className="text-lg font-semibold text-foreground tabular-nums">
-                  {formatNumber(latestUtility?.electricityKwh ?? 0)} kWh
-                </div>
-              </div>
-              <div>
-                <div className="text-xs text-muted-foreground">
-                  Nước {latestUtility?.month ?? 'gần nhất'}
-                </div>
-                <div className="text-lg font-semibold text-foreground tabular-nums">
-                  {formatNumber(latestUtility?.waterCubicMeters ?? 0)} m³
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="flex gap-6 text-left sm:text-right">
-              <div>
-                <div className="text-xs text-muted-foreground">Chờ lập hóa đơn</div>
-                <div className="text-lg font-semibold text-foreground tabular-nums">
-                  {apiSummary?.counts.unlocked ?? normalizedRows.filter((r) => !r.lockedForBilling).length} bản ghi
+                <div>
+                  <div className="text-xs text-muted-foreground">
+                    Nước {latestUtility?.month ?? 'gần nhất'}
+                  </div>
+                  <div className="text-lg font-semibold text-foreground tabular-nums">
+                    {formatNumber(latestUtility?.waterCubicMeters ?? 0)} m³
+                  </div>
                 </div>
               </div>
-              <div>
-                <div className="text-xs text-muted-foreground">Đã chốt</div>
-                <div className="text-lg font-semibold text-foreground tabular-nums">
-                  {apiSummary?.counts.locked ?? normalizedRows.filter((r) => r.lockedForBilling).length} bản ghi
+            ) : (
+              <div className="flex gap-6 text-left sm:text-right">
+                <div>
+                  <div className="text-xs text-muted-foreground">Chờ lập hóa đơn</div>
+                  <div className="text-lg font-semibold text-foreground tabular-nums">
+                    {apiSummary?.counts.unlocked ?? 0} bản ghi
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-muted-foreground">Đã chốt</div>
+                  <div className="text-lg font-semibold text-foreground tabular-nums">
+                    {apiSummary?.counts.locked ?? 0} bản ghi
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
+            ))}
 
           <div className="flex items-center gap-2">
-            {liveMode && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                isDisabled={loading}
-                onClick={() => void loadLiveData()}
-              >
-                <RefreshCw
-                  data-icon="inline-start"
-                  aria-hidden="true"
-                  className={cn(loading && 'animate-spin')}
-                />
-                Tải lại
-              </Button>
-            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              isDisabled={loading}
+              onClick={() => void loadLiveData()}
+            >
+              <RefreshCw
+                data-icon="inline-start"
+                aria-hidden="true"
+                className={cn(loading && 'animate-spin')}
+              />
+              Tải lại
+            </Button>
 
             {hasNoPeriodsLive && role === 'admin' && (
               <Button
@@ -371,9 +366,25 @@ export function MeterReadingsPage() {
         </div>
       </div>
 
-      {!liveMode && <SampleDataNotice context="B02 · Chỉ số điện nước" />}
+      {loadError && (
+        <Alert variant="destructive">
+          <AlertCircle aria-hidden="true" />
+          <AlertTitle>Không tải được chỉ số điện nước</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+            <span>{loadError}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => void loadLiveData()}
+            >
+              Thử lại
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
 
-      {role === 'admin' && (
+      {role === 'admin' && (!loadError || apiSummary !== null) && (
         <Card className="shadow-none">
           <CardHeader className="border-b border-border pb-4">
             <CardTitle className="text-base">Sản lượng tiêu thụ toàn tòa theo kỳ</CardTitle>
@@ -487,6 +498,21 @@ export function MeterReadingsPage() {
               <Skeleton className="h-10 w-full" />
               <Skeleton className="h-10 w-full" />
             </div>
+          ) : loadError && apiReadings.length === 0 ? (
+            <div className="py-12 text-center">
+              <p className="text-sm font-medium text-destructive">
+                Không thể hiển thị danh sách chỉ số do lỗi kết nối API.
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="mt-3"
+                onClick={() => void loadLiveData()}
+              >
+                Thử lại
+              </Button>
+            </div>
           ) : pagedReadings.length === 0 ? (
             <div className="py-12 text-center">
               <p className="text-sm font-medium text-foreground">Chưa có bản ghi chỉ số phù hợp</p>
@@ -540,14 +566,7 @@ export function MeterReadingsPage() {
                       <TableCell>
                         <button
                           type="button"
-                          onClick={() =>
-                            setPreviewEvidence({
-                              code: item.evidenceCode,
-                              title: `Ảnh đồng hồ ${item.utility === 'electricity' ? 'điện' : 'nước'} ${item.roomCode}`,
-                              subtitle: `${item.periodLabel} · ${item.readAt}`,
-                              previewUrl: item.evidencePreviewUrl,
-                            })
-                          }
+                          onClick={() => void handleOpenEvidencePreview(item.rawApi)}
                           className="inline-flex items-center gap-1.5 font-mono text-xs text-primary hover:underline"
                         >
                           <Camera aria-hidden="true" className="size-3.5" />
@@ -577,14 +596,7 @@ export function MeterReadingsPage() {
                               </DropdownMenuLabel>
                               <DropdownMenuItem
                                 textValue="Xem ảnh đồng hồ"
-                                onAction={() =>
-                                  setPreviewEvidence({
-                                    code: item.evidenceCode,
-                                    title: `Ảnh đồng hồ ${item.utility === 'electricity' ? 'điện' : 'nước'} ${item.roomCode}`,
-                                    subtitle: `${item.periodLabel} · ${item.readAt}`,
-                                    previewUrl: item.evidencePreviewUrl,
-                                  })
-                                }
+                                onAction={() => void handleOpenEvidencePreview(item.rawApi)}
                               >
                                 <Camera />
                                 Xem ảnh đồng hồ
@@ -596,13 +608,7 @@ export function MeterReadingsPage() {
                                 textValue="Điều chỉnh chỉ số"
                                 isDisabled={item.lockedForBilling}
                                 onAction={() => {
-                                  if (liveMode && item.rawApi) {
-                                    setEditingApiReading(item.rawApi);
-                                    setEditingReading(null);
-                                  } else if (item.rawSample) {
-                                    setEditingReading(item.rawSample);
-                                    setEditingApiReading(null);
-                                  }
+                                  setEditingApiReading(item.rawApi);
                                   setDialogOpen(true);
                                 }}
                               >
@@ -636,10 +642,7 @@ export function MeterReadingsPage() {
       <ManualReadingDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
-        role={role}
-        liveMode={liveMode}
         options={apiOptions}
-        editingReading={editingReading}
         editingApiReading={editingApiReading}
         onSaved={(msg) => {
           toast.add({
@@ -647,9 +650,7 @@ export function MeterReadingsPage() {
             title: 'Đã lưu chỉ số',
             description: msg,
           });
-          if (liveMode) {
-            void loadLiveData();
-          }
+          void loadLiveData();
         }}
       />
 

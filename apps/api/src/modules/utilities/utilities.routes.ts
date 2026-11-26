@@ -21,6 +21,7 @@ import {
 import {
   createBillingPeriodSchema,
   createMeterReadingSchema,
+  listMeterReadingsQuerySchema,
   updateMeterReadingSchema,
 } from './utilities.schemas.js';
 
@@ -30,9 +31,44 @@ const meterReadingInclude = {
   contract: { include: { resident: { include: { user: true } } } },
 } as const;
 
-type FullMeterReading = Prisma.MeterReadingGetPayload<{ include: typeof meterReadingInclude }>;
+const meterReadingListSelect = {
+  id: true,
+  tenantId: true,
+  roomId: true,
+  billingPeriodId: true,
+  contractId: true,
+  utility: true,
+  purpose: true,
+  previousReadingId: true,
+  previousValue: true,
+  currentValue: true,
+  consumption: true,
+  unit: true,
+  readAt: true,
+  evidenceCode: true,
+  evidenceFileName: true,
+  lockedForBilling: true,
+  actorId: true,
+  actorName: true,
+  updatedById: true,
+  updatedByName: true,
+  auditNote: true,
+  createdAt: true,
+  updatedAt: true,
+  room: true,
+  billingPeriod: true,
+  contract: { include: { resident: { include: { user: true } } } },
+} as const;
 
-function serializeMeterReading(r: FullMeterReading) {
+type FullMeterReading = Prisma.MeterReadingGetPayload<{ include: typeof meterReadingInclude }>;
+type ListMeterReading = Prisma.MeterReadingGetPayload<{ select: typeof meterReadingListSelect }> & {
+  evidenceDataUrl?: string | null;
+};
+
+function serializeMeterReading(
+  r: FullMeterReading | ListMeterReading,
+  options?: { includeEvidenceData?: boolean },
+) {
   const contractCode = r.contractId ? 'HD-' + r.contractId.slice(0, 8).toUpperCase() : null;
   const periodLabel =
     r.billingPeriod?.label ??
@@ -43,6 +79,7 @@ function serializeMeterReading(r: FullMeterReading) {
 
   return {
     id: r.id,
+    etag: buildReadingEtag(r),
     roomId: r.roomId,
     roomCode: r.room.code,
     utility: r.utility as UtilityType,
@@ -61,7 +98,8 @@ function serializeMeterReading(r: FullMeterReading) {
     readAt: r.readAt.toISOString(),
     evidenceCode: r.evidenceCode,
     evidenceFileName: r.evidenceFileName,
-    evidencePreviewUrl: r.evidenceDataUrl,
+    evidencePreviewUrl:
+      options?.includeEvidenceData === false ? null : (r.evidenceDataUrl ?? null),
     lockedForBilling: r.lockedForBilling,
     actorId: r.actorId,
     actorName: r.actorName,
@@ -360,42 +398,22 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
 
   router.get('/me/meter-readings', async (req, res) => {
     const ctx = await context(req, 'utilities.read');
-    const roomId =
-      typeof req.query.roomId === 'string' && req.query.roomId
-        ? uuid.parse(req.query.roomId)
-        : undefined;
-    const billingPeriodId =
-      typeof req.query.billingPeriodId === 'string' && req.query.billingPeriodId
-        ? uuid.parse(req.query.billingPeriodId)
-        : undefined;
-    const contractId =
-      typeof req.query.contractId === 'string' && req.query.contractId
-        ? uuid.parse(req.query.contractId)
-        : undefined;
-    const utility =
-      req.query.utility === 'electricity' || req.query.utility === 'water'
-        ? req.query.utility
-        : undefined;
-    const purpose =
-      req.query.purpose === 'period_close' || req.query.purpose === 'move_out'
-        ? req.query.purpose
-        : undefined;
+    const query = listMeterReadingsQuerySchema.parse(req.query);
     const locked =
-      req.query.locked === 'true' ? true : req.query.locked === 'false' ? false : undefined;
-    const search =
-      typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+      query.locked === 'true' ? true : query.locked === 'false' ? false : undefined;
+    const search = query.search ? query.search.toLowerCase() : '';
 
     const readings = await db.meterReading.findMany({
       where: {
         tenantId: ctx.tenantId,
-        ...(roomId ? { roomId } : {}),
-        ...(billingPeriodId ? { billingPeriodId } : {}),
-        ...(contractId ? { contractId } : {}),
-        ...(utility ? { utility } : {}),
-        ...(purpose ? { purpose } : {}),
+        ...(query.roomId ? { roomId: query.roomId } : {}),
+        ...(query.billingPeriodId ? { billingPeriodId: query.billingPeriodId } : {}),
+        ...(query.contractId ? { contractId: query.contractId } : {}),
+        ...(query.utility ? { utility: query.utility } : {}),
+        ...(query.purpose ? { purpose: query.purpose } : {}),
         ...(locked !== undefined ? { lockedForBilling: locked } : {}),
       },
-      include: meterReadingInclude,
+      select: meterReadingListSelect,
       orderBy: [{ readAt: 'desc' }, { createdAt: 'desc' }],
     });
 
@@ -415,8 +433,21 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
         })
       : readings;
 
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / query.pageSize));
+    const safePage = Math.min(query.page, totalPages);
+    const offset = (safePage - 1) * query.pageSize;
+    const paged = filtered.slice(offset, offset + query.pageSize);
+
     res.json({
-      data: filtered.map(serializeMeterReading),
+      data: paged.map((r) => serializeMeterReading(r, { includeEvidenceData: false })),
+      pagination: {
+        page: safePage,
+        pageSize: query.pageSize,
+        total,
+        totalPages,
+        hasMore: safePage < totalPages,
+      },
     });
   });
 
@@ -480,6 +511,24 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
         }
         if (contract.status === 'terminated') {
           return fail(409, 'Hợp đồng đã thanh lý, không thể nhập thêm chỉ số trả phòng.');
+        }
+
+        const existingMoveOut = await tx.meterReading.findFirst({
+          where: {
+            tenantId: ctx.tenantId,
+            roomId: input.roomId,
+            contractId: input.contractId,
+            utility: input.utility,
+            purpose: 'move_out',
+          },
+        });
+        if (existingMoveOut) {
+          return fail(
+            409,
+            existingMoveOut.lockedForBilling
+              ? 'Chỉ số chốt trả phòng cho hợp đồng này đã khóa, không thể ghi đè.'
+              : 'Hợp đồng này đã có chỉ số chốt trả phòng cho loại điện/nước này. Hãy dùng chức năng điều chỉnh chỉ số.',
+          );
         }
       }
 
@@ -586,7 +635,7 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
       });
       if (!existing) return fail(404, 'Không tìm thấy bản ghi chỉ số.');
 
-      if (ifMatch && ifMatch !== '*' && ifMatch !== buildReadingEtag(existing)) {
+      if (ifMatch && (ifMatch === '*' || ifMatch !== buildReadingEtag(existing))) {
         return fail(412, 'Bản ghi chỉ số đã được cập nhật bởi thao tác khác. Vui lòng tải lại.');
       }
 

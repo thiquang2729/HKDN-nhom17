@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {
+  AlertCircle,
   Download,
   Eye,
   HandCoins,
@@ -9,6 +10,7 @@ import {
   Search,
 } from 'lucide-react';
 import { useOutletContext } from 'react-router-dom';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { ChartConfig } from '@/components/ui/chart';
@@ -42,17 +44,15 @@ import {
   MonthWindowNav,
   useMonthWindow,
 } from '@/features/admin/components/month-window-nav';
-import { SampleDataNotice } from '@/features/admin/components/sample-data-notice';
 import { StatusIndicator, type StatusTone } from '@/features/admin/components/status-indicator';
 import { TablePagination, usePagination } from '@/features/admin/components/table-pagination';
-import { useAdminSampleStore } from '@/features/admin/data/admin-sample-store';
-import {
-  FACILITY_SUMMARY,
-  type BillingReconciliationPoint,
-  type InvoiceSampleItem,
+import type {
+  BillingReconciliationPoint,
+  InvoiceSampleItem,
 } from '@/features/admin/data/sample-portal-data';
 import {
   fetchBillingPeriodsApi,
+  fetchInvoiceByIdApi,
   fetchInvoicePdfPayloadApi,
   fetchInvoicesApi,
   fetchInvoiceSummaryApi,
@@ -63,7 +63,6 @@ import {
 } from '@/features/admin/lib/billing-api';
 import { formatVnd } from '@/features/admin/lib/format';
 import { cn } from '@/lib/utils';
-import { useOptionalPortalSession } from '@/ported/admin/components/auth/PortalSessionGate';
 
 const INVOICE_STATUS_META: Record<
   InvoiceSampleItem['status'],
@@ -100,54 +99,67 @@ const managerInvoiceChartConfig = {
 } satisfies ChartConfig;
 
 export function InvoicesPage() {
-  const { role } = useOutletContext<AdminOutletContext>();
-  const sessionUser = useOptionalPortalSession();
-  const liveMode = Boolean(sessionUser);
+  const { role, facilityName } = useOutletContext<AdminOutletContext>();
 
-  const { invoices: sampleInvoices, reconciliationSeries: sampleReconciliation } =
-    useAdminSampleStore();
-
-  const [apiInvoices, setApiInvoices] = React.useState<InvoiceSampleItem[]>([]);
+  const [invoices, setInvoices] = React.useState<InvoiceSampleItem[]>([]);
   const [apiSummary, setApiSummary] = React.useState<ApiInvoiceSummary | null>(null);
   const [apiPeriods, setApiPeriods] = React.useState<ApiBillingPeriodItem[]>([]);
-  const [loading, setLoading] = React.useState(liveMode);
+  const [loading, setLoading] = React.useState(true);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
 
   const [statusFilter, setStatusFilter] = React.useState<StatusFilterValue>('all');
   const [searchQuery, setSearchQuery] = React.useState('');
 
   const [batchDialogOpen, setBatchDialogOpen] = React.useState(false);
-  const [detailInvoiceId, setDetailInvoiceId] = React.useState<string | null>(null);
+  const [detailInvoice, setDetailInvoice] = React.useState<InvoiceSampleItem | null>(null);
   const [paymentInvoiceId, setPaymentInvoiceId] = React.useState<string | null>(null);
 
   const loadLiveData = React.useCallback(async () => {
-    if (!liveMode) return;
     setLoading(true);
+    setLoadError(null);
     try {
       const [list, summary, periods] = await Promise.all([
         fetchInvoicesApi(),
         fetchInvoiceSummaryApi(),
         fetchBillingPeriodsApi(),
       ]);
-      setApiInvoices(list.map(mapApiInvoiceToUi));
+      setInvoices(list.map(mapApiInvoiceToUi));
       setApiSummary(summary);
       setApiPeriods(periods);
     } catch (err) {
-      toast.add({
-        type: 'error',
-        title: 'Không tải được dữ liệu hóa đơn',
-        description:
-          err instanceof Error ? err.message : 'Vui lòng kiểm tra kết nối máy chủ API.',
-      });
+      setLoadError(
+        err instanceof Error ? err.message : 'Vui lòng kiểm tra kết nối máy chủ API.',
+      );
     } finally {
       setLoading(false);
     }
-  }, [liveMode]);
+  }, []);
 
   React.useEffect(() => {
     void loadLiveData();
   }, [loadLiveData]);
 
-  const invoices = liveMode ? apiInvoices : sampleInvoices;
+  const openInvoiceDetail = React.useCallback(
+    async (invoiceId: string) => {
+      const fallback = invoices.find((item) => item.id === invoiceId) ?? null;
+      if (fallback) {
+        setDetailInvoice(fallback);
+      }
+      try {
+        const full = await fetchInvoiceByIdApi(invoiceId);
+        setDetailInvoice(mapApiInvoiceToUi(full));
+      } catch (err) {
+        if (!fallback) {
+          toast.add({
+            type: 'error',
+            title: 'Không tải được chi tiết hóa đơn',
+            description: err instanceof Error ? err.message : 'Vui lòng thử lại.',
+          });
+        }
+      }
+    },
+    [invoices],
+  );
 
   const filteredInvoices = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -163,23 +175,20 @@ export function InvoicesPage() {
     });
   }, [invoices, statusFilter, searchQuery]);
 
-  const detailInvoice = React.useMemo(
-    () => invoices.find((item) => item.id === detailInvoiceId) ?? null,
-    [invoices, detailInvoiceId],
-  );
   const paymentInvoice = React.useMemo(
     () => invoices.find((item) => item.id === paymentInvoiceId) ?? null,
     [invoices, paymentInvoiceId],
   );
 
-  const reconciliationSeries: readonly BillingReconciliationPoint[] = React.useMemo(() => {
-    if (!liveMode) return sampleReconciliation;
-    return (apiSummary?.reconciliationSeries ?? []).map((p) => ({
-      month: p.monthLabel,
-      issuedVnd: p.issuedVnd,
-      collectedVnd: p.collectedVnd,
-    }));
-  }, [liveMode, sampleReconciliation, apiSummary]);
+  const reconciliationSeries: readonly BillingReconciliationPoint[] = React.useMemo(
+    () =>
+      (apiSummary?.reconciliationSeries ?? []).map((p) => ({
+        month: p.monthLabel,
+        issuedVnd: p.issuedVnd,
+        collectedVnd: p.collectedVnd,
+      })),
+    [apiSummary],
+  );
 
   const {
     currentPage,
@@ -209,10 +218,8 @@ export function InvoicesPage() {
   const reconRangeLabel = formatMonthRangeLabel(visibleReconciliationSeries);
   const selectedPeriod = selectedPeriodWindow[0] ?? {
     month: 'Hiện tại',
-    issuedVnd: liveMode ? apiSummary?.totalIssuedVnd ?? 0 : FACILITY_SUMMARY.totalBilledVnd,
-    collectedVnd: liveMode
-      ? apiSummary?.totalCollectedVnd ?? 0
-      : FACILITY_SUMMARY.totalCollectedVnd,
+    issuedVnd: apiSummary?.totalIssuedVnd ?? 0,
+    collectedVnd: apiSummary?.totalCollectedVnd ?? 0,
   };
   const selectedOutstandingVnd = Math.max(
     0,
@@ -240,7 +247,7 @@ export function InvoicesPage() {
     },
   ];
 
-  const managerCounts = liveMode && apiSummary
+  const managerCounts = apiSummary
     ? apiSummary.counts
     : {
         paid: invoices.filter((i) => i.status === 'paid').length,
@@ -281,14 +288,6 @@ export function InvoicesPage() {
   ];
 
   const handleQuickPdf = async (invoice: InvoiceSampleItem) => {
-    if (!liveMode) {
-      toast.add({
-        type: 'info',
-        title: 'Chế độ dữ liệu mẫu',
-        description: `Đăng nhập hệ thống để tải bản in cho ${invoice.invoiceNumber}.`,
-      });
-      return;
-    }
     try {
       const payload = await fetchInvoicePdfPayloadApi(invoice.id);
       const outcome = openPrintableInvoicePdf(payload);
@@ -313,8 +312,7 @@ export function InvoicesPage() {
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-foreground">
-            Hóa đơn &amp; thu phí
-            {!liveMode && ` · ${FACILITY_SUMMARY.periodLabel}`}
+            Hóa đơn &amp; thu phí{facilityName ? ` · ${facilityName}` : ''}
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Kiểm tra dữ liệu để phát hành lô hóa đơn bất biến và ghi nhận thu tiền thủ công có chứng từ.
@@ -322,22 +320,20 @@ export function InvoicesPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          {liveMode && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              isDisabled={loading}
-              onClick={() => void loadLiveData()}
-            >
-              <RefreshCw
-                data-icon="inline-start"
-                aria-hidden="true"
-                className={cn(loading && 'animate-spin')}
-              />
-              Tải lại
-            </Button>
-          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            isDisabled={loading}
+            onClick={() => void loadLiveData()}
+          >
+            <RefreshCw
+              data-icon="inline-start"
+              aria-hidden="true"
+              className={cn(loading && 'animate-spin')}
+            />
+            Tải lại
+          </Button>
           <Button type="button" size="sm" onClick={() => setBatchDialogOpen(true)}>
             <Layers data-icon="inline-start" aria-hidden="true" />
             Phát hành lô hóa đơn
@@ -345,9 +341,25 @@ export function InvoicesPage() {
         </div>
       </div>
 
-      {!liveMode && <SampleDataNotice context="B06–B08 · Hóa đơn & thu phí" />}
+      {loadError && (
+        <Alert variant="destructive">
+          <AlertCircle aria-hidden="true" />
+          <AlertTitle>Không tải được dữ liệu hóa đơn</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+            <span>{loadError}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => void loadLiveData()}
+            >
+              Thử lại
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
 
-      {role === 'admin' ? (
+      {(!loadError || apiSummary !== null) && (role === 'admin' ? (
         <div className="grid gap-6 xl:grid-cols-12">
           <Card className="flex flex-col shadow-none xl:col-span-5">
             <CardHeader className="border-b border-border pb-4">
@@ -458,7 +470,7 @@ export function InvoicesPage() {
             )}
           </CardContent>
         </Card>
-      )}
+      ))}
 
       <Card className="shadow-none">
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
@@ -526,6 +538,21 @@ export function InvoicesPage() {
               <Skeleton className="h-10 w-full" />
               <Skeleton className="h-10 w-full" />
             </div>
+          ) : loadError && invoices.length === 0 ? (
+            <div className="py-12 text-center">
+              <p className="text-sm font-medium text-destructive">
+                Không thể hiển thị danh sách hóa đơn do lỗi kết nối API.
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="mt-3"
+                onClick={() => void loadLiveData()}
+              >
+                Thử lại
+              </Button>
+            </div>
           ) : pagedInvoices.length === 0 ? (
             <div className="py-12 text-center">
               <p className="text-sm font-medium text-foreground">Chưa có hóa đơn phù hợp</p>
@@ -561,7 +588,7 @@ export function InvoicesPage() {
                         <TableCell>
                           <button
                             type="button"
-                            onClick={() => setDetailInvoiceId(invoice.id)}
+                            onClick={() => void openInvoiceDetail(invoice.id)}
                             className="font-mono text-xs font-medium text-primary hover:underline"
                           >
                             {invoice.invoiceNumber}
@@ -625,7 +652,7 @@ export function InvoicesPage() {
                                   </DropdownMenuLabel>
                                   <DropdownMenuItem
                                     textValue="Xem chi tiết bảng kê"
-                                    onAction={() => setDetailInvoiceId(invoice.id)}
+                                    onAction={() => void openInvoiceDetail(invoice.id)}
                                   >
                                     <Eye />
                                     Xem chi tiết &amp; bảng kê
@@ -680,7 +707,6 @@ export function InvoicesPage() {
         open={batchDialogOpen}
         onOpenChange={setBatchDialogOpen}
         role={role}
-        liveMode={liveMode}
         billingPeriods={apiPeriods}
         onIssued={(msg) => {
           toast.add({
@@ -689,9 +715,7 @@ export function InvoicesPage() {
             description: msg,
           });
           setPage(1);
-          if (liveMode) {
-            void loadLiveData();
-          }
+          void loadLiveData();
         }}
       />
 
@@ -699,10 +723,9 @@ export function InvoicesPage() {
         invoice={detailInvoice}
         open={detailInvoice !== null}
         onOpenChange={(open) => {
-          if (!open) setDetailInvoiceId(null);
+          if (!open) setDetailInvoice(null);
         }}
         role={role}
-        liveMode={liveMode}
         onRequestPayment={(inv) => setPaymentInvoiceId(inv.id)}
         onInvoiceUpdated={(msg) => {
           if (msg) {
@@ -712,9 +735,7 @@ export function InvoicesPage() {
               description: msg,
             });
           }
-          if (liveMode) {
-            void loadLiveData();
-          }
+          void loadLiveData();
         }}
       />
 
@@ -724,16 +745,7 @@ export function InvoicesPage() {
         onOpenChange={(open) => {
           if (!open) setPaymentInvoiceId(null);
         }}
-        role={role}
-        liveMode={liveMode}
-        onRecorded={(_updated, msg) =>
-          toast.add({
-            type: 'success',
-            title: 'Đã ghi nhận thanh toán',
-            description: msg,
-          })
-        }
-        onRecordedLive={(msg) => {
+        onRecorded={(msg) => {
           toast.add({
             type: 'success',
             title: 'Đã ghi nhận thanh toán',

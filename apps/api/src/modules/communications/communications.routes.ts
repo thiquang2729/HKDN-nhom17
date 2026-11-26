@@ -2,13 +2,18 @@ import { Router } from 'express';
 import { currentLease, fail, type PortalContextHelpers, type Tx } from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
 import {
+  buildNoticeEtag,
   buildNoticeRecipientsReadList,
+  buildSnapshottedRecipientsReadList,
   canDeleteDraftNotice,
   canEditNotice,
   canPublishNotice,
   canWithdrawNotice,
+  isNoticeExpiredAt,
   isNoticeVisibleToResidentAt,
+  matchesNoticeIfMatch,
   matchesNoticeTarget,
+  resolveTargetedDirectoryResidents,
   sortResidentNoticesNewestFirst,
   summarizeNotices,
   type DirectoryResidentRecord,
@@ -21,8 +26,16 @@ import {
 } from './communications.schemas.js';
 
 const noticeInclude = {
-  reads: { select: { userId: true, readAt: true } },
-  recipients: { select: { residentId: true } },
+  reads: { select: { userId: true, readAt: true, readRevision: true } },
+  recipients: {
+    select: {
+      residentId: true,
+      userId: true,
+      residentName: true,
+      roomCode: true,
+      floor: true,
+    },
+  },
   attachments: { orderBy: { createdAt: 'asc' as const } },
   revisions: { orderBy: { version: 'desc' as const } },
 } as const;
@@ -36,6 +49,8 @@ type NoticeRow = {
   targetFilter: string | null;
   status: string;
   revision: number;
+  lockVersion?: number;
+  recipientSnapshotted?: boolean;
   publishedById: string;
   publishedByName: string;
   createdAt: Date;
@@ -46,8 +61,14 @@ type NoticeRow = {
   withdrawnAt: Date | null;
   withdrawnByName: string | null;
   withdrawalReason: string | null;
-  reads: { userId: string; readAt: Date }[];
-  recipients: { residentId: string }[];
+  reads: { userId: string; readAt: Date; readRevision?: number }[];
+  recipients: {
+    residentId: string;
+    userId?: string | null;
+    residentName?: string | null;
+    roomCode?: string | null;
+    floor?: number | null;
+  }[];
   attachments: {
     id: string;
     evidenceCode: string;
@@ -84,15 +105,16 @@ async function loadResidentDirectory(
   });
 
   return residents
+    .filter((r) => Boolean(r.contracts[0]?.room))
     .map((r) => {
-      const room = r.contracts[0]?.room ?? null;
+      const room = r.contracts[0]!.room;
       return {
         id: r.id,
         userId: r.userId,
         fullName: r.user.displayName,
-        roomCode: room?.code ?? 'Chưa gán phòng',
-        floor: room?.floor ?? null,
-        floorName: room ? `Tầng ${room.floor}` : 'Chưa gán phòng',
+        roomCode: room.code,
+        floor: room.floor,
+        floorName: `Tầng ${room.floor}`,
       };
     })
     .sort((a, b) => a.roomCode.localeCompare(b.roomCode, 'vi'));
@@ -101,29 +123,50 @@ async function loadResidentDirectory(
 function serializeAdminNotice(
   notice: NoticeRow,
   directory: readonly DirectoryResidentRecord[],
+  now: Date = new Date(),
 ) {
   const recipientResidentIds = notice.recipients.map((r) => r.residentId);
   const readsByUserId = new Map<string, string>(
-    notice.reads.map((r) => [r.userId, r.readAt.toISOString()]),
+    notice.reads
+      .filter((r) => (r.readRevision ?? 1) >= notice.revision)
+      .map((r) => [r.userId, r.readAt.toISOString()]),
   );
-  const recipients = buildNoticeRecipientsReadList(
-    {
-      targetScope: notice.targetScope,
-      targetFilter: notice.targetFilter,
-      recipientResidentIds,
-    },
-    directory,
-    readsByUserId,
+  const recipients = notice.recipientSnapshotted
+    ? buildSnapshottedRecipientsReadList(notice.recipients, directory, readsByUserId)
+    : buildNoticeRecipientsReadList(
+        {
+          targetScope: notice.targetScope,
+          targetFilter: notice.targetFilter,
+          recipientResidentIds,
+        },
+        directory,
+        readsByUserId,
+      );
+
+  const expiredNow = isNoticeExpiredAt(
+    { status: notice.status, expiresAt: notice.expiresAt },
+    now,
   );
+  const effectiveStatus = expiredNow ? 'withdrawn' : notice.status;
+  const effectiveWithdrawnAt = expiredNow
+    ? (notice.withdrawnAt ?? notice.expiresAt ?? now)
+    : notice.withdrawnAt;
+  const effectiveWithdrawnByName = expiredNow
+    ? (notice.withdrawnByName ?? 'Hệ thống (tự động hết hạn)')
+    : notice.withdrawnByName;
+  const effectiveWithdrawalReason = expiredNow
+    ? (notice.withdrawalReason ?? 'Tự động thu hồi khi đến thời điểm hết hạn.')
+    : notice.withdrawalReason;
 
   return {
     id: notice.id,
+    etag: buildNoticeEtag(notice.id, notice.lockVersion ?? 1),
     title: notice.title,
     body: notice.body,
     importance: notice.importance,
     targetScope: notice.targetScope,
     targetFilter: notice.targetFilter,
-    status: notice.status,
+    status: effectiveStatus,
     revision: notice.revision,
     publishedByName: notice.publishedByName,
     createdAt: notice.createdAt.toISOString(),
@@ -131,9 +174,9 @@ function serializeAdminNotice(
     visibleFrom: notice.visibleFrom?.toISOString() ?? null,
     expiresAt: notice.expiresAt?.toISOString() ?? null,
     updatedAt: notice.updatedAt.toISOString(),
-    withdrawnAt: notice.withdrawnAt?.toISOString() ?? null,
-    withdrawnByName: notice.withdrawnByName ?? null,
-    withdrawalReason: notice.withdrawalReason ?? null,
+    withdrawnAt: effectiveWithdrawnAt?.toISOString() ?? null,
+    withdrawnByName: effectiveWithdrawnByName ?? null,
+    withdrawalReason: effectiveWithdrawalReason ?? null,
     recipientIds: recipientResidentIds,
     recipients,
     readCount: recipients.filter((r) => r.readAt !== null).length,
@@ -157,69 +200,15 @@ function serializeAdminNotice(
   };
 }
 
-async function autoWithdrawExpiredNotices(
-  client: Pick<Tx, 'notice'> & { auditEvent?: Pick<Tx['auditEvent'], 'create'> },
-  tenantId: string,
-  now: Date = new Date(),
-): Promise<void> {
-  const expired = await client.notice.findMany({
-    where: {
-      tenantId,
-      status: 'published',
-      expiresAt: { lte: now },
-    },
-    select: { id: true, expiresAt: true },
-  });
-  if (expired.length === 0) return;
-
-  for (const item of expired) {
-    let didTransition = true;
-    if ('updateMany' in client.notice && typeof client.notice.updateMany === 'function') {
-      const res = await client.notice.updateMany({
-        where: { id: item.id, status: 'published' },
-        data: {
-          status: 'withdrawn',
-          withdrawnAt: item.expiresAt ?? now,
-          withdrawnById: null,
-          withdrawnByName: 'Hệ thống (tự động)',
-          withdrawalReason: 'Tự động thu hồi khi đến thời điểm hết hạn.',
-        },
-      });
-      didTransition = res.count > 0;
-    } else {
-      await client.notice.update({
-        where: { id: item.id },
-        data: {
-          status: 'withdrawn',
-          withdrawnAt: item.expiresAt ?? now,
-          withdrawnById: null,
-          withdrawnByName: 'Hệ thống (tự động)',
-          withdrawalReason: 'Tự động thu hồi khi đến thời điểm hết hạn.',
-        },
-      });
-    }
-    if (didTransition && client.auditEvent?.create) {
-      await client.auditEvent.create({
-        data: {
-          tenantId,
-          actorId: null,
-          action: 'notices.auto_withdrawn',
-          targetId: item.id,
-        },
-      });
-    }
-  }
-}
-
 export function createCommunicationsRouter(portal: PortalContextHelpers): Router {
   const router = Router();
   const { db, context, mutate, audit } = portal;
 
-  // Admin & Manager — list notices with summary & active resident directory
+  // Admin & Manager — list notices with summary & active resident directory (M10: GET is read-only)
   router.get('/me/notices', async (req, res) => {
     const ctx = await context(req, 'notices.read');
     const query = listNoticesQuerySchema.parse(req.query);
-    await autoWithdrawExpiredNotices(db, ctx.tenantId);
+    const now = new Date();
 
     const [notices, directory] = await Promise.all([
       db.notice.findMany({
@@ -230,7 +219,7 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
       loadResidentDirectory(db, ctx.tenantId),
     ]);
 
-    const allSerialized = notices.map((n) => serializeAdminNotice(n, directory));
+    const allSerialized = notices.map((n) => serializeAdminNotice(n, directory, now));
     const summary = summarizeNotices(allSerialized);
 
     const search = query.search?.toLowerCase() ?? '';
@@ -270,11 +259,11 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
     });
   });
 
-  // Admin & Manager — notice detail
+  // Admin & Manager — notice detail (M10: GET is read-only; M3: emits ETag)
   router.get('/me/notices/:id', async (req, res) => {
     const ctx = await context(req, 'notices.read');
     const id = uuid.parse(req.params.id);
-    await autoWithdrawExpiredNotices(db, ctx.tenantId);
+    const now = new Date();
 
     const [notice, directory] = await Promise.all([
       db.notice.findFirst({
@@ -285,7 +274,9 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
     ]);
     if (!notice) return fail(404, 'Không tìm thấy thông báo.');
 
-    res.json({ data: serializeAdminNotice(notice, directory) });
+    const serialized = serializeAdminNotice(notice, directory, now);
+    res.setHeader('ETag', serialized.etag);
+    res.json({ data: serialized });
   });
 
   // Admin & Manager — create notice (draft or publish immediately)
@@ -294,16 +285,16 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
     const uniqueResidentIds = Array.from(new Set(input.residentIds));
 
     const result = await mutate(req, 'notices.manage', async (tx, ctx) => {
+      const directory = await loadResidentDirectory(tx, ctx.tenantId);
+      const directoryIds = new Set(directory.map((d) => d.id));
+
       if (input.targetScope === 'selected_residents') {
-        const matchedCount = await tx.resident.count({
-          where: {
-            tenantId: ctx.tenantId,
-            status: 'active',
-            id: { in: uniqueResidentIds },
-          },
-        });
-        if (matchedCount !== uniqueResidentIds.length) {
-          return fail(422, 'Danh sách cư dân nhận thông báo có mục không hợp lệ.');
+        const allValid = uniqueResidentIds.every((rid) => directoryIds.has(rid));
+        if (!allValid) {
+          return fail(
+            422,
+            'Danh sách cư dân nhận thông báo có mục không hợp lệ hoặc cư dân không còn hợp đồng lưu trú.',
+          );
         }
       }
 
@@ -315,6 +306,33 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
       }
 
       const status = input.publishImmediately ? 'published' : 'draft';
+      const normalizedTargetFilter =
+        input.targetScope === 'floor' || input.targetScope === 'rooms'
+          ? (input.targetFilter ?? null)
+          : null;
+
+      const snapshottedTargets = input.publishImmediately
+        ? resolveTargetedDirectoryResidents(
+            {
+              targetScope: input.targetScope,
+              targetFilter: normalizedTargetFilter,
+              recipientResidentIds: uniqueResidentIds,
+            },
+            directory,
+          )
+        : [];
+
+      const recipientCreateRows = input.publishImmediately
+        ? snapshottedTargets.map((r) => ({
+            residentId: r.id,
+            userId: r.userId,
+            residentName: r.fullName,
+            roomCode: r.roomCode,
+            floor: r.floor,
+          }))
+        : input.targetScope === 'selected_residents'
+          ? uniqueResidentIds.map((residentId) => ({ residentId }))
+          : [];
 
       const created = await tx.notice.create({
         data: {
@@ -323,21 +341,20 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
           body: input.body,
           importance: input.importance,
           targetScope: input.targetScope,
-          targetFilter:
-            input.targetScope === 'floor' || input.targetScope === 'rooms'
-              ? (input.targetFilter ?? null)
-              : null,
+          targetFilter: normalizedTargetFilter,
           status,
           revision: 1,
+          lockVersion: 1,
+          recipientSnapshotted: Boolean(input.publishImmediately),
           publishedById: ctx.user.id,
           publishedByName: ctx.user.displayName,
           publishedAt: input.publishImmediately ? now : null,
           visibleFrom,
           expiresAt,
-          ...(input.targetScope === 'selected_residents' && uniqueResidentIds.length > 0
+          ...(recipientCreateRows.length > 0
             ? {
                 recipients: {
-                  create: uniqueResidentIds.map((residentId) => ({ residentId })),
+                  create: recipientCreateRows,
                 },
               }
             : {}),
@@ -389,16 +406,17 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
         await audit(tx, ctx, 'notices.draft_created', created.id);
       }
 
-      const directory = await loadResidentDirectory(tx, ctx.tenantId);
-      return serializeAdminNotice(created, directory);
+      return serializeAdminNotice(created, directory, now);
     });
 
+    res.setHeader('ETag', result.etag);
     res.status(201).json({ data: result });
   });
 
   // Admin & Manager — publish draft notice
   router.post('/me/notices/:id/publish', async (req, res) => {
     const id = uuid.parse(req.params.id);
+    const ifMatchHeader = req.get('If-Match');
 
     const result = await mutate(req, 'notices.manage', async (tx, ctx) => {
       const existing = await tx.notice.findFirst({
@@ -406,6 +424,17 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
         include: { recipients: { select: { residentId: true } } },
       });
       if (!existing) return fail(404, 'Không tìm thấy thông báo.');
+      if (
+        !matchesNoticeIfMatch(
+          buildNoticeEtag(existing.id, existing.lockVersion ?? 1),
+          ifMatchHeader,
+        )
+      ) {
+        return fail(
+          412,
+          'Thông báo đã được cập nhật bởi phiên làm việc khác (ETag không khớp). Vui lòng tải lại trước khi phát hành.',
+        );
+      }
       if (!canPublishNotice(existing.status)) {
         return fail(409, 'Chỉ có thể phát hành thông báo đang ở trạng thái bản nháp.');
       }
@@ -420,10 +449,37 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
       if (existing.expiresAt && existing.expiresAt.getTime() <= now.getTime()) {
         return fail(422, 'Bản nháp có thời điểm hết hạn đã qua. Vui lòng cập nhật lịch trước khi phát hành.');
       }
+
+      const directory = await loadResidentDirectory(tx, ctx.tenantId);
+      const snapshottedTargets = resolveTargetedDirectoryResidents(
+        {
+          targetScope: existing.targetScope,
+          targetFilter: existing.targetFilter,
+          recipientResidentIds: existing.recipients.map((r) => r.residentId),
+        },
+        directory,
+      );
+
+      await tx.noticeRecipient.deleteMany({ where: { noticeId: id } });
+      if (snapshottedTargets.length > 0) {
+        await tx.noticeRecipient.createMany({
+          data: snapshottedTargets.map((r) => ({
+            noticeId: id,
+            residentId: r.id,
+            userId: r.userId,
+            residentName: r.fullName,
+            roomCode: r.roomCode,
+            floor: r.floor,
+          })),
+        });
+      }
+
       const updated = await tx.notice.update({
         where: { id },
         data: {
           status: 'published',
+          recipientSnapshotted: true,
+          lockVersion: { increment: 1 },
           publishedAt: now,
           publishedById: ctx.user.id,
           publishedByName: ctx.user.displayName,
@@ -455,10 +511,10 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
       });
       await audit(tx, ctx, 'notices.published', id);
 
-      const directory = await loadResidentDirectory(tx, ctx.tenantId);
-      return serializeAdminNotice(updated, directory);
+      return serializeAdminNotice(updated, directory, now);
     });
 
+    res.setHeader('ETag', result.etag);
     res.json({ data: result });
   });
 
@@ -466,6 +522,7 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
   router.patch('/me/notices/:id', async (req, res) => {
     const id = uuid.parse(req.params.id);
     const input = reviseNoticeSchema.parse(req.body);
+    const ifMatchHeader = req.get('If-Match');
 
     const result = await mutate(req, 'notices.manage', async (tx, ctx) => {
       const existing = await tx.notice.findFirst({
@@ -473,8 +530,23 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
         include: { recipients: { select: { residentId: true } } },
       });
       if (!existing) return fail(404, 'Không tìm thấy thông báo.');
-      if (!canEditNotice(existing.status)) {
-        return fail(409, 'Thông báo đã thu hồi, không thể chỉnh sửa.');
+      if (
+        !matchesNoticeIfMatch(
+          buildNoticeEtag(existing.id, existing.lockVersion ?? 1),
+          ifMatchHeader,
+        )
+      ) {
+        return fail(
+          412,
+          'Thông báo đã được cập nhật bởi phiên làm việc khác (ETag không khớp). Vui lòng tải lại trước khi lưu.',
+        );
+      }
+      const now = new Date();
+      if (
+        !canEditNotice(existing.status) ||
+        isNoticeExpiredAt({ status: existing.status, expiresAt: existing.expiresAt }, now)
+      ) {
+        return fail(409, 'Thông báo đã thu hồi hoặc hết hạn, không thể chỉnh sửa.');
       }
 
       const nextTitle = input.title ?? existing.title;
@@ -493,6 +565,9 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
         return fail(422, 'Vui lòng nhập phạm vi tầng hoặc phòng áp dụng.');
       }
 
+      const directory = await loadResidentDirectory(tx, ctx.tenantId);
+      const directoryIds = new Set(directory.map((d) => d.id));
+
       const uniqueResidentIds =
         input.residentIds !== undefined
           ? Array.from(new Set(input.residentIds))
@@ -503,22 +578,18 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
           return fail(422, 'Vui lòng chọn ít nhất một cư dân nhận thông báo.');
         }
         if (input.residentIds !== undefined) {
-          const matchedCount = await tx.resident.count({
-            where: {
-              tenantId: ctx.tenantId,
-              status: 'active',
-              id: { in: uniqueResidentIds },
-            },
-          });
-          if (matchedCount !== uniqueResidentIds.length) {
-            return fail(422, 'Danh sách cư dân nhận thông báo có mục không hợp lệ.');
+          const allValid = uniqueResidentIds.every((rid) => directoryIds.has(rid));
+          if (!allValid) {
+            return fail(
+              422,
+              'Danh sách cư dân nhận thông báo có mục không hợp lệ hoặc cư dân không còn hợp đồng lưu trú.',
+            );
           }
         }
       }
 
       const isPublished = existing.status === 'published';
       const nextRevision = isPublished ? existing.revision + 1 : existing.revision;
-      const now = new Date();
 
       const nextVisibleFrom =
         input.visibleFrom !== undefined
@@ -544,7 +615,29 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
         return fail(422, 'Thời điểm hết hạn phải ở tương lai đối với thông báo đang phát hành.');
       }
 
-      if (input.residentIds !== undefined || nextTargetScope !== 'selected_residents') {
+      if (isPublished) {
+        const snapshottedTargets = resolveTargetedDirectoryResidents(
+          {
+            targetScope: nextTargetScope,
+            targetFilter: nextTargetFilter,
+            recipientResidentIds: uniqueResidentIds,
+          },
+          directory,
+        );
+        await tx.noticeRecipient.deleteMany({ where: { noticeId: id } });
+        if (snapshottedTargets.length > 0) {
+          await tx.noticeRecipient.createMany({
+            data: snapshottedTargets.map((r) => ({
+              noticeId: id,
+              residentId: r.id,
+              userId: r.userId,
+              residentName: r.fullName,
+              roomCode: r.roomCode,
+              floor: r.floor,
+            })),
+          });
+        }
+      } else if (input.residentIds !== undefined || nextTargetScope !== 'selected_residents') {
         await tx.noticeRecipient.deleteMany({ where: { noticeId: id } });
         if (nextTargetScope === 'selected_residents' && uniqueResidentIds.length > 0) {
           await tx.noticeRecipient.createMany({
@@ -579,6 +672,8 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
           visibleFrom: nextVisibleFrom,
           expiresAt: nextExpiresAt,
           revision: nextRevision,
+          lockVersion: { increment: 1 },
+          ...(isPublished ? { recipientSnapshotted: true } : {}),
           ...(isPublished
             ? {
                 revisions: {
@@ -618,10 +713,10 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
         await audit(tx, ctx, 'notices.draft_updated', id);
       }
 
-      const directory = await loadResidentDirectory(tx, ctx.tenantId);
-      return serializeAdminNotice(updated, directory);
+      return serializeAdminNotice(updated, directory, now);
     });
 
+    res.setHeader('ETag', result.etag);
     res.json({ data: result });
   });
 
@@ -629,11 +724,27 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
   router.post('/me/notices/:id/withdraw', async (req, res) => {
     const id = uuid.parse(req.params.id);
     const input = withdrawNoticeSchema.parse(req.body);
+    const ifMatchHeader = req.get('If-Match');
 
     const result = await mutate(req, 'notices.manage', async (tx, ctx) => {
       const existing = await tx.notice.findFirst({ where: { id, tenantId: ctx.tenantId } });
       if (!existing) return fail(404, 'Không tìm thấy thông báo.');
-      if (!canWithdrawNotice(existing.status)) {
+      if (
+        !matchesNoticeIfMatch(
+          buildNoticeEtag(existing.id, existing.lockVersion ?? 1),
+          ifMatchHeader,
+        )
+      ) {
+        return fail(
+          412,
+          'Thông báo đã được cập nhật bởi phiên làm việc khác (ETag không khớp). Vui lòng tải lại trước khi thu hồi.',
+        );
+      }
+      const now = new Date();
+      if (
+        !canWithdrawNotice(existing.status) ||
+        isNoticeExpiredAt({ status: existing.status, expiresAt: existing.expiresAt }, now)
+      ) {
         return fail(409, 'Chỉ có thể thu hồi thông báo đang phát hành.');
       }
 
@@ -641,7 +752,8 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
         where: { id },
         data: {
           status: 'withdrawn',
-          withdrawnAt: new Date(),
+          lockVersion: { increment: 1 },
+          withdrawnAt: now,
           withdrawnById: ctx.user.id,
           withdrawnByName: ctx.user.displayName,
           withdrawalReason: input.reason,
@@ -651,15 +763,17 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
       await audit(tx, ctx, 'notices.withdrawn', id);
 
       const directory = await loadResidentDirectory(tx, ctx.tenantId);
-      return serializeAdminNotice(updated, directory);
+      return serializeAdminNotice(updated, directory, now);
     });
 
+    res.setHeader('ETag', result.etag);
     res.json({ data: result });
   });
 
   // Admin & Manager — delete draft notice only (FR.06.1.1)
   router.delete('/me/notices/:id', async (req, res) => {
     const id = uuid.parse(req.params.id);
+    const ifMatchHeader = req.get('If-Match');
 
     const result = await mutate(req, 'notices.manage', async (tx, ctx) => {
       const existing = await tx.notice.findFirst({
@@ -669,6 +783,17 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
         },
       });
       if (!existing) return fail(404, 'Không tìm thấy thông báo.');
+      if (
+        !matchesNoticeIfMatch(
+          buildNoticeEtag(existing.id, existing.lockVersion ?? 1),
+          ifMatchHeader,
+        )
+      ) {
+        return fail(
+          412,
+          'Bản nháp đã được cập nhật bởi phiên làm việc khác (ETag không khớp). Vui lòng tải lại trước khi xóa.',
+        );
+      }
       if (
         !canDeleteDraftNotice(
           existing.status,
@@ -690,14 +815,13 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
     res.json({ data: result });
   });
 
-  // Resident — feed of published notices targeted to this resident (FR.06.2.1)
+  // Resident — feed of published notices targeted to this resident (FR.06.2.1; M10: GET is read-only; M11: active residency + readRevision)
   router.get('/me/resident/notices', async (req, res) => {
     const ctx = await context(req, 'resident.notices.read');
     const now = new Date();
-    await autoWithdrawExpiredNotices(db, ctx.tenantId, now);
 
     const resident = await db.resident.findFirst({
-      where: { tenantId: ctx.tenantId, userId: ctx.user.id },
+      where: { tenantId: ctx.tenantId, userId: ctx.user.id, status: 'active' },
       include: {
         contracts: { where: currentLease(), include: { room: true }, take: 1 },
       },
@@ -709,7 +833,7 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
       include: {
         recipients: { select: { residentId: true } },
         attachments: { orderBy: { createdAt: 'asc' } },
-        reads: { where: { userId: ctx.user.id }, select: { readAt: true } },
+        reads: { where: { userId: ctx.user.id }, select: { readAt: true, readRevision: true } },
       },
       orderBy: [{ publishedAt: 'desc' }],
     });
@@ -734,25 +858,32 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
             },
           ),
       )
-      .map((n) => ({
-        id: n.id,
-        title: n.title,
-        body: n.body,
-        importance: n.importance,
-        revision: n.revision,
-        publishedByName: n.publishedByName,
-        publishedAt: n.publishedAt?.toISOString() ?? n.createdAt.toISOString(),
-        visibleFrom: n.visibleFrom?.toISOString() ?? null,
-        expiresAt: n.expiresAt?.toISOString() ?? null,
-        readAt: n.reads[0]?.readAt.toISOString() ?? null,
-        attachments: n.attachments.map((a) => ({
-          id: a.id,
-          evidenceCode: a.evidenceCode,
-          fileName: a.fileName,
-          dataUrl: a.dataUrl,
-          byteSize: a.byteSize,
-        })),
-      }));
+      .map((n) => {
+        const readRecord = n.reads[0];
+        const effectiveReadAt =
+          readRecord && (readRecord.readRevision ?? 1) >= n.revision
+            ? readRecord.readAt.toISOString()
+            : null;
+        return {
+          id: n.id,
+          title: n.title,
+          body: n.body,
+          importance: n.importance,
+          revision: n.revision,
+          publishedByName: n.publishedByName,
+          publishedAt: n.publishedAt?.toISOString() ?? n.createdAt.toISOString(),
+          visibleFrom: n.visibleFrom?.toISOString() ?? null,
+          expiresAt: n.expiresAt?.toISOString() ?? null,
+          readAt: effectiveReadAt,
+          attachments: n.attachments.map((a) => ({
+            id: a.id,
+            evidenceCode: a.evidenceCode,
+            fileName: a.fileName,
+            dataUrl: a.dataUrl,
+            byteSize: a.byteSize,
+          })),
+        };
+      });
 
     const sorted = sortResidentNoticesNewestFirst(visible);
     const unreadCount = sorted.filter((n) => n.readAt === null).length;
@@ -760,16 +891,15 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
     res.json({ data: sorted, unreadCount });
   });
 
-  // Resident — single notice detail (strictly enforces published + schedule window + target scope)
+  // Resident — single notice detail (strictly enforces published + schedule window + active residency + target scope)
   router.get('/me/resident/notices/:id', async (req, res) => {
     const ctx = await context(req, 'resident.notices.read');
     const id = uuid.parse(req.params.id);
     const now = new Date();
-    await autoWithdrawExpiredNotices(db, ctx.tenantId, now);
 
     const [resident, notice] = await Promise.all([
       db.resident.findFirst({
-        where: { tenantId: ctx.tenantId, userId: ctx.user.id },
+        where: { tenantId: ctx.tenantId, userId: ctx.user.id, status: 'active' },
         include: {
           contracts: { where: currentLease(), include: { room: true }, take: 1 },
         },
@@ -779,7 +909,7 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
         include: {
           recipients: { select: { residentId: true } },
           attachments: { orderBy: { createdAt: 'asc' } },
-          reads: { where: { userId: ctx.user.id }, select: { readAt: true } },
+          reads: { where: { userId: ctx.user.id }, select: { readAt: true, readRevision: true } },
         },
       }),
     ]);
@@ -809,6 +939,12 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
     );
     if (!allowed) return fail(404, 'Không tìm thấy thông báo.');
 
+    const readRecord = notice.reads[0];
+    const effectiveReadAt =
+      readRecord && (readRecord.readRevision ?? 1) >= notice.revision
+        ? readRecord.readAt.toISOString()
+        : null;
+
     res.json({
       data: {
         id: notice.id,
@@ -820,7 +956,7 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
         publishedAt: notice.publishedAt?.toISOString() ?? notice.createdAt.toISOString(),
         visibleFrom: notice.visibleFrom?.toISOString() ?? null,
         expiresAt: notice.expiresAt?.toISOString() ?? null,
-        readAt: notice.reads[0]?.readAt.toISOString() ?? null,
+        readAt: effectiveReadAt,
         attachments: notice.attachments.map((a) => ({
           id: a.id,
           evidenceCode: a.evidenceCode,
@@ -832,16 +968,15 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
     });
   });
 
-  // Resident — mark notice as read (verifies resident is an authorized recipient)
+  // Resident — mark notice as read (verifies active residency & tracks readRevision)
   router.post('/me/resident/notices/:id/read', async (req, res) => {
     const id = uuid.parse(req.params.id);
     const data = await mutate(req, 'resident.notices.read', async (tx, ctx) => {
       const now = new Date();
-      await autoWithdrawExpiredNotices(tx, ctx.tenantId, now);
 
       const [resident, notice] = await Promise.all([
         tx.resident.findFirst({
-          where: { tenantId: ctx.tenantId, userId: ctx.user.id },
+          where: { tenantId: ctx.tenantId, userId: ctx.user.id, status: 'active' },
           include: {
             contracts: { where: currentLease(), include: { room: true }, take: 1 },
           },
@@ -881,13 +1016,37 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
         where: { noticeId_userId: { noticeId: id, userId: ctx.user.id } },
       });
       if (existingRead) {
-        return { noticeId: id, readAt: existingRead.readAt.toISOString() };
+        if ((existingRead.readRevision ?? 1) >= notice.revision) {
+          return {
+            noticeId: id,
+            readAt: existingRead.readAt.toISOString(),
+            readRevision: existingRead.readRevision ?? 1,
+          };
+        }
+        const updatedRead = await tx.noticeRead.update({
+          where: { id: existingRead.id },
+          data: { readAt: now, readRevision: notice.revision },
+        });
+        return {
+          noticeId: id,
+          readAt: updatedRead.readAt.toISOString(),
+          readRevision: updatedRead.readRevision,
+        };
       }
 
       const createdRead = await tx.noticeRead.create({
-        data: { noticeId: id, userId: ctx.user.id },
+        data: {
+          noticeId: id,
+          userId: ctx.user.id,
+          readAt: now,
+          readRevision: notice.revision,
+        },
       });
-      return { noticeId: id, readAt: createdRead.readAt.toISOString() };
+      return {
+        noticeId: id,
+        readAt: createdRead.readAt.toISOString(),
+        readRevision: createdRead.readRevision,
+      };
     });
 
     res.json({ data });

@@ -40,9 +40,54 @@ const invoiceInclude = {
   payments: { orderBy: { receivedAt: 'desc' as const } },
 } as const;
 
-type FullInvoice = Prisma.InvoiceGetPayload<{ include: typeof invoiceInclude }>;
+const invoiceListInclude = {
+  room: true,
+  billingPeriod: true,
+  contract: true,
+  lines: {
+    include: {
+      meterReading: {
+        select: {
+          id: true,
+          utility: true,
+          previousValue: true,
+          currentValue: true,
+          consumption: true,
+          unit: true,
+          readAt: true,
+          evidenceCode: true,
+        },
+      },
+    },
+  },
+  payments: {
+    orderBy: { receivedAt: 'desc' as const },
+    select: {
+      id: true,
+      channel: true,
+      amountVnd: true,
+      allocatedVnd: true,
+      excessVnd: true,
+      receivedAt: true,
+      reason: true,
+      externalReference: true,
+      evidenceCode: true,
+      evidenceFileName: true,
+      actorName: true,
+      excessResolved: true,
+      excessResolutionNote: true,
+    },
+  },
+} as const;
 
-export function serializeInvoice(inv: FullInvoice) {
+type FullInvoice = Prisma.InvoiceGetPayload<{ include: typeof invoiceInclude }>;
+type ListInvoice = Prisma.InvoiceGetPayload<{ include: typeof invoiceListInclude }>;
+
+export function serializeInvoice(
+  inv: FullInvoice | ListInvoice,
+  options?: { includeEvidenceData?: boolean },
+) {
+  const includeEvidence = options?.includeEvidenceData !== false;
   const paidVnd = Number(inv.paidVnd);
   const outstandingVnd = inv.status === 'void' ? 0 : Number(inv.outstandingVnd);
   const today = day();
@@ -86,7 +131,10 @@ export function serializeInvoice(inv: FullInvoice) {
             unit: l.meterReading.unit,
             readAt: l.meterReading.readAt.toISOString(),
             evidenceCode: l.meterReading.evidenceCode,
-            evidencePreviewUrl: l.meterReading.evidenceDataUrl,
+            evidencePreviewUrl:
+              includeEvidence && 'evidenceDataUrl' in l.meterReading
+                ? l.meterReading.evidenceDataUrl
+                : null,
           }
         : null,
     })),
@@ -101,7 +149,8 @@ export function serializeInvoice(inv: FullInvoice) {
       externalReference: p.externalReference,
       evidenceCode: p.evidenceCode,
       evidenceFileName: p.evidenceFileName,
-      evidencePreviewUrl: p.evidenceDataUrl,
+      evidencePreviewUrl:
+        includeEvidence && 'evidenceDataUrl' in p ? p.evidenceDataUrl : null,
       actorName: p.actorName,
       excessResolved: p.excessResolved,
       excessResolutionNote: p.excessResolutionNote,
@@ -886,7 +935,7 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
       }
 
       return {
-        issued: createdInvoices.map(serializeInvoice),
+        issued: createdInvoices.map((inv) => serializeInvoice(inv)),
         skippedPendingMeter,
         skippedAlreadyIssued,
       };
@@ -905,11 +954,13 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
         ...(query.roomId ? { roomId: query.roomId } : {}),
         ...(query.contractId ? { contractId: query.contractId } : {}),
       },
-      include: invoiceInclude,
+      include: invoiceListInclude,
       orderBy: [{ issuedAt: 'desc' }],
     });
 
-    let serialized = invoices.map(serializeInvoice);
+    let serialized = invoices.map((inv) =>
+      serializeInvoice(inv, { includeEvidenceData: false }),
+    );
     if (query.status) {
       serialized = serialized.filter((item) => item.status === query.status);
     }
@@ -1045,7 +1096,7 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
       include: invoiceInclude,
       orderBy: [{ issuedAt: 'desc' }],
     });
-    res.json({ data: invoices.map(serializeInvoice) });
+    res.json({ data: invoices.map((inv) => serializeInvoice(inv)) });
   });
 
   // Printable document / PDF payload for both Admin/Manager and owning Resident

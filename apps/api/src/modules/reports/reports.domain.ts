@@ -700,11 +700,11 @@ export function buildRoomPerformanceBreakdown(
   });
 }
 
-function csvEscape(value: string | number | null | undefined): string {
+export function csvEscape(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return '';
   if (typeof value === 'number') return String(value);
   let str = String(value);
-  if (/^[=+\-@]/.test(str)) {
+  if (/^[\t\r]|^\s*[=+\-@]/.test(str)) {
     str = `'${str}`;
   }
   if (/[",\r\n]/.test(str)) {

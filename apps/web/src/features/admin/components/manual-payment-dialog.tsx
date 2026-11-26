@@ -31,10 +31,6 @@ import {
   EvidenceUploadField,
   type EvidenceAttachmentValue,
 } from '@/features/admin/components/evidence-upload-field';
-import {
-  getActorDisplayName,
-  useAdminSampleStore,
-} from '@/features/admin/data/admin-sample-store';
 import type {
   InvoiceSampleItem,
   PaymentChannel,
@@ -45,17 +41,13 @@ import {
   formatVndInWords,
   getCurrentDateTimeLocalValue,
 } from '@/features/admin/lib/format';
-import type { AdminPortalRole } from '@/features/admin/navigation/admin-navigation';
 import { cn } from '@/lib/utils';
 
 interface ManualPaymentDialogProps {
   invoice: InvoiceSampleItem | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  role: AdminPortalRole;
-  liveMode?: boolean;
-  onRecorded?: (updatedInvoice: InvoiceSampleItem, message: string) => void;
-  onRecordedLive?: (message: string) => void;
+  onRecorded?: (message: string) => void;
 }
 
 const CHANNEL_OPTIONS: readonly {
@@ -84,12 +76,8 @@ export function ManualPaymentDialog({
   invoice,
   open,
   onOpenChange,
-  role,
-  liveMode = false,
   onRecorded,
-  onRecordedLive,
 }: ManualPaymentDialogProps) {
-  const { recordManualPayment } = useAdminSampleStore();
 
   const [channel, setChannel] = React.useState<PaymentChannel>('bank_manual');
   const [amountText, setAmountText] = React.useState('');
@@ -156,65 +144,34 @@ export function ManualPaymentDialog({
       return;
     }
 
-    if (liveMode) {
-      setSaving(true);
-      try {
-        const res = await recordManualPaymentApi(invoice.id, {
-          idempotencyKey: idempotencyKeyRef.current,
-          expectedVersion: invoice.version,
-          channel,
-          amountVnd: parsedAmount,
-          receivedAt: localDateTimeToIso(receivedAt),
-          reason: reason.trim(),
-          externalReference: externalReference.trim() || undefined,
-          evidenceCode: evidence.evidenceCode,
-          evidenceFileName: evidence.fileName,
-          evidenceDataUrl: evidence.previewUrl?.startsWith('data:image/')
-            ? evidence.previewUrl
-            : undefined,
-        });
-        const newOutstanding = res.invoice?.outstandingVnd ?? remainingPreview;
-        const summaryText =
-          newOutstanding === 0
-            ? `Đã thu đủ hóa đơn ${invoice.invoiceNumber} (${invoice.roomCode})${excessPreview > 0 ? `, phát sinh khoản thu thừa ${formatVnd(excessPreview)} chờ Admin xử lý` : ''}.`
-            : `Đã thu ${formatVnd(parsedAmount)} cho ${invoice.invoiceNumber} (${invoice.roomCode}), còn nợ ${formatVnd(newOutstanding)}.`;
-        onRecordedLive?.(summaryText);
-        onOpenChange(false);
-      } catch (err) {
-        setFormError(err instanceof Error ? err.message : 'Không thể ghi nhận thanh toán.');
-      } finally {
-        setSaving(false);
-      }
-      return;
+    setSaving(true);
+    try {
+      const res = await recordManualPaymentApi(invoice.id, {
+        idempotencyKey: idempotencyKeyRef.current,
+        expectedVersion: invoice.version,
+        channel,
+        amountVnd: parsedAmount,
+        receivedAt: localDateTimeToIso(receivedAt),
+        reason: reason.trim(),
+        externalReference: externalReference.trim() || undefined,
+        evidenceCode: evidence.evidenceCode,
+        evidenceFileName: evidence.fileName,
+        evidenceDataUrl: evidence.previewUrl?.startsWith('data:image/')
+          ? evidence.previewUrl
+          : undefined,
+      });
+      const newOutstanding = res.invoice?.outstandingVnd ?? remainingPreview;
+      const summaryText =
+        newOutstanding === 0
+          ? `Đã thu đủ hóa đơn ${invoice.invoiceNumber} (${invoice.roomCode})${excessPreview > 0 ? `, phát sinh khoản thu thừa ${formatVnd(excessPreview)} chờ Admin xử lý` : ''}.`
+          : `Đã thu ${formatVnd(parsedAmount)} cho ${invoice.invoiceNumber} (${invoice.roomCode}), còn nợ ${formatVnd(newOutstanding)}.`;
+      onRecorded?.(summaryText);
+      onOpenChange(false);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Không thể ghi nhận thanh toán.');
+    } finally {
+      setSaving(false);
     }
-
-    const result = recordManualPayment({
-      invoiceId: invoice.id,
-      expectedVersion: invoice.version,
-      channel,
-      amountVnd: parsedAmount,
-      receivedAt,
-      reason,
-      externalReference,
-      evidenceCode: evidence.evidenceCode,
-      evidenceFileName: evidence.fileName,
-      evidencePreviewUrl: evidence.previewUrl,
-      actorName: getActorDisplayName(role),
-    });
-
-    if (!result.ok) {
-      setFormError(result.error);
-      return;
-    }
-
-    const updated = result.data;
-    const summaryText =
-      updated.outstandingVnd === 0
-        ? `Đã thu đủ hóa đơn ${updated.invoiceNumber} (${updated.roomCode})${excessPreview > 0 ? `, phát sinh khoản thu thừa ${formatVnd(excessPreview)} chờ Admin xử lý` : ''}.`
-        : `Đã thu ${formatVnd(parsedAmount)} cho ${updated.invoiceNumber} (${updated.roomCode}), còn nợ ${formatVnd(updated.outstandingVnd)}.`;
-
-    onRecorded?.(updated, summaryText);
-    onOpenChange(false);
   };
 
   return (

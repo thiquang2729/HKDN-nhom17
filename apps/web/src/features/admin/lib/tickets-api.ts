@@ -4,6 +4,7 @@ import type {
 } from '@/features/admin/data/sample-portal-data';
 import {
   AdminTenantResolutionError,
+  fetchWithSessionRefresh,
   resolveAdminTenantId,
 } from './tenant-context';
 
@@ -325,7 +326,7 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(`${API}${path}`, {
+  const response = await fetchWithSessionRefresh(`${API}${path}`, {
     ...init,
     headers,
     credentials: 'include',

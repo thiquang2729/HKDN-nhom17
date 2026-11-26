@@ -200,7 +200,7 @@ export function PricingManagementPanel({
     if (!canManage || togglingServiceId) return;
     setTogglingServiceId(service.id);
     try {
-      await updateServiceApi(service.id, { active: nextActive });
+      await updateServiceApi(service.id, { active: nextActive }, service.etag);
       toast.add({
         type: 'success',
         title: nextActive ? 'Đã bật cung cấp dịch vụ' : 'Đã tạm ngừng dịch vụ',
@@ -223,7 +223,7 @@ export function PricingManagementPanel({
     const target = deletePlanTarget;
     setIsDeletingPlan(true);
     try {
-      await deleteTariffPlanApi(target.id);
+      await deleteTariffPlanApi(target.id, target.etag);
       toast.add({
         type: 'info',
         title: 'Đã xóa biểu giá',
@@ -248,7 +248,7 @@ export function PricingManagementPanel({
     const target = deleteServiceTarget;
     setIsDeletingService(true);
     try {
-      await deleteServiceApi(target.id);
+      await deleteServiceApi(target.id, target.etag);
       toast.add({
         type: 'info',
         title: 'Đã xóa dịch vụ',

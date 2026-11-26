@@ -254,6 +254,19 @@ describe('reports.domain (FR.07.1.1)', () => {
     expect(csv).toContain('BÁO CÁO QUẢN TRỊ VẬN HÀNH & TÀI CHÍNH');
     expect(csv).toContain('P101');
     expect(csv).toContain('9500000');
+
+    // L2: Chống Excel Formula Injection (=, +, -, @, khoảng trắng đầu)
+    const formulaReport: MonthlyManagementReport = {
+      ...report,
+      facility: {
+        id: 'org-1',
+        name: '=CMD|\'/C calc\'!A0',
+        address: '  +HYPERLINK("http://evil.example")',
+      },
+    };
+    const safeCsv = buildReportCsv(formulaReport);
+    expect(safeCsv).toContain("'=CMD|'/C calc'!A0");
+    expect(safeCsv).toContain('"\'  +HYPERLINK(""http://evil.example"")"');
   });
 
   it('không làm lệch allocatedCollectionsVnd khi lọc khoảng ngày có 0 khoản thu và xử lý đúng bù trừ/hoàn tiền thừa (C5, C6, C7)', () => {

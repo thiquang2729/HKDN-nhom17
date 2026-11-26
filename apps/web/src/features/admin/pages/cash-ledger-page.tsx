@@ -1,5 +1,7 @@
 import * as React from 'react';
-import { FileText, Plus, RefreshCw, Search, Undo2 } from 'lucide-react';
+import { AlertCircle, FileText, Plus, RefreshCw, Search, Undo2 } from 'lucide-react';
+import { useOutletContext } from 'react-router-dom';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -37,15 +39,10 @@ import {
   MonthWindowNav,
   useMonthWindow,
 } from '@/features/admin/components/month-window-nav';
-import { SampleDataNotice } from '@/features/admin/components/sample-data-notice';
+import type { AdminOutletContext } from '@/features/admin/components/admin-layout';
 import { StatusIndicator } from '@/features/admin/components/status-indicator';
 import { TablePagination, usePagination } from '@/features/admin/components/table-pagination';
-import { useAdminSampleStore } from '@/features/admin/data/admin-sample-store';
-import {
-  CASH_FLOW_MONTHLY_SERIES,
-  FACILITY_SUMMARY,
-  type CashLedgerSampleItem,
-} from '@/features/admin/data/sample-portal-data';
+import type { CashLedgerSampleItem } from '@/features/admin/data/sample-portal-data';
 import {
   adjustCashLedgerEntryApi,
   fetchCashLedgerApi,
@@ -58,7 +55,6 @@ import {
 } from '@/features/admin/lib/cash-ledger-api';
 import { formatSignedVnd, formatVnd } from '@/features/admin/lib/format';
 import { cn } from '@/lib/utils';
-import { useOptionalPortalSession } from '@/ported/admin/components/auth/PortalSessionGate';
 
 type LedgerFilter = 'all' | 'in' | 'out';
 
@@ -86,14 +82,13 @@ const cashFlowBarConfig = {
 } satisfies ChartConfig;
 
 export function CashLedgerPage() {
-  const sessionUser = useOptionalPortalSession();
-  const liveMode = Boolean(sessionUser);
-  const { cashLedger: sampleCashLedger } = useAdminSampleStore();
+  const { facilityName } = useOutletContext<AdminOutletContext>();
 
   const [apiEntries, setApiEntries] = React.useState<ApiCashLedgerEntry[]>([]);
   const [apiSummary, setApiSummary] = React.useState<ApiCashLedgerSummary | null>(null);
   const [apiMonthlySeries, setApiMonthlySeries] = React.useState<ApiMonthlyCashFlowPoint[]>([]);
-  const [loading, setLoading] = React.useState(liveMode);
+  const [loading, setLoading] = React.useState(true);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
 
   const [filter, setFilter] = React.useState<LedgerFilter>('all');
   const [searchQuery, setSearchQuery] = React.useState('');
@@ -109,32 +104,29 @@ export function CashLedgerPage() {
   const adjustIdempotencyRef = React.useRef<string>('');
 
   const loadLiveLedger = React.useCallback(async () => {
-    if (!liveMode) return;
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await fetchCashLedgerApi();
       setApiEntries(res.entries);
       setApiSummary(res.summary);
       setApiMonthlySeries(res.monthlySeries);
     } catch (err) {
-      toast.add({
-        type: 'error',
-        title: 'Không tải được sổ quỹ thu chi',
-        description:
-          err instanceof Error ? err.message : 'Vui lòng kiểm tra kết nối máy chủ API.',
-      });
+      setLoadError(
+        err instanceof Error ? err.message : 'Vui lòng kiểm tra kết nối máy chủ API.',
+      );
     } finally {
       setLoading(false);
     }
-  }, [liveMode]);
+  }, []);
 
   React.useEffect(() => {
     void loadLiveLedger();
   }, [loadLiveLedger]);
 
   const cashLedger = React.useMemo(
-    () => (liveMode ? apiEntries.map(mapApiCashEntryToUi) : sampleCashLedger),
-    [liveMode, apiEntries, sampleCashLedger],
+    () => apiEntries.map(mapApiCashEntryToUi),
+    [apiEntries],
   );
 
   const apiEntryById = React.useMemo(
@@ -142,40 +134,15 @@ export function CashLedgerPage() {
     [apiEntries],
   );
 
-  const totalInVnd = React.useMemo(
-    () =>
-      liveMode
-        ? apiSummary?.totalInVnd ?? 0
-        : cashLedger
-            .filter((e) => e.direction === 'in')
-            .reduce((sum, e) => sum + e.amountVnd, 0),
-    [liveMode, apiSummary, cashLedger],
-  );
-  const totalOutVnd = React.useMemo(
-    () =>
-      liveMode
-        ? apiSummary?.totalOutVnd ?? 0
-        : cashLedger
-            .filter((e) => e.direction === 'out')
-            .reduce((sum, e) => sum + e.amountVnd, 0),
-    [liveMode, apiSummary, cashLedger],
-  );
-  const inCount = React.useMemo(
-    () =>
-      liveMode
-        ? apiSummary?.inCount ?? 0
-        : cashLedger.filter((e) => e.direction === 'in').length,
-    [liveMode, apiSummary, cashLedger],
-  );
-  const outCount = liveMode ? apiSummary?.outCount ?? 0 : cashLedger.length - inCount;
+  const totalInVnd = apiSummary?.totalInVnd ?? 0;
+  const totalOutVnd = apiSummary?.totalOutVnd ?? 0;
+  const inCount = apiSummary?.inCount ?? 0;
+  const outCount = apiSummary?.outCount ?? 0;
   const netCashFlowVnd = totalInVnd - totalOutVnd;
 
   const chartSeries = React.useMemo(
-    () =>
-      liveMode
-        ? mapApiMonthlySeriesToUi(apiMonthlySeries)
-        : CASH_FLOW_MONTHLY_SERIES,
-    [liveMode, apiMonthlySeries],
+    () => mapApiMonthlySeriesToUi(apiMonthlySeries),
+    [apiMonthlySeries],
   );
 
   const {
@@ -294,8 +261,7 @@ export function CashLedgerPage() {
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-foreground">
-            Sổ quỹ thu chi
-            {!liveMode && ` · ${FACILITY_SUMMARY.name}`}
+            Sổ quỹ thu chi{facilityName ? ` · ${facilityName}` : ''}
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Ghi nhận thu/chi thủ công kèm chứng từ đối soát (append-only, chỉ dành cho Admin).
@@ -303,22 +269,20 @@ export function CashLedgerPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          {liveMode && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              isDisabled={loading}
-              onClick={() => void loadLiveLedger()}
-            >
-              <RefreshCw
-                data-icon="inline-start"
-                aria-hidden="true"
-                className={cn(loading && 'animate-spin')}
-              />
-              Tải lại
-            </Button>
-          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            isDisabled={loading}
+            onClick={() => void loadLiveLedger()}
+          >
+            <RefreshCw
+              data-icon="inline-start"
+              aria-hidden="true"
+              className={cn(loading && 'animate-spin')}
+            />
+            Tải lại
+          </Button>
           <Button type="button" size="sm" onClick={() => setEntryDialogOpen(true)}>
             <Plus data-icon="inline-start" aria-hidden="true" />
             Ghi nhận thu / chi
@@ -326,8 +290,26 @@ export function CashLedgerPage() {
         </div>
       </div>
 
-      {!liveMode && <SampleDataNotice context="B09 / FR.09.4.1 · Sổ quỹ thu chi" />}
+      {loadError && (
+        <Alert variant="destructive">
+          <AlertCircle aria-hidden="true" />
+          <AlertTitle>Không tải được sổ quỹ thu chi</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+            <span>{loadError}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => void loadLiveLedger()}
+            >
+              Thử lại
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
 
+      {(!loadError || apiSummary !== null) && (
+      <>
       <div className="grid gap-4 sm:grid-cols-3">
         <Card className="shadow-none">
           <CardHeader className="pb-2">
@@ -446,6 +428,8 @@ export function CashLedgerPage() {
           </CardContent>
         </Card>
       </div>
+      </>
+      )}
 
       <Card className="shadow-none">
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
@@ -507,6 +491,21 @@ export function CashLedgerPage() {
               <Skeleton className="h-10 w-full" />
               <Skeleton className="h-10 w-full" />
             </div>
+          ) : loadError && cashLedger.length === 0 ? (
+            <div className="py-10 text-center">
+              <p className="text-sm font-medium text-destructive">
+                Không thể hiển thị sổ quỹ thu chi do lỗi kết nối API.
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="mt-3"
+                onClick={() => void loadLiveLedger()}
+              >
+                Thử lại
+              </Button>
+            </div>
           ) : filteredEntries.length === 0 ? (
             <div className="py-10 text-center text-sm text-muted-foreground">
               {cashLedger.length === 0
@@ -524,12 +523,12 @@ export function CashLedgerPage() {
                     <TableHead className="text-right">Số tiền phát sinh</TableHead>
                     <TableHead>Người thực hiện</TableHead>
                     <TableHead>Chứng từ</TableHead>
-                    {liveMode && <TableHead className="px-3 text-right">Thao tác</TableHead>}
+                    <TableHead className="px-3 text-right">Thao tác</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {pagedEntries.map((entry) => {
-                    const apiMeta = liveMode ? apiEntryById.get(entry.id) : undefined;
+                    const apiMeta = apiEntryById.get(entry.id);
                     return (
                       <TableRow key={entry.id}>
                         <TableCell className="px-3 py-3.5 text-muted-foreground tabular-nums">
@@ -582,23 +581,21 @@ export function CashLedgerPage() {
                             {entry.evidenceCode}
                           </button>
                         </TableCell>
-                        {liveMode && (
-                          <TableCell className="px-3 py-3.5 text-right">
-                            {apiMeta?.canAdjust !== false && apiMeta?.sourceKind === 'manual' ? (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="xs"
-                                onClick={() => openAdjustDialog(entry)}
-                              >
-                                <Undo2 data-icon="inline-start" aria-hidden="true" />
-                                Bù trừ
-                              </Button>
-                            ) : (
-                              <span className="text-xs text-muted-foreground">—</span>
-                            )}
-                          </TableCell>
-                        )}
+                        <TableCell className="px-3 py-3.5 text-right">
+                          {apiMeta?.canAdjust !== false && apiMeta?.sourceKind === 'manual' ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => openAdjustDialog(entry)}
+                            >
+                              <Undo2 data-icon="inline-start" aria-hidden="true" />
+                              Bù trừ
+                            </Button>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
                       </TableRow>
                     );
                   })}
@@ -621,15 +618,7 @@ export function CashLedgerPage() {
       <CashEntryDialog
         open={entryDialogOpen}
         onOpenChange={setEntryDialogOpen}
-        liveMode={liveMode}
-        onSaved={(message) =>
-          toast.add({
-            type: 'success',
-            title: 'Đã ghi sổ quỹ (mẫu)',
-            description: message,
-          })
-        }
-        onSavedLive={(message) => {
+        onSaved={(message) => {
           toast.add({
             type: 'success',
             title: 'Đã ghi nhận sổ quỹ',

@@ -462,7 +462,7 @@ function createTicketsTestHarness() {
   };
   app.use(errorHandler);
 
-  return { app, dbMock, tickets, cashLedgerEntries, outboxJobs, auditLogs };
+  return { app, dbMock, tickets, memberships, rooms, cashLedgerEntries, outboxJobs, auditLogs };
 }
 
 describe('tickets.routes', () => {
@@ -763,5 +763,79 @@ describe('tickets.routes', () => {
       amountVnd: 150_000,
       adjustedFromId: cashLedgerEntries[0]!.id,
     });
+  });
+
+  it('ignores future-dated contracts (M8) and enforces active User.status & handler-status invariants (M9)', async () => {
+    const { app, memberships, rooms } = createTicketsTestHarness();
+
+    // Add a future contract starting next year on P.101 -> must NOT steal ticket attribution from current contract
+    rooms[0]!.contracts.unshift({
+      id: '33333333-3333-4333-8333-333333333999',
+      residentId: RES_2_ID,
+      status: 'active',
+      startsOn: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      resident: { user: { displayName: 'Cư dân tương lai' } },
+    });
+
+    // Add a disabled user membership -> excluded from /me/ticket-assignees and rejected on assign
+    const USER_DISABLED = '55555555-5555-4555-8555-555555555599';
+    memberships.push({
+      id: 'm-disabled',
+      tenantId: TENANT_ID,
+      userId: USER_DISABLED,
+      role: 'manager',
+      status: 'active',
+      user: { id: USER_DISABLED, displayName: 'Quản lý đã khóa', status: 'disabled' } as never,
+    });
+
+    const assigneesRes = await request(app)
+      .get('/api/v1/me/ticket-assignees')
+      .set('x-test-role', 'landlord');
+    expect(assigneesRes.status).toBe(200);
+    expect(assigneesRes.body.data.some((a: { id: string }) => a.id === USER_DISABLED)).toBe(false);
+
+    const createRes = await request(app)
+      .post('/api/v1/me/tickets')
+      .set('x-test-role', 'landlord')
+      .send({
+        roomId: ROOM_101_ID,
+        title: 'Kiểm tra aptomat tổng',
+        description: 'Aptomat nhảy khi bật bình nóng lạnh.',
+        category: 'Điện',
+      });
+    expect(createRes.status).toBe(201);
+    expect(createRes.body.data.contractId).toBe(CONTRACT_101_ID);
+    expect(createRes.body.data.status).toBe('new');
+    const ticketId = createRes.body.data.id as string;
+
+    // Cannot assign disabled user -> 404
+    const assignDisabled = await request(app)
+      .patch(`/api/v1/me/tickets/${ticketId}`)
+      .set('x-test-role', 'landlord')
+      .send({ assigneeId: USER_DISABLED });
+    expect(assignDisabled.status).toBe(404);
+
+    // Cannot move to in_progress without assignee or externalContractorNote -> 422
+    const moveWithoutHandler = await request(app)
+      .patch(`/api/v1/me/tickets/${ticketId}`)
+      .set('x-test-role', 'landlord')
+      .send({ status: 'in_progress' });
+    expect(moveWithoutHandler.status).toBe(422);
+
+    // Assigning active staff on 'new' ticket (even when client sends status: 'new') auto-advances to 'assigned'
+    const assignOk = await request(app)
+      .patch(`/api/v1/me/tickets/${ticketId}`)
+      .set('x-test-role', 'landlord')
+      .send({ status: 'new', assigneeId: USER_MANAGER });
+    expect(assignOk.status).toBe(200);
+    expect(assignOk.body.data.status).toBe('assigned');
+    expect(assignOk.body.data.assigneeId).toBe(USER_MANAGER);
+
+    // Cannot clear assignee to null while 'assigned' without external contractor -> 422
+    const clearHandler = await request(app)
+      .patch(`/api/v1/me/tickets/${ticketId}`)
+      .set('x-test-role', 'landlord')
+      .send({ expectedVersion: 2, assigneeId: null });
+    expect(clearHandler.status).toBe(422);
   });
 });

@@ -3,7 +3,11 @@ import { Prisma } from '@prisma/client';
 import { day, fail, isAdminRole, iso, type PortalContextHelpers } from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
 import {
+  buildServiceItemEtag,
+  buildServiceRateEtag,
+  buildTariffPlanEtag,
   hasEffectiveDateOverlap,
+  matchesIfMatchEtag,
   subtractOneDayIso,
   validateMethodTiers,
 } from './pricing.domain.js';
@@ -37,6 +41,7 @@ function mapTariffPlan(p: {
 }) {
   return {
     id: p.id,
+    etag: buildTariffPlanEtag(p.id, p.version),
     utility: p.utility,
     name: p.name,
     pricingMethod: p.pricingMethod,
@@ -61,29 +66,39 @@ function mapServiceItem(s: {
   name: string;
   billingBasis: string;
   active: boolean;
+  version?: number;
   rates: Array<{
     id: string;
     serviceId: string;
     validFrom: Date;
     validTo: Date | null;
     amountVnd: Prisma.Decimal | number;
+    version?: number;
     usedOnIssuedInvoice: boolean;
   }>;
 }) {
+  const svcVersion = s.version ?? 1;
   return {
     id: s.id,
+    etag: buildServiceItemEtag(s.id, svcVersion),
+    version: svcVersion,
     code: s.code,
     name: s.name,
     billingBasis: s.billingBasis,
     active: s.active,
-    rates: s.rates.map((r) => ({
-      id: r.id,
-      serviceId: r.serviceId,
-      validFrom: iso(r.validFrom)!,
-      validTo: iso(r.validTo),
-      amountVnd: Number(r.amountVnd),
-      usedOnIssuedInvoice: r.usedOnIssuedInvoice,
-    })),
+    rates: s.rates.map((r) => {
+      const rateVersion = r.version ?? 1;
+      return {
+        id: r.id,
+        etag: buildServiceRateEtag(r.id, rateVersion),
+        version: rateVersion,
+        serviceId: r.serviceId,
+        validFrom: iso(r.validFrom)!,
+        validTo: iso(r.validTo),
+        amountVnd: Number(r.amountVnd),
+        usedOnIssuedInvoice: r.usedOnIssuedInvoice,
+      };
+    }),
   };
 }
 
@@ -174,12 +189,15 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
       return plan;
     });
 
-    res.status(201).json({ data: mapTariffPlan(data) });
+    const mapped = mapTariffPlan(data);
+    res.setHeader('ETag', mapped.etag);
+    res.status(201).json({ data: mapped });
   });
 
   router.patch('/me/pricing/tariffs/:id', async (req, res) => {
     const id = uuid.parse(req.params.id);
     const input = updateTariffTiersSchema.parse(req.body);
+    const ifMatch = req.get('If-Match');
 
     const data = await mutate(req, 'pricing.manage', async (tx, ctx) => {
       const existing = await tx.tariffPlan.findFirst({
@@ -187,6 +205,12 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
         include: { tiers: { orderBy: { position: 'asc' } } },
       });
       if (!existing) return fail(404, 'Không tìm thấy biểu giá.');
+      if (!matchesIfMatchEtag(buildTariffPlanEtag(existing.id, existing.version), ifMatch)) {
+        return fail(
+          412,
+          'Biểu giá đã được cập nhật bởi phiên làm việc khác (ETag không khớp). Vui lòng tải lại trước khi lưu.',
+        );
+      }
       if (existing.usedOnIssuedInvoice) {
         const attemptsImmutableEdit =
           input.name !== undefined ||
@@ -282,17 +306,26 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
       return updated;
     });
 
-    res.json({ data: mapTariffPlan(data) });
+    const mapped = mapTariffPlan(data);
+    res.setHeader('ETag', mapped.etag);
+    res.json({ data: mapped });
   });
 
   router.delete('/me/pricing/tariffs/:id', async (req, res) => {
     const id = uuid.parse(req.params.id);
+    const ifMatch = req.get('If-Match');
 
     const data = await mutate(req, 'pricing.manage', async (tx, ctx) => {
       const existing = await tx.tariffPlan.findFirst({
         where: { id, tenantId: ctx.tenantId },
       });
       if (!existing) return fail(404, 'Không tìm thấy biểu giá.');
+      if (!matchesIfMatchEtag(buildTariffPlanEtag(existing.id, existing.version), ifMatch)) {
+        return fail(
+          412,
+          'Biểu giá đã thay đổi phiên bản (ETag không khớp). Vui lòng tải lại trước khi xóa.',
+        );
+      }
       if (existing.usedOnIssuedInvoice) {
         return fail(
           409,
@@ -349,40 +382,73 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
       await audit(tx, ctx, 'pricing.service.created', created.id);
       return created;
     });
-    res.status(201).json({ data: mapServiceItem(data) });
+    const mapped = mapServiceItem(data);
+    res.setHeader('ETag', mapped.etag);
+    res.status(201).json({ data: mapped });
   });
 
   router.patch('/me/pricing/services/:id', async (req, res) => {
     const id = uuid.parse(req.params.id);
     const input = updateServiceSchema.parse(req.body);
-    const data = await mutate(req, 'pricing.manage', async (tx, ctx) => {
-      const existing = await tx.serviceItem.findFirst({
-        where: { id, tenantId: ctx.tenantId },
-      });
-      if (!existing) return fail(404, 'Không tìm thấy dịch vụ.');
-      const updated = await tx.serviceItem.update({
-        where: { id },
-        data: {
-          ...(input.name !== undefined ? { name: input.name } : {}),
-          ...(input.billingBasis !== undefined ? { billingBasis: input.billingBasis } : {}),
-          ...(input.active !== undefined ? { active: input.active } : {}),
-        },
-        include: { rates: { orderBy: { validFrom: 'desc' } } },
-      });
-      await audit(tx, ctx, 'pricing.service.updated', id);
-      return updated;
-    });
-    res.json({ data: mapServiceItem(data) });
-  });
-
-  router.delete('/me/pricing/services/:id', async (req, res) => {
-    const id = uuid.parse(req.params.id);
+    const ifMatch = req.get('If-Match');
     const data = await mutate(req, 'pricing.manage', async (tx, ctx) => {
       const existing = await tx.serviceItem.findFirst({
         where: { id, tenantId: ctx.tenantId },
         include: { rates: true },
       });
       if (!existing) return fail(404, 'Không tìm thấy dịch vụ.');
+      const currentVersion = (existing as { version?: number }).version ?? 1;
+      if (!matchesIfMatchEtag(buildServiceItemEtag(existing.id, currentVersion), ifMatch)) {
+        return fail(
+          412,
+          'Dịch vụ đã được cập nhật bởi phiên làm việc khác (ETag không khớp). Vui lòng tải lại trước khi lưu.',
+        );
+      }
+      // M4: Không cho đổi đơn vị tính (billingBasis) của dịch vụ đã áp dụng trên hóa đơn phát hành
+      if (
+        input.billingBasis !== undefined &&
+        input.billingBasis !== existing.billingBasis &&
+        (existing.rates ?? []).some((r) => r.usedOnIssuedInvoice)
+      ) {
+        return fail(
+          409,
+          'Không thể đổi đơn vị tính (billingBasis) của dịch vụ đã áp dụng trên hóa đơn phát hành.',
+        );
+      }
+      const updated = await tx.serviceItem.update({
+        where: { id },
+        data: {
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.billingBasis !== undefined ? { billingBasis: input.billingBasis } : {}),
+          ...(input.active !== undefined ? { active: input.active } : {}),
+          version: { increment: 1 },
+        },
+        include: { rates: { orderBy: { validFrom: 'desc' } } },
+      });
+      await audit(tx, ctx, 'pricing.service.updated', id);
+      return updated;
+    });
+    const mapped = mapServiceItem(data);
+    res.setHeader('ETag', mapped.etag);
+    res.json({ data: mapped });
+  });
+
+  router.delete('/me/pricing/services/:id', async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    const ifMatch = req.get('If-Match');
+    const data = await mutate(req, 'pricing.manage', async (tx, ctx) => {
+      const existing = await tx.serviceItem.findFirst({
+        where: { id, tenantId: ctx.tenantId },
+        include: { rates: true },
+      });
+      if (!existing) return fail(404, 'Không tìm thấy dịch vụ.');
+      const currentVersion = (existing as { version?: number }).version ?? 1;
+      if (!matchesIfMatchEtag(buildServiceItemEtag(existing.id, currentVersion), ifMatch)) {
+        return fail(
+          412,
+          'Dịch vụ đã thay đổi phiên bản (ETag không khớp). Vui lòng tải lại trước khi xóa.',
+        );
+      }
       if (existing.rates.some((r) => r.usedOnIssuedInvoice)) {
         return fail(
           409,
@@ -453,9 +519,14 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
       await audit(tx, ctx, 'pricing.service_rate.created', rate.id);
       return rate;
     });
+    const createdRateVersion = (data as { version?: number }).version ?? 1;
+    const createdRateEtag = buildServiceRateEtag(data.id, createdRateVersion);
+    res.setHeader('ETag', createdRateEtag);
     res.status(201).json({
       data: {
         id: data.id,
+        etag: createdRateEtag,
+        version: createdRateVersion,
         serviceId: data.serviceId,
         validFrom: iso(data.validFrom)!,
         validTo: iso(data.validTo),
@@ -469,6 +540,7 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
     const id = uuid.parse(req.params.id);
     const rateId = uuid.parse(req.params.rateId);
     const input = updateServiceRateSchema.parse(req.body);
+    const ifMatch = req.get('If-Match');
 
     const data = await mutate(req, 'pricing.manage', async (tx, ctx) => {
       const service = await tx.serviceItem.findFirst({
@@ -479,6 +551,13 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
 
       const existing = service.rates.find((r) => r.id === rateId);
       if (!existing) return fail(404, 'Không tìm thấy mức giá dịch vụ.');
+      const currentRateVersion = (existing as { version?: number }).version ?? 1;
+      if (!matchesIfMatchEtag(buildServiceRateEtag(existing.id, currentRateVersion), ifMatch)) {
+        return fail(
+          412,
+          'Mức giá dịch vụ đã được cập nhật bởi phiên làm việc khác (ETag không khớp). Vui lòng tải lại trước khi lưu.',
+        );
+      }
       if (existing.usedOnIssuedInvoice) {
         if (input.validFrom !== undefined || input.amountVnd !== undefined) {
           return fail(
@@ -519,15 +598,21 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
           ...(input.amountVnd !== undefined
             ? { amountVnd: new Prisma.Decimal(input.amountVnd) }
             : {}),
+          version: { increment: 1 },
         },
       });
       await audit(tx, ctx, 'pricing.service_rate.updated', rateId);
       return updated;
     });
 
+    const updatedRateVersion = (data as { version?: number }).version ?? 1;
+    const updatedRateEtag = buildServiceRateEtag(data.id, updatedRateVersion);
+    res.setHeader('ETag', updatedRateEtag);
     res.json({
       data: {
         id: data.id,
+        etag: updatedRateEtag,
+        version: updatedRateVersion,
         serviceId: data.serviceId,
         validFrom: iso(data.validFrom)!,
         validTo: iso(data.validTo),
@@ -540,6 +625,7 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
   router.delete('/me/pricing/services/:id/rates/:rateId', async (req, res) => {
     const id = uuid.parse(req.params.id);
     const rateId = uuid.parse(req.params.rateId);
+    const ifMatch = req.get('If-Match');
 
     const data = await mutate(req, 'pricing.manage', async (tx, ctx) => {
       const service = await tx.serviceItem.findFirst({
@@ -550,6 +636,13 @@ export function createPricingRouter(portal: PortalContextHelpers): Router {
 
       const existing = service.rates.find((r) => r.id === rateId);
       if (!existing) return fail(404, 'Không tìm thấy mức giá dịch vụ.');
+      const currentRateVersion = (existing as { version?: number }).version ?? 1;
+      if (!matchesIfMatchEtag(buildServiceRateEtag(existing.id, currentRateVersion), ifMatch)) {
+        return fail(
+          412,
+          'Mức giá dịch vụ đã thay đổi phiên bản (ETag không khớp). Vui lòng tải lại trước khi xóa.',
+        );
+      }
       if (existing.usedOnIssuedInvoice) {
         return fail(409, 'Không thể xóa mức giá đã áp dụng trên hóa đơn phát hành.');
       }

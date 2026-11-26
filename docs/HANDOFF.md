@@ -521,3 +521,59 @@ Tài liệu này ghi nhận các phần đã hoàn thành theo quy tắc bàn gi
 - `npm test -w @hkdn/api` (`vitest run`): **Pass — 21/21 test files, 96/96 tests** (đã cập nhật và bổ sung kịch bản kiểm thử hồi quy cho `H1`, `H2`, `H6`, `H7`, `H8`, `H9`, `H10`, `H13`, `H15`, `H16`, `H18`).
 - `npx eslint` trên toàn bộ 53 file Backend & Frontend tạo/sửa: **Pass (0 lỗi, 0 cảnh báo)**.
 - `npm run build -w @hkdn/api` & `npm run build -w @hkdn/web`: **Pass**.
+
+---
+
+## 2026-11-26 (Cập nhật 2) — Xử lý dứt điểm toàn bộ nhóm lỗi Medium (`M1`–`M11`) & Low (`L2`)
+
+### 1. Các quyết định nghiệp vụ đã chốt với User
+1. **`L1` (Nghiệm thu `completed` trên Ticket):** Giữ `rating` (1–5 sao) là **tùy chọn** khi cư dân nghiệm thu hoàn tất, không ép bắt buộc chấm sao.
+2. **`M2` (`AdminSampleStoreProvider` & dữ liệu mẫu):** Gỡ hẳn `AdminSampleStoreProvider`, `SampleDataNotice`, `previewRole` và toàn bộ nhánh fallback dữ liệu mẫu runtime; vận hành 100% qua API thật (`/api/v1`) dưới sự bảo vệ của `PortalSessionGate`.
+3. **`M9` (Phân công & trạng thái Kanban của Ticket):** Tự chuyển `new -> assigned` khi gán nhân sự hoặc thợ ngoài; bắt buộc có nhân sự đang hoạt động (`User.status = 'active'`) hoặc ghi chú thợ ngoài đối với các trạng thái xử lý (`assigned`, `in_progress`, `awaiting_acceptance`); chặn gỡ trắng người phụ trách khi đang ở trạng thái xử lý nếu không có người thay thế hoặc thợ ngoài.
+
+### 2. Database Schema & Migration (`database/schema.prisma`, `database/migrations/202611260002_person_b_medium_fixes/`)
+- **`ServiceItem` & `ServiceRate` (`M3`):** thêm `version Int @default(1)` và `updatedAt DateTime @default(now()) @updatedAt` để phục vụ kiểm soát đồng thời `ETag` / `If-Match`.
+- **`Notice` (`M3`, `M11`):** thêm `lockVersion Int @default(1)` và `recipientSnapshotted Boolean @default(false)`.
+- **`NoticeRecipient` (`M11`):** thêm các cột đóng băng thông tin người nhận tại thời điểm phát hành: `userId String? @db.Char(36)`, `residentName String? @db.VarChar(120)`, `roomCode String? @db.VarChar(40)`, `floor Int?`.
+- **`NoticeRead` (`M11`):** thêm `readRevision Int @default(1)` để theo dõi trạng thái đã đọc theo từng phiên bản (`Notice.revision`) của thông báo.
+- Đã chạy `npm run db:validate` (**Pass**) và `npm run db:migrate` áp dụng thành công trên MySQL `hkdn_db`.
+
+### 3. Backend (`@hkdn/api`) — Chi tiết khắc phục `M3`, `M4`, `M6`–`M11`, `L2`
+- **Kiểm soát đồng thời `ETag` / `If-Match` (`M3`):**
+  - `pricing.domain.ts` & `pricing.routes.ts`: phát hành `ETag` (`W/"tp-..."`, `W/"svc-..."`, `W/"sr-..."`), kiểm tra `If-Match` (`412` khi xung đột phiên bản hoặc gửi `*`) và tăng `version` trên toàn bộ thao tác `PATCH`/`DELETE` của `TariffPlan`, `ServiceItem`, `ServiceRate`.
+  - `utilities.routes.ts`: gắn `etag` vào từng bản ghi chỉ số trả về và từ chối `If-Match: *` hoặc lệch phiên bản (`412`) trên `PATCH /api/v1/me/meter-readings/:id`.
+  - `communications.domain.ts` & `communications.routes.ts`: phát hành `ETag` (`W/"ntc-${id}-v${lockVersion}"`), kiểm tra `If-Match` (`412`) và tăng `lockVersion` trên `PATCH /api/v1/me/notices/:id`, `POST /api/v1/me/notices/:id/publish`, `POST /api/v1/me/notices/:id/withdraw`, `DELETE /api/v1/me/notices/:id` (và trong `sweepExpiredPublishedNotices`).
+- **Ràng buộc biểu giá & dịch vụ (`M4`):**
+  - `pricing.routes.ts`: chặn thay đổi `billingBasis` (`409`) khi dịch vụ đã có mức giá gắn cờ `usedOnIssuedInvoice = true`.
+  - `pricing.domain.ts`: bắt buộc phương thức `tiered` phải có **tối thiểu 2 bậc**; kiểm tra trùng `position` tường minh trước khi kiểm tra tính liên tục bậc thang để trả thông điệp lỗi chính xác.
+- **Tách ảnh base64 khỏi API danh sách, phân trang & chặn trùng `move_out` (`M6`, `M7`):**
+  - `utilities.schemas.ts` & `utilities.routes.ts`: bổ sung phân trang `page`/`pageSize` cho `GET /api/v1/me/meter-readings`, loại bỏ cột `evidenceDataUrl` khỏi truy vấn danh sách (`evidencePreviewUrl: null`), chỉ trả ảnh đầy đủ ở `GET /api/v1/me/meter-readings/:id`; chặn ghi trùng chỉ số `move_out` cho cùng `(tenantId, roomId, contractId, utility)` (`409`).
+  - `billing.routes.ts`: tách `evidenceDataUrl` của chỉ số điện/nước và phiếu thu khỏi `GET /api/v1/me/invoices` (`invoiceListInclude`), chỉ tải đầy đủ ảnh chứng từ ở `GET /api/v1/me/invoices/:id` và `/pdf`.
+- **Hợp đồng hiện hành & điều phối Ticket (`M8`, `M9`):**
+  - `tickets.routes.ts`: bổ sung điều kiện `startsOn <= hôm nay` (`pickCurrentStartedContract`) ở mọi điểm tra cứu hợp đồng của phòng/cư dân để không bao giờ gắn nhầm sự cố hay phụ thu sang hợp đồng tương lai chưa nhận phòng (`M8`).
+  - Kiểm tra `User.status = 'active'` khi tải danh sách và khi gán người xử lý; tự chuyển trạng thái `new -> assigned` khi có người phụ trách/thợ ngoài; trả `422` nếu chuyển sang `assigned` / `in_progress` / `awaiting_acceptance` mà trống cả `assigneeId` lẫn `externalContractorNote`, hoặc gỡ trắng người phụ trách khi đang ở các trạng thái này (`M9`).
+- **Thông báo: `GET` idempotent, đóng băng người nhận & tính lại đã đọc theo phiên bản (`M10`, `M11`):**
+  - `communications.routes.ts` & `outbox.worker.ts`: gỡ hoàn toàn ghi DB `autoWithdrawExpiredNotices` khỏi các handler `GET` (giữ `GET` an toàn/idempotent, không bao giờ ghi trùng `AuditEvent` khi nhiều người mở cùng lúc; hiển thị trạng thái hiệu lực hết hạn ngay lập tức và để `OutboxWorker.sweepExpiredPublishedNotices` cập nhật DB + ghi `notices.auto_withdrawn` nguyên tử một lần).
+  - `communications.domain.ts` & `communications.routes.ts`: bắt buộc cư dân phải có phòng đang thuê thực tế (`roomCode !== null`) mới được nhận thông báo ở mọi phạm vi kể cả `all_residents`; đóng băng danh sách cư dân mục tiêu (`NoticeRecipient` + `recipientSnapshotted = true`) ngay khi phát hành/cập nhật thông báo để số liệu lịch sử không biến động khi cư dân chuyển đi/đến; đối chiếu `NoticeRead.readRevision >= Notice.revision` để tự động tính lại trạng thái chưa đọc khi ban quản lý phát hành bản sửa đổi mới (`v2`, `v3`, ...).
+- **Bảo vệ xuất CSV (`L2`):**
+  - `reports.domain.ts`: mở rộng `csvEscape` trung hòa cả chuỗi có khoảng trắng/tab/carriage-return đứng trước ký tự công thức Excel (`=`, `+`, `-`, `@`).
+
+### 4. Frontend (`@hkdn/web`) — Chi tiết khắc phục `M1`–`M5`, `M7`, `M9`, `L2`
+- **Tự động gia hạn phiên làm việc 15 phút (`M5`):**
+  - `apps/web/src/features/admin/lib/tenant-context.ts` & `PortalSessionGate.tsx`: bổ sung `refreshPortalSession` và wrapper `fetchWithSessionRefresh` đồng bộ đa tab qua `navigator.locks` + cửa sổ ân hạn `localStorage` để tự làm mới phiên khi gặp `401` và chủ động gia hạn định kỳ mỗi 12 phút khi tab đang mở; áp dụng xuyên suốt trên cả 9 API clients và `contracts-page.tsx`.
+- **Xóa triệt để store dữ liệu mẫu & chuẩn hóa trạng thái lỗi UI (`M1`, `M2`, `L2`):**
+  - Xóa vĩnh viễn `admin-sample-store.tsx` và `sample-data-notice.tsx`; rút gọn `sample-portal-data.ts` chỉ còn kiểu dữ liệu & hằng số danh mục; gỡ `previewRole` khỏi `admin-layout.tsx` và truyền tên cơ sở thật (`facilityName`) xuống `tickets-page.tsx` & `notices-page.tsx` thay cho `FACILITY_SUMMARY.name` (`L2`).
+  - `debts-page.tsx`, `cash-ledger-page.tsx`, `invoices-page.tsx`, `meter-readings-page.tsx`: bổ sung `<Alert variant="destructive">` kèm nút **Thử lại** khi tải dữ liệu lỗi và ẩn các thẻ KPI `0 ₫` giả để không gây hiểu nhầm "không có công nợ" (`M1`); tải chi tiết hóa đơn/ảnh đồng hồ on-demand (`fetchInvoiceByIdApi`, `fetchMeterReadingByIdApi`) khớp với `M6`.
+- **Gửi `If-Match`, khóa đơn vị tính & cấu hình bậc thang trực tiếp (`M3`, `M4`, `M7`, `M9`):**
+  - `utilities-api.ts`, `settings-api.ts`, `notices-api.ts` cùng các dialog/sheet tương ứng: truyền đầy đủ `If-Match` trên mọi thao tác cập nhật/xóa/thu hồi.
+  - `service-dialog.tsx`: khóa chỉnh sửa `billingBasis` khi dịch vụ đã áp dụng trên hóa đơn phát hành (`M4`).
+  - `tariff-plan-dialog.tsx`: tích hợp bảng cấu hình các bậc lũy tiến (tối thiểu 2 bậc, bậc cuối `∞`) ngay khi tạo mới biểu giá bậc thang thay vì lưu tạm 1 bậc phẳng (`M4`).
+  - `manual-reading-dialog.tsx`: lọc danh sách hợp đồng theo đúng `roomId` đang chọn khi chốt `move_out` (`M7`).
+  - `ticket-detail-sheet.tsx` & `tickets-page.tsx`: tự chuyển trạng thái sang `Phân công` khi chọn người phụ trách trên ticket mới và yêu cầu chọn người xử lý trước khi chuyển nhanh trên bảng Kanban (`M9`).
+
+### 5. Kiểm thử đã chạy
+- `npm run db:validate` & `npm run db:migrate`: **Pass**
+- `npm run typecheck -w @hkdn/api` & `npm run typecheck -w @hkdn/web`: **Pass (0 lỗi)**
+- `npm test -w @hkdn/api` (`vitest run`): **Pass — 21/21 test files, 100/100 tests** (đã bổ sung kiểm thử hồi quy cho `M3`, `M4`, `M6`, `M7`, `M8`, `M9`, `M10`, `M11`, `L2`).
+- `npx eslint` trên toàn bộ 51 file Backend & Frontend chỉnh sửa: **Pass (0 lỗi, 0 cảnh báo)**.
+- `npm run build -w @hkdn/api` & `npm run build -w @hkdn/web`: **Pass**.

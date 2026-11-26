@@ -297,19 +297,23 @@ export function NoticeComposerDialog({
 
     try {
       if (editingNotice) {
-        const updated = await reviseNoticeApi(editingNotice.id, {
-          title: trimmedTitle,
-          body: trimmedBody,
-          importance,
-          targetScope: audience,
-          targetFilter:
-            audience === 'floor' || audience === 'rooms' ? normalizedFilter : null,
-          residentIds: audience === 'selected_residents' ? selectedResidentIds : [],
-          attachments,
-          changeNote: isRevisingPublished ? changeNote.trim() || undefined : undefined,
-          visibleFrom,
-          expiresAt,
-        });
+        const updated = await reviseNoticeApi(
+          editingNotice.id,
+          {
+            title: trimmedTitle,
+            body: trimmedBody,
+            importance,
+            targetScope: audience,
+            targetFilter:
+              audience === 'floor' || audience === 'rooms' ? normalizedFilter : null,
+            residentIds: audience === 'selected_residents' ? selectedResidentIds : [],
+            attachments,
+            changeNote: isRevisingPublished ? changeNote.trim() || undefined : undefined,
+            visibleFrom,
+            expiresAt,
+          },
+          editingNotice.etag,
+        );
         onOpenChange(false);
         onSaved(
           updated,

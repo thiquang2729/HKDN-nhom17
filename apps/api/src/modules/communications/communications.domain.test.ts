@@ -76,6 +76,14 @@ describe('communications.domain', () => {
         { residentId: 'res-1', roomCode: 'P101', floor: 1 },
       ),
     ).toBe(true);
+
+    // M11: Cư dân đã trả phòng / chưa có phòng không được nhận thông báo all_residents
+    expect(
+      matchesNoticeTarget(
+        { targetScope: 'all_residents', targetFilter: null, recipientResidentIds: [] },
+        { residentId: 'res-former', roomCode: null, floor: null },
+      ),
+    ).toBe(false);
   });
 
   it('enforces notice lifecycle state guards', () => {

@@ -8,9 +8,7 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from '@/components/ui/sidebar';
-import { cn } from '@/lib/utils';
 import { AdminSidebar } from '@/features/admin/components/admin-sidebar';
-import { AdminSampleStoreProvider } from '@/features/admin/data/admin-sample-store';
 import {
   canAccessAdminItem,
   findAdminNavItem,
@@ -27,17 +25,12 @@ import { useOptionalPortalSession } from '@/ported/admin/components/auth/PortalS
 export interface AdminOutletContext {
   role: AdminPortalRole;
   activeItem: AdminNavItem;
+  facilityName?: string | null | undefined;
 }
-
-const ROLE_OPTIONS: readonly { value: AdminPortalRole; label: string }[] = [
-  { value: 'admin', label: 'Admin' },
-  { value: 'manager', label: 'Manager' },
-];
 
 export function AdminLayout() {
   const { pathname } = useLocation();
   const sessionUser = useOptionalPortalSession();
-  const [previewRole, setPreviewRole] = React.useState<AdminPortalRole>('admin');
 
   const resolvedMembership = React.useMemo(
     () =>
@@ -53,25 +46,23 @@ export function AdminLayout() {
     }
   }, [resolvedMembership]);
 
-  const hasValidSessionRole = sessionUser ? resolvedMembership !== null : true;
-  const role: AdminPortalRole = sessionUser
-    ? (resolvedMembership?.role ?? 'manager')
-    : previewRole;
+  const hasValidSessionRole = resolvedMembership !== null;
+  const role: AdminPortalRole = resolvedMembership?.role ?? 'manager';
+  const facilityName = resolvedMembership?.tenantName ?? null;
   const activeItem = findAdminNavItem(pathname);
   const hasAccess =
     hasValidSessionRole &&
     (activeItem ? canAccessAdminItem(activeItem, role) : role === 'admin');
 
   return (
-    <AdminSampleStoreProvider>
-      <SidebarProvider
-        style={
-          {
-            '--sidebar-width': '15.5rem',
-            '--sidebar-width-icon': 'calc(3rem + 1px)',
-          } as React.CSSProperties
-        }
-      >
+    <SidebarProvider
+      style={
+        {
+          '--sidebar-width': '15.5rem',
+          '--sidebar-width-icon': 'calc(3rem + 1px)',
+        } as React.CSSProperties
+      }
+    >
       <AdminSidebar role={role} user={sessionUser} />
 
       <SidebarInset className="min-w-0 bg-background">
@@ -94,39 +85,6 @@ export function AdminLayout() {
               )}
             </div>
           </div>
-
-          {!sessionUser && (
-            <div className="flex shrink-0 items-center gap-2">
-              <span className="hidden text-xs text-muted-foreground md:inline">
-                Xem trước vai trò:
-              </span>
-              <div
-                role="group"
-                aria-label="Chọn vai trò xem trước giao diện"
-                className="inline-flex items-center rounded-md border border-border bg-background p-0.5"
-              >
-                {ROLE_OPTIONS.map((option) => {
-                  const selected = previewRole === option.value;
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => setPreviewRole(option.value)}
-                      className={cn(
-                        'rounded-[4px] px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                        selected
-                          ? 'bg-primary text-primary-foreground'
-                          : 'text-muted-foreground hover:text-foreground',
-                      )}
-                    >
-                      {option.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
         </header>
 
         <div className="flex-1 px-6 py-6">
@@ -186,14 +144,12 @@ export function AdminLayout() {
               </div>
             </section>
           ) : activeItem ? (
-            <Outlet context={{ role, activeItem } satisfies AdminOutletContext} />
+            <Outlet context={{ role, activeItem, facilityName } satisfies AdminOutletContext} />
           ) : (
             <Outlet />
           )}
         </div>
       </SidebarInset>
     </SidebarProvider>
-    </AdminSampleStoreProvider>
   );
 }
-

@@ -221,6 +221,20 @@ export function TicketDetailSheet({
       return;
     }
 
+    const hasHandler = Boolean(assigneeId || externalContractorNote.trim());
+    const effectiveStatus: OperatorTicketStatus =
+      status === 'new' && hasHandler ? 'assigned' : status;
+
+    if (
+      (effectiveStatus === 'assigned' ||
+        effectiveStatus === 'in_progress' ||
+        effectiveStatus === 'awaiting_acceptance') &&
+      !hasHandler
+    ) {
+      setFormError('Vui lòng chọn người phụ trách hoặc nhập thông tin thợ ngoài trước khi lưu.');
+      return;
+    }
+
     const parsedCost =
       costAllocation === 'none' ? 0 : Number(costVndInput.replace(/[^\d]/g, '') || '0');
     const costChanged =
@@ -231,12 +245,12 @@ export function TicketDetailSheet({
     try {
       const updated = await updateTicketApi(ticket.id, {
         expectedVersion: ticket.version,
-        status,
+        status: effectiveStatus,
         assigneeId: assigneeId || null,
         externalContractorNote: externalContractorNote.trim() || null,
         ...(costChanged ? { costAllocation, costVnd: parsedCost } : {}),
         ...(workLogNote.trim() ? { workLogNote: workLogNote.trim() } : {}),
-        ...(status === 'cancelled' ? { cancelledReason: cancelledReason.trim() } : {}),
+        ...(effectiveStatus === 'cancelled' ? { cancelledReason: cancelledReason.trim() } : {}),
       });
 
       setWorkLogNote('');
@@ -492,8 +506,13 @@ export function TicketDetailSheet({
                         className="grid grid-cols-2 gap-1 rounded-md border border-border bg-muted/60 p-0.5 sm:grid-cols-5"
                       >
                         {OPERATOR_STATUS_STEPS.map((step) => {
+                          const hasHandlerSelected = Boolean(
+                            assigneeId || externalContractorNote.trim(),
+                          );
+                          const isAllowed =
+                            allowedNextStatuses.includes(step.value) &&
+                            !(step.value === 'new' && hasHandlerSelected);
                           const selected = status === step.value;
-                          const isAllowed = allowedNextStatuses.includes(step.value);
                           return (
                             <button
                               key={step.value}
@@ -537,7 +556,13 @@ export function TicketDetailSheet({
                       <NativeSelect
                         id="detail-assignee"
                         value={assigneeId}
-                        onChange={(event) => setAssigneeId(event.target.value)}
+                        onChange={(event) => {
+                          const nextVal = event.target.value;
+                          setAssigneeId(nextVal);
+                          if (nextVal && status === 'new') {
+                            setStatus('assigned');
+                          }
+                        }}
                         disabled={isSaving}
                       >
                         <option value="">Chưa phân công</option>
@@ -554,7 +579,13 @@ export function TicketDetailSheet({
                       <Input
                         id="detail-contractor"
                         value={externalContractorNote}
-                        onChange={(event) => setExternalContractorNote(event.target.value)}
+                        onChange={(event) => {
+                          const nextVal = event.target.value;
+                          setExternalContractorNote(nextVal);
+                          if (nextVal.trim() && status === 'new') {
+                            setStatus('assigned');
+                          }
+                        }}
                         placeholder="Tên đơn vị / SĐT thợ thuê ngoài"
                         disabled={isSaving}
                       />

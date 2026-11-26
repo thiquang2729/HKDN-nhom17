@@ -12,6 +12,7 @@ import {
   Star,
   UserCheck,
 } from 'lucide-react';
+import { useOutletContext } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -49,7 +50,7 @@ import {
   TICKET_STATUS_META,
   TicketDetailSheet,
 } from '@/features/admin/components/ticket-detail-sheet';
-import { FACILITY_SUMMARY } from '@/features/admin/data/sample-portal-data';
+import type { AdminOutletContext } from '@/features/admin/components/admin-layout';
 import { formatVnd } from '@/features/admin/lib/format';
 import {
   fetchTicketsApi,
@@ -123,6 +124,7 @@ function getNextOperatorAction(
 }
 
 export function TicketsPage() {
+  const { facilityName } = useOutletContext<AdminOutletContext>();
   const [tickets, setTickets] = React.useState<AdminTicketItem[]>([]);
   const [assignees, setAssignees] = React.useState<AdminTicketAssignee[]>([]);
   const [rooms, setRooms] = React.useState<AdminTicketRoomOption[]>([]);
@@ -282,6 +284,20 @@ export function TicketsPage() {
     nextStatus: OperatorTicketStatus,
   ) => {
     if (busyTicketId) return;
+    if (
+      (nextStatus === 'assigned' ||
+        nextStatus === 'in_progress' ||
+        nextStatus === 'awaiting_acceptance') &&
+      !ticket.assigneeId &&
+      !ticket.externalContractorNote
+    ) {
+      setDetailTicketId(ticket.id);
+      toast.add({
+        title: 'Vui lòng phân công người xử lý hoặc thợ ngoài trước khi bắt đầu xử lý.',
+        type: 'info',
+      });
+      return;
+    }
     setBusyTicketId(ticket.id);
     try {
       const updated = await updateTicketApi(ticket.id, {
@@ -312,7 +328,7 @@ export function TicketsPage() {
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-foreground">
-            Sự cố &amp; sửa chữa · {FACILITY_SUMMARY.name}
+            Sự cố &amp; sửa chữa{facilityName ? ` · ${facilityName}` : ''}
           </h2>
           <p className="mt-0.5 text-sm text-muted-foreground">
             Tiếp nhận, phân công xử lý và ghi nhận chi phí sửa chữa theo phòng.

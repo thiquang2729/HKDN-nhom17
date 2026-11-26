@@ -25,33 +25,25 @@ import {
   EvidenceUploadField,
   type EvidenceAttachmentValue,
 } from '@/features/admin/components/evidence-upload-field';
-import {
-  getActorDisplayName,
-  useAdminSampleStore,
-} from '@/features/admin/data/admin-sample-store';
-import {
-  SAMPLE_BILLING_PERIODS,
-  SAMPLE_ROOM_CONTRACTS,
-  type ManualReadingSampleItem,
-  type ReadingPurpose,
-  type UtilityKind,
+import type {
+  ReadingPurpose,
+  UtilityKind,
 } from '@/features/admin/data/sample-portal-data';
 import {
-  displayDateTimeToInputValue,
   formatNumber,
   getCurrentDateTimeLocalValue,
 } from '@/features/admin/lib/format';
 import {
   createMeterReadingApi,
   fetchLatestMeterReading,
+  fetchMeterReadingByIdApi,
   updateMeterReadingApi,
   type ApiMeterReadingItem,
   type ApiMeterReadingOptions,
 } from '@/features/admin/lib/utilities-api';
-import type { AdminPortalRole } from '@/features/admin/navigation/admin-navigation';
 
 export interface ManualReadingPreset {
-  roomCode?: string;
+  roomId?: string;
   utility?: UtilityKind;
   billingPeriodId?: string;
 }
@@ -59,10 +51,7 @@ export interface ManualReadingPreset {
 interface ManualReadingDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  role: AdminPortalRole;
-  liveMode?: boolean;
   options?: ApiMeterReadingOptions | null;
-  editingReading?: ManualReadingSampleItem | null;
   editingApiReading?: ApiMeterReadingItem | null;
   preset?: ManualReadingPreset | null;
   onSaved?: (message: string) => void;
@@ -83,31 +72,19 @@ function localDateTimeInputToIso(value: string): string {
 export function ManualReadingDialog({
   open,
   onOpenChange,
-  role,
-  liveMode = false,
   options = null,
-  editingReading = null,
   editingApiReading = null,
   preset = null,
   onSaved,
 }: ManualReadingDialogProps) {
-  const {
-    getLatestReadingSuggestion,
-    recordManualReading,
-    correctUnusedManualReading,
-  } = useAdminSampleStore();
-
-  const isEditMode = liveMode ? editingApiReading !== null : editingReading !== null;
+  const isEditMode = editingApiReading !== null;
 
   const [roomId, setRoomId] = React.useState('');
-  const [roomCode, setRoomCode] = React.useState('P.305');
+  const [roomCode, setRoomCode] = React.useState('');
   const [utility, setUtility] = React.useState<UtilityKind>('electricity');
   const [purpose, setPurpose] = React.useState<ReadingPurpose>('period_close');
-  const [billingPeriodId, setBillingPeriodId] = React.useState(
-    SAMPLE_BILLING_PERIODS[0]?.id ?? 'bp-2026-10',
-  );
+  const [billingPeriodId, setBillingPeriodId] = React.useState('');
   const [contractId, setContractId] = React.useState('');
-  const [contractCode, setContractCode] = React.useState('HD-2026-305');
   const [previousReadingId, setPreviousReadingId] = React.useState<string | undefined>(
     undefined,
   );
@@ -115,6 +92,10 @@ export function ManualReadingDialog({
   const [currentValueText, setCurrentValueText] = React.useState('');
   const [readAt, setReadAt] = React.useState(getCurrentDateTimeLocalValue());
   const [evidence, setEvidence] = React.useState<EvidenceAttachmentValue | null>(null);
+  const [originalEvidenceUrl, setOriginalEvidenceUrl] = React.useState<string | undefined>(
+    undefined,
+  );
+  const [activeEtag, setActiveEtag] = React.useState<string | undefined>(undefined);
   const [auditNote, setAuditNote] = React.useState('');
   const [formError, setFormError] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
@@ -138,134 +119,98 @@ export function ManualReadingDialog({
     [],
   );
 
+  // M7: Chỉ hiển thị các hợp đồng thuộc đúng phòng đang chọn khi chốt trả phòng (move_out)
+  const roomContracts = React.useMemo(
+    () => (options?.contracts ?? []).filter((c) => c.roomId === roomId),
+    [options, roomId],
+  );
+
   React.useEffect(() => {
     if (!open) return;
     setFormError(null);
     setSaving(false);
 
-    if (liveMode) {
-      if (editingApiReading) {
-        setRoomId(editingApiReading.roomId);
-        setRoomCode(editingApiReading.roomCode);
-        setUtility(editingApiReading.utility);
-        setPurpose(editingApiReading.purpose);
-        setBillingPeriodId(editingApiReading.billingPeriodId ?? '');
-        setContractId(editingApiReading.contractId ?? '');
-        setPreviousReadingId(editingApiReading.previousReadingId ?? undefined);
-        setPreviousValueText(String(editingApiReading.previousValue));
-        setCurrentValueText(String(editingApiReading.currentValue));
-        setReadAt(isoToLocalDateTimeInput(editingApiReading.readAt));
-        setEvidence({
-          evidenceCode: editingApiReading.evidenceCode,
-          fileName: editingApiReading.evidenceFileName ?? undefined,
-          previewUrl: editingApiReading.evidencePreviewUrl ?? undefined,
-        });
-        setAuditNote(editingApiReading.auditNote ?? '');
-        return;
-      }
-
-      const firstRoom = options?.rooms[0];
-      const nextRoomId = firstRoom?.id ?? '';
-      const nextRoomCode = firstRoom?.code ?? '';
-      const nextUtility = preset?.utility ?? 'electricity';
-      const nextPeriod = preset?.billingPeriodId ?? options?.billingPeriods[0]?.id ?? '';
-      const matchedContract = options?.contracts.find((c) => c.roomId === nextRoomId);
-
-      setRoomId(nextRoomId);
-      setRoomCode(nextRoomCode);
-      setUtility(nextUtility);
-      setPurpose('period_close');
-      setBillingPeriodId(nextPeriod);
-      setContractId(matchedContract?.id ?? options?.contracts[0]?.id ?? '');
-      setPreviousReadingId(undefined);
-      setPreviousValueText('0');
-      setCurrentValueText('');
-      setReadAt(getCurrentDateTimeLocalValue());
-      setEvidence(null);
-      setAuditNote('');
-      if (nextRoomId) {
-        void loadLatestApiSuggestion(nextRoomId, nextUtility);
-      }
-      return;
-    }
-
-    if (editingReading) {
-      setRoomCode(editingReading.roomCode);
-      setUtility(editingReading.utility);
-      setPurpose(editingReading.purpose);
-      setBillingPeriodId(
-        editingReading.billingPeriodId ?? SAMPLE_BILLING_PERIODS[0]?.id ?? 'bp-2026-10',
-      );
-      setContractCode(
-        editingReading.contractCode ??
-          SAMPLE_ROOM_CONTRACTS.find((c) => c.roomCode === editingReading.roomCode)
-            ?.contractCode ??
-          '',
-      );
-      setPreviousReadingId(editingReading.previousReadingId);
-      setPreviousValueText(String(editingReading.previousValue));
-      setCurrentValueText(String(editingReading.currentValue));
-      setReadAt(displayDateTimeToInputValue(editingReading.readAt));
+    if (editingApiReading) {
+      setRoomId(editingApiReading.roomId);
+      setRoomCode(editingApiReading.roomCode);
+      setUtility(editingApiReading.utility);
+      setPurpose(editingApiReading.purpose);
+      setBillingPeriodId(editingApiReading.billingPeriodId ?? '');
+      setContractId(editingApiReading.contractId ?? '');
+      setPreviousReadingId(editingApiReading.previousReadingId ?? undefined);
+      setPreviousValueText(String(editingApiReading.previousValue));
+      setCurrentValueText(String(editingApiReading.currentValue));
+      setReadAt(isoToLocalDateTimeInput(editingApiReading.readAt));
       setEvidence({
-        evidenceCode: editingReading.evidenceCode,
-        fileName: editingReading.evidenceFileName,
-        previewUrl: editingReading.evidencePreviewUrl,
+        evidenceCode: editingApiReading.evidenceCode,
+        fileName: editingApiReading.evidenceFileName ?? undefined,
+        previewUrl: editingApiReading.evidencePreviewUrl ?? undefined,
       });
-      setAuditNote(editingReading.auditNote ?? '');
+      setOriginalEvidenceUrl(editingApiReading.evidencePreviewUrl ?? undefined);
+      setActiveEtag(editingApiReading.etag);
+      setAuditNote(editingApiReading.auditNote ?? '');
+
+      // M6 & M3: Tải chi tiết chỉ số khi danh sách không nhúng sẵn ảnh base64 hoặc ETag mới nhất
+      if (!editingApiReading.evidencePreviewUrl || !editingApiReading.etag) {
+        let active = true;
+        void fetchMeterReadingByIdApi(editingApiReading.id)
+          .then((detail) => {
+            if (!active) return;
+            setActiveEtag(detail.etag);
+            setOriginalEvidenceUrl(detail.evidencePreviewUrl ?? undefined);
+            setEvidence((prev) => ({
+              evidenceCode: prev?.evidenceCode ?? detail.evidenceCode,
+              fileName: prev?.fileName ?? detail.evidenceFileName ?? undefined,
+              previewUrl: prev?.previewUrl ?? detail.evidencePreviewUrl ?? undefined,
+            }));
+          })
+          .catch(() => {
+            // Keep existing fields if detail fetch fails
+          });
+        return () => {
+          active = false;
+        };
+      }
       return;
     }
 
-    const nextRoom = preset?.roomCode ?? 'P.305';
+    const firstRoom =
+      (preset?.roomId
+        ? options?.rooms.find((r) => r.id === preset.roomId)
+        : undefined) ?? options?.rooms[0];
+    const nextRoomId = firstRoom?.id ?? '';
+    const nextRoomCode = firstRoom?.code ?? '';
     const nextUtility = preset?.utility ?? 'electricity';
-    const nextPeriod =
-      preset?.billingPeriodId ?? SAMPLE_BILLING_PERIODS[0]?.id ?? 'bp-2026-10';
-    const suggestion = getLatestReadingSuggestion(nextRoom, nextUtility);
-    const matchedContract = SAMPLE_ROOM_CONTRACTS.find((c) => c.roomCode === nextRoom);
+    const nextPeriod = preset?.billingPeriodId ?? options?.billingPeriods[0]?.id ?? '';
+    const matchedContract = options?.contracts.find((c) => c.roomId === nextRoomId);
 
-    setRoomCode(nextRoom);
+    setRoomId(nextRoomId);
+    setRoomCode(nextRoomCode);
     setUtility(nextUtility);
     setPurpose('period_close');
     setBillingPeriodId(nextPeriod);
-    setContractCode(matchedContract?.contractCode ?? '');
-    setPreviousReadingId(suggestion.previousReadingId);
-    setPreviousValueText(String(suggestion.previousValue));
+    setContractId(matchedContract?.id ?? '');
+    setPreviousReadingId(undefined);
+    setPreviousValueText('0');
     setCurrentValueText('');
     setReadAt(getCurrentDateTimeLocalValue());
     setEvidence(null);
+    setOriginalEvidenceUrl(undefined);
+    setActiveEtag(undefined);
     setAuditNote('');
-  }, [
-    open,
-    liveMode,
-    options,
-    editingReading,
-    editingApiReading,
-    preset,
-    getLatestReadingSuggestion,
-    loadLatestApiSuggestion,
-  ]);
+    if (nextRoomId) {
+      void loadLatestApiSuggestion(nextRoomId, nextUtility);
+    }
+  }, [open, options, editingApiReading, preset, loadLatestApiSuggestion]);
 
-  const handleRoomOrUtilityChange = (nextRoomKey: string, nextUtility: UtilityKind) => {
+  const handleRoomOrUtilityChange = (nextRoomId: string, nextUtility: UtilityKind) => {
     setUtility(nextUtility);
-    if (liveMode) {
-      setRoomId(nextRoomKey);
-      const room = options?.rooms.find((r) => r.id === nextRoomKey);
-      setRoomCode(room?.code ?? '');
-      const matchedContract = options?.contracts.find((c) => c.roomId === nextRoomKey);
-      if (matchedContract) {
-        setContractId(matchedContract.id);
-      }
-      void loadLatestApiSuggestion(nextRoomKey, nextUtility);
-      return;
-    }
-
-    setRoomCode(nextRoomKey);
-    const matchedContract = SAMPLE_ROOM_CONTRACTS.find((c) => c.roomCode === nextRoomKey);
-    if (matchedContract) {
-      setContractCode(matchedContract.contractCode);
-    }
-    const suggestion = getLatestReadingSuggestion(nextRoomKey, nextUtility);
-    setPreviousReadingId(suggestion.previousReadingId);
-    setPreviousValueText(String(suggestion.previousValue));
+    setRoomId(nextRoomId);
+    const room = options?.rooms.find((r) => r.id === nextRoomId);
+    setRoomCode(room?.code ?? '');
+    const matchedContract = options?.contracts.find((c) => c.roomId === nextRoomId);
+    setContractId(matchedContract?.id ?? '');
+    void loadLatestApiSuggestion(nextRoomId, nextUtility);
   };
 
   const prevNumber = Number(previousValueText);
@@ -295,123 +240,70 @@ export function ManualReadingDialog({
       return;
     }
 
-    if (liveMode) {
-      if (!isEditMode && !evidence.previewUrl?.startsWith('data:image/')) {
-        setFormError('Ảnh đồng hồ phải là tệp ảnh JPEG, PNG hoặc WebP hợp lệ.');
-        return;
-      }
-      if (!isEditMode && purpose === 'period_close' && !billingPeriodId) {
-        setFormError('Chưa có kỳ tính phí. Vui lòng tạo kỳ tính phí trước khi chốt số.');
-        return;
-      }
-      if (!isEditMode && purpose === 'move_out' && !contractId) {
-        setFormError('Vui lòng chọn hợp đồng trả phòng tương ứng.');
-        return;
-      }
+    if (!isEditMode && !evidence.previewUrl?.startsWith('data:image/')) {
+      setFormError('Ảnh đồng hồ phải là tệp ảnh JPEG, PNG hoặc WebP hợp lệ.');
+      return;
+    }
+    if (!isEditMode && purpose === 'period_close' && !billingPeriodId) {
+      setFormError('Chưa có kỳ tính phí. Vui lòng tạo kỳ tính phí trước khi chốt số.');
+      return;
+    }
+    if (!isEditMode && purpose === 'move_out' && !contractId) {
+      setFormError('Phòng đang chọn chưa có hợp đồng hiệu lực để chốt trả phòng.');
+      return;
+    }
 
-      setSaving(true);
-      try {
-        if (isEditMode && editingApiReading) {
-          const updated = await updateMeterReadingApi(editingApiReading.id, {
+    setSaving(true);
+    try {
+      if (isEditMode && editingApiReading) {
+        const updated = await updateMeterReadingApi(
+          editingApiReading.id,
+          {
             previousValue: editingApiReading.previousReadingId ? undefined : prevNumber,
             currentValue: currNumber,
             readAt: localDateTimeInputToIso(readAt),
             evidenceCode: evidence.evidenceCode,
             evidenceFileName: evidence.fileName,
             evidenceDataUrl:
-              evidence.previewUrl &&
-              evidence.previewUrl !== editingApiReading.evidencePreviewUrl
+              evidence.previewUrl && evidence.previewUrl !== originalEvidenceUrl
                 ? evidence.previewUrl
                 : undefined,
             auditNote,
-          });
-          onSaved?.(
-            `Đã cập nhật chỉ số ${updated.utility === 'electricity' ? 'điện' : 'nước'} phòng ${updated.roomCode} (${formatNumber(updated.consumption)} ${updated.unit}).`,
-          );
-          onOpenChange(false);
-        } else {
-          const created = await createMeterReadingApi({
-            roomId,
-            utility,
-            purpose,
-            billingPeriodId: purpose === 'period_close' ? billingPeriodId : undefined,
-            contractId: purpose === 'move_out' ? contractId : undefined,
-            previousReadingId,
-            previousValue: prevNumber,
-            currentValue: currNumber,
-            readAt: localDateTimeInputToIso(readAt),
-            evidenceCode: evidence.evidenceCode,
-            evidenceFileName: evidence.fileName,
-            evidenceDataUrl: evidence.previewUrl!,
-          });
-          onSaved?.(
-            `Đã lưu chỉ số ${created.utility === 'electricity' ? 'điện' : 'nước'} phòng ${created.roomCode} (${formatNumber(created.consumption)} ${created.unit}) kèm ảnh ${created.evidenceCode}.`,
-          );
-          onOpenChange(false);
-        }
-      } catch (err) {
-        setFormError(err instanceof Error ? err.message : 'Không thể lưu chỉ số điện nước.');
-      } finally {
-        setSaving(false);
+          },
+          activeEtag ?? editingApiReading.etag,
+        );
+        onSaved?.(
+          `Đã cập nhật chỉ số ${updated.utility === 'electricity' ? 'điện' : 'nước'} phòng ${updated.roomCode} (${formatNumber(updated.consumption)} ${updated.unit}).`,
+        );
+        onOpenChange(false);
+      } else {
+        const created = await createMeterReadingApi({
+          roomId,
+          utility,
+          purpose,
+          billingPeriodId: purpose === 'period_close' ? billingPeriodId : undefined,
+          contractId: purpose === 'move_out' ? contractId : undefined,
+          previousReadingId,
+          previousValue: prevNumber,
+          currentValue: currNumber,
+          readAt: localDateTimeInputToIso(readAt),
+          evidenceCode: evidence.evidenceCode,
+          evidenceFileName: evidence.fileName,
+          evidenceDataUrl: evidence.previewUrl!,
+        });
+        onSaved?.(
+          `Đã lưu chỉ số ${created.utility === 'electricity' ? 'điện' : 'nước'} phòng ${created.roomCode} (${formatNumber(created.consumption)} ${created.unit}) kèm ảnh ${created.evidenceCode}.`,
+        );
+        onOpenChange(false);
       }
-      return;
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Không thể lưu chỉ số điện nước.');
+    } finally {
+      setSaving(false);
     }
-
-    const actorName = getActorDisplayName(role);
-
-    if (isEditMode && editingReading) {
-      const result = correctUnusedManualReading(editingReading.id, {
-        previousValue: prevNumber,
-        currentValue: currNumber,
-        readAt,
-        evidenceCode: evidence.evidenceCode,
-        evidenceFileName: evidence.fileName,
-        evidencePreviewUrl: evidence.previewUrl,
-        auditNote,
-        actorName,
-      });
-      if (!result.ok) {
-        setFormError(result.error);
-        return;
-      }
-      onSaved?.(
-        `Đã cập nhật chỉ số ${editingReading.utility === 'electricity' ? 'điện' : 'nước'} phòng ${editingReading.roomCode} (${formatNumber(result.data.consumption)} ${result.data.unit}).`,
-      );
-      onOpenChange(false);
-      return;
-    }
-
-    const result = recordManualReading({
-      roomCode,
-      utility,
-      purpose,
-      billingPeriodId: purpose === 'period_close' ? billingPeriodId : undefined,
-      contractCode: purpose === 'move_out' ? contractCode : undefined,
-      previousReadingId,
-      previousValue: prevNumber,
-      currentValue: currNumber,
-      readAt,
-      evidenceCode: evidence.evidenceCode,
-      evidenceFileName: evidence.fileName,
-      evidencePreviewUrl: evidence.previewUrl,
-      actorName,
-    });
-
-    if (!result.ok) {
-      setFormError(result.error);
-      return;
-    }
-
-    onSaved?.(
-      `Đã lưu chỉ số ${result.data.utility === 'electricity' ? 'điện' : 'nước'} phòng ${result.data.roomCode} (${formatNumber(result.data.consumption)} ${result.data.unit}) kèm ảnh ${result.data.evidenceCode}.`,
-    );
-    onOpenChange(false);
   };
 
-  const editingRoomTitle = liveMode
-    ? editingApiReading?.roomCode ?? roomCode
-    : editingReading?.roomCode ?? roomCode;
-
+  const editingRoomTitle = editingApiReading?.roomCode ?? roomCode;
   const prevLockedByChain = Boolean(previousReadingId);
 
   return (
@@ -435,37 +327,22 @@ export function ManualReadingDialog({
             <div className="grid gap-4 sm:grid-cols-2">
               <Field>
                 <FieldLabel htmlFor="mr-room">Phòng</FieldLabel>
-                {liveMode ? (
-                  <NativeSelect
-                    id="mr-room"
-                    value={roomId}
-                    disabled={isEditMode}
-                    onChange={(e) => handleRoomOrUtilityChange(e.target.value, utility)}
-                  >
-                    {(options?.rooms ?? []).length === 0 ? (
-                      <option value="">Chưa có phòng nào</option>
-                    ) : (
-                      (options?.rooms ?? []).map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.code} · Tầng {item.floor}
-                        </option>
-                      ))
-                    )}
-                  </NativeSelect>
-                ) : (
-                  <NativeSelect
-                    id="mr-room"
-                    value={roomCode}
-                    disabled={isEditMode}
-                    onChange={(e) => handleRoomOrUtilityChange(e.target.value, utility)}
-                  >
-                    {SAMPLE_ROOM_CONTRACTS.map((item) => (
-                      <option key={item.roomCode} value={item.roomCode}>
-                        {item.roomCode} · {item.primaryPayer}
+                <NativeSelect
+                  id="mr-room"
+                  value={roomId}
+                  disabled={isEditMode}
+                  onChange={(e) => handleRoomOrUtilityChange(e.target.value, utility)}
+                >
+                  {(options?.rooms ?? []).length === 0 ? (
+                    <option value="">Chưa có phòng nào</option>
+                  ) : (
+                    (options?.rooms ?? []).map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.code} · Tầng {item.floor}
                       </option>
-                    ))}
-                  </NativeSelect>
-                )}
+                    ))
+                  )}
+                </NativeSelect>
               </Field>
 
               <Field>
@@ -475,10 +352,7 @@ export function ManualReadingDialog({
                   value={utility}
                   disabled={isEditMode}
                   onChange={(e) =>
-                    handleRoomOrUtilityChange(
-                      liveMode ? roomId : roomCode,
-                      e.target.value as UtilityKind,
-                    )
+                    handleRoomOrUtilityChange(roomId, e.target.value as UtilityKind)
                   }
                 >
                   <option value="electricity">Điện (kWh)</option>
@@ -510,20 +384,12 @@ export function ManualReadingDialog({
                     disabled={isEditMode}
                     onChange={(e) => setBillingPeriodId(e.target.value)}
                   >
-                    {liveMode ? (
-                      (options?.billingPeriods ?? []).length === 0 ? (
-                        <option value="">Chưa có kỳ tính phí</option>
-                      ) : (
-                        (options?.billingPeriods ?? []).map((period) => (
-                          <option key={period.id} value={period.id}>
-                            {period.label} ({period.code})
-                          </option>
-                        ))
-                      )
+                    {(options?.billingPeriods ?? []).length === 0 ? (
+                      <option value="">Chưa có kỳ tính phí</option>
                     ) : (
-                      SAMPLE_BILLING_PERIODS.map((period) => (
+                      (options?.billingPeriods ?? []).map((period) => (
                         <option key={period.id} value={period.id}>
-                          {period.label}
+                          {period.label} ({period.code})
                         </option>
                       ))
                     )}
@@ -532,37 +398,22 @@ export function ManualReadingDialog({
               ) : (
                 <Field>
                   <FieldLabel htmlFor="mr-contract">Hợp đồng trả phòng</FieldLabel>
-                  {liveMode ? (
-                    <NativeSelect
-                      id="mr-contract"
-                      value={contractId}
-                      disabled={isEditMode}
-                      onChange={(e) => setContractId(e.target.value)}
-                    >
-                      {(options?.contracts ?? []).length === 0 ? (
-                        <option value="">Chưa có hợp đồng hiệu lực</option>
-                      ) : (
-                        (options?.contracts ?? []).map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.contractCode} · {item.roomCode} ({item.residentName})
-                          </option>
-                        ))
-                      )}
-                    </NativeSelect>
-                  ) : (
-                    <NativeSelect
-                      id="mr-contract"
-                      value={contractCode}
-                      disabled={isEditMode}
-                      onChange={(e) => setContractCode(e.target.value)}
-                    >
-                      {SAMPLE_ROOM_CONTRACTS.map((item) => (
-                        <option key={item.contractCode} value={item.contractCode}>
-                          {item.contractCode} ({item.roomCode})
+                  <NativeSelect
+                    id="mr-contract"
+                    value={contractId}
+                    disabled={isEditMode || roomContracts.length === 0}
+                    onChange={(e) => setContractId(e.target.value)}
+                  >
+                    {roomContracts.length === 0 ? (
+                      <option value="">Phòng này chưa có hợp đồng hiệu lực</option>
+                    ) : (
+                      roomContracts.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.contractCode} · {item.roomCode} ({item.residentName})
                         </option>
-                      ))}
-                    </NativeSelect>
-                  )}
+                      ))
+                    )}
+                  </NativeSelect>
                 </Field>
               )}
             </div>
@@ -581,12 +432,12 @@ export function ManualReadingDialog({
                   step="0.001"
                   min="0"
                   value={previousValueText}
-                  disabled={liveMode && prevLockedByChain}
+                  disabled={prevLockedByChain}
                   onChange={(e) => setPreviousValueText(e.target.value)}
                   className="tabular-nums"
                 />
                 <FieldDescription>
-                  {liveMode && prevLockedByChain
+                  {prevLockedByChain
                     ? 'Khớp tự động với chỉ số liền trước của phòng.'
                     : 'Tự gợi ý theo chỉ số kỳ trước của phòng.'}
                 </FieldDescription>

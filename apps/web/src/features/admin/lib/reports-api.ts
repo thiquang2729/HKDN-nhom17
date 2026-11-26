@@ -1,5 +1,6 @@
 import {
   AdminTenantResolutionError,
+  fetchWithSessionRefresh,
   resolveAdminTenantId,
 } from './tenant-context';
 
@@ -146,7 +147,7 @@ export async function fetchMonthlyReportApi(
   const tenantId = await resolveTenantId();
   const query = buildFilterSearchParams(filters);
   const suffix = query.toString() ? `?${query.toString()}` : '';
-  const response = await fetch(`${API}/me/reports/monthly${suffix}`, {
+  const response = await fetchWithSessionRefresh(`${API}/me/reports/monthly${suffix}`, {
     credentials: 'include',
     cache: 'no-store',
     headers: {
@@ -172,7 +173,7 @@ export async function downloadReportCsvApi(filters?: ApiReportFilters): Promise<
   const tenantId = await resolveTenantId();
   const query = buildFilterSearchParams(filters);
   query.set('format', 'csv');
-  const response = await fetch(`${API}/me/reports/export?${query.toString()}`, {
+  const response = await fetchWithSessionRefresh(`${API}/me/reports/export?${query.toString()}`, {
     credentials: 'include',
     cache: 'no-store',
     headers: {
@@ -211,7 +212,7 @@ export async function fetchReportPdfPayloadApi(
   const tenantId = await resolveTenantId();
   const query = buildFilterSearchParams(filters);
   query.set('format', 'pdf');
-  const response = await fetch(`${API}/me/reports/export?${query.toString()}`, {
+  const response = await fetchWithSessionRefresh(`${API}/me/reports/export?${query.toString()}`, {
     credentials: 'include',
     cache: 'no-store',
     headers: {

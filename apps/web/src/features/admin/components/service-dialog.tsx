@@ -103,11 +103,16 @@ export function ServiceDialog({
     setIsSaving(true);
     try {
       if (isEditMode && editingService) {
-        const updated = await updateServiceApi(editingService.id, {
-          name: trimmedName,
-          billingBasis,
-          active,
-        });
+        const basisLocked = editingService.rates.some((r) => r.usedOnIssuedInvoice);
+        const updated = await updateServiceApi(
+          editingService.id,
+          {
+            name: trimmedName,
+            ...(basisLocked ? {} : { billingBasis }),
+            active,
+          },
+          editingService.etag,
+        );
         onSaved?.(updated, `Đã cập nhật dịch vụ "${updated.name}".`);
         onOpenChange(false);
         return;
@@ -188,6 +193,9 @@ export function ServiceDialog({
                 <FieldLabel htmlFor="service-basis">Đơn vị tính</FieldLabel>
                 <Select
                   value={billingBasis}
+                  disabled={Boolean(
+                    editingService?.rates.some((r) => r.usedOnIssuedInvoice),
+                  )}
                   onValueChange={(value) =>
                     setBillingBasis(value as ApiServiceBillingBasis)
                   }

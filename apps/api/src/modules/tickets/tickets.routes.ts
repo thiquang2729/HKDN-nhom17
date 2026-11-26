@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { Prisma } from '@prisma/client';
 import {
+  day,
   fail,
   permissions,
   type PortalContextHelpers,
@@ -155,24 +156,44 @@ async function loadAssignableOperators(
       tenantId,
       role: { in: ['landlord', 'manager'] },
       status: 'active',
+      user: { status: 'active' },
     },
-    include: { user: { select: { id: true, displayName: true } } },
+    include: { user: { select: { id: true, displayName: true, status: true } } },
     orderBy: [{ role: 'asc' }],
   });
 
-  return members.map((m) => ({
-    id: m.user.id,
-    displayName: m.user.displayName,
-    role: m.role === 'landlord' ? 'admin' : m.role,
-  }));
+  return members
+    .filter((m) => !m.user.status || m.user.status === 'active')
+    .map((m) => ({
+      id: m.user.id,
+      displayName: m.user.displayName,
+      role: m.role === 'landlord' ? 'admin' : m.role,
+    }));
+}
+
+function pickCurrentStartedContract<
+  T extends { id: string; status?: string; startsOn?: Date },
+>(contracts: readonly T[], today: Date): T | null {
+  const eligible = contracts
+    .filter(
+      (c) =>
+        (!c.status || ELIGIBLE_CONTRACT_STATUSES.includes(c.status)) &&
+        (!c.startsOn || c.startsOn.getTime() <= today.getTime()),
+    )
+    .sort((a, b) => (b.startsOn?.getTime() ?? 0) - (a.startsOn?.getTime() ?? 0));
+  return eligible[0] ?? null;
 }
 
 async function loadRoomOptions(client: Pick<Tx, 'room'>, tenantId: string) {
+  const today = day();
   const rooms = await client.room.findMany({
     where: { tenantId },
     include: {
       contracts: {
-        where: { status: { in: ELIGIBLE_CONTRACT_STATUSES } },
+        where: {
+          status: { in: ELIGIBLE_CONTRACT_STATUSES },
+          startsOn: { lte: today },
+        },
         include: { resident: { include: { user: { select: { displayName: true } } } } },
         orderBy: [{ startsOn: 'desc' }],
         take: 1,
@@ -182,7 +203,7 @@ async function loadRoomOptions(client: Pick<Tx, 'room'>, tenantId: string) {
   });
 
   return rooms.map((r) => {
-    const activeContract = r.contracts[0] ?? null;
+    const activeContract = pickCurrentStartedContract(r.contracts, today);
     return {
       id: r.id,
       code: r.code,
@@ -446,11 +467,15 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
     if (!mediaCheck.ok) return fail(422, mediaCheck.message);
 
     const created = await mutate(req, 'tickets.manage', async (tx, ctx) => {
+      const today = day();
       const room = await tx.room.findFirst({
         where: { id: input.roomId, tenantId: ctx.tenantId },
         include: {
           contracts: {
-            where: { status: { in: ELIGIBLE_CONTRACT_STATUSES } },
+            where: {
+              status: { in: ELIGIBLE_CONTRACT_STATUSES },
+              startsOn: { lte: today },
+            },
             orderBy: [{ startsOn: 'desc' }],
             take: 1,
           },
@@ -467,17 +492,21 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
             userId: input.assigneeId,
             role: { in: ['landlord', 'manager'] },
             status: 'active',
+            user: { status: 'active' },
           },
-          include: { user: { select: { displayName: true } } },
+          include: { user: { select: { displayName: true, status: true } } },
         });
-        if (!staff) return fail(404, 'Không tìm thấy nhân sự xử lý hợp lệ.');
+        if (!staff || (staff.user.status && staff.user.status !== 'active')) {
+          return fail(404, 'Không tìm thấy nhân sự xử lý đang hoạt động hợp lệ.');
+        }
         assigneeId = input.assigneeId;
         assigneeName = staff.user.displayName;
       }
 
-      const activeContract = room.contracts[0] ?? null;
+      const activeContract = pickCurrentStartedContract(room.contracts, today);
       const ticketNumber = await generateNextTicketNumber(tx, ctx.tenantId);
-      const initialStatus = assigneeId ? 'assigned' : 'new';
+      const trimmedContractor = input.externalContractorNote?.trim() || null;
+      const initialStatus = assigneeId || trimmedContractor ? 'assigned' : 'new';
       const firstImageUrl =
         normalizedAttachments.find((a) => a.mediaKind === 'image' && a.dataUrl)?.dataUrl ??
         input.evidenceDataUrl ??
@@ -497,7 +526,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
           status: initialStatus,
           assigneeId,
           assigneeName,
-          externalContractorNote: input.externalContractorNote?.trim() || null,
+          externalContractorNote: trimmedContractor,
           evidenceDataUrl: firstImageUrl,
           reportedById: ctx.user.id,
           reportedByName: ctx.user.displayName,
@@ -513,10 +542,12 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
             create: {
               actorId: ctx.user.id,
               actorName: ctx.user.displayName,
-              action: assigneeId ? 'assigned' : 'created',
+              action: initialStatus === 'assigned' ? 'assigned' : 'created',
               note: assigneeId
                 ? `Tạo yêu cầu vận hành và phân công cho ${assigneeName}.`
-                : 'Tạo yêu cầu sửa chữa vận hành.',
+                : trimmedContractor
+                  ? `Tạo yêu cầu vận hành và giao thợ ngoài (${trimmedContractor}).`
+                  : 'Tạo yêu cầu sửa chữa vận hành.',
             },
           },
         },
@@ -554,13 +585,17 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
     const ifMatchHeader = req.get('If-Match') ?? undefined;
 
     const updated = await mutate(req, 'tickets.manage', async (tx, ctx) => {
+      const today = day();
       const existing = await tx.ticket.findFirst({
         where: { id, tenantId: ctx.tenantId },
         include: {
           room: {
             include: {
               contracts: {
-                where: { status: { in: ELIGIBLE_CONTRACT_STATUSES } },
+                where: {
+                  status: { in: ELIGIBLE_CONTRACT_STATUSES },
+                  startsOn: { lte: today },
+                },
                 orderBy: [{ startsOn: 'desc' }],
                 take: 1,
               },
@@ -587,14 +622,6 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
         );
       }
 
-      if (input.status) {
-        const transitionCheck = canOperatorTransition(
-          existing.status as TicketStatus,
-          input.status,
-        );
-        if (!transitionCheck.ok) return fail(409, transitionCheck.message);
-      }
-
       let assigneeName = existing.assigneeName;
       if (input.assigneeId !== undefined) {
         if (input.assigneeId === null) {
@@ -606,15 +633,57 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
               userId: input.assigneeId,
               role: { in: ['landlord', 'manager'] },
               status: 'active',
+              user: { status: 'active' },
             },
-            include: { user: { select: { displayName: true } } },
+            include: { user: { select: { displayName: true, status: true } } },
           });
-          if (!staff) return fail(404, 'Không tìm thấy nhân sự xử lý hợp lệ.');
+          if (!staff || (staff.user.status && staff.user.status !== 'active')) {
+            return fail(404, 'Không tìm thấy nhân sự xử lý đang hoạt động hợp lệ.');
+          }
           assigneeName = staff.user.displayName;
         }
       }
 
-      const isCancelling = input.status === 'cancelled';
+      const nextAssigneeId =
+        input.assigneeId !== undefined ? input.assigneeId : existing.assigneeId;
+      const nextExternalContractorNote =
+        input.externalContractorNote !== undefined
+          ? input.externalContractorNote?.trim() || null
+          : existing.externalContractorNote;
+      const hasHandler = Boolean(nextAssigneeId || nextExternalContractorNote);
+
+      // M9: Tự chuyển new -> assigned khi gán người xử lý/thợ ngoài; không để ticket đã gán nằm ở cột Mới
+      let effectiveStatus = input.status;
+      if (
+        existing.status === 'new' &&
+        hasHandler &&
+        (effectiveStatus === undefined || effectiveStatus === 'new')
+      ) {
+        effectiveStatus = 'assigned';
+      }
+
+      if (effectiveStatus) {
+        const transitionCheck = canOperatorTransition(
+          existing.status as TicketStatus,
+          effectiveStatus,
+        );
+        if (!transitionCheck.ok) return fail(409, transitionCheck.message);
+      }
+
+      const targetStatus = (effectiveStatus ?? existing.status) as TicketStatus;
+      if (
+        (targetStatus === 'assigned' ||
+          targetStatus === 'in_progress' ||
+          targetStatus === 'awaiting_acceptance') &&
+        !hasHandler
+      ) {
+        return fail(
+          422,
+          'Bắt buộc phải có nhân sự đang hoạt động phụ trách hoặc thông tin thợ ngoài khi ở trạng thái xử lý (không được để trống người phụ trách).',
+        );
+      }
+
+      const isCancelling = targetStatus === 'cancelled';
       if (isCancelling && existing.surchargeStatus === 'billed') {
         return fail(
           409,
@@ -622,7 +691,8 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
         );
       }
 
-      const resolvedContractId = existing.contractId ?? existing.room.contracts[0]?.id ?? null;
+      const currentStartedContract = pickCurrentStartedContract(existing.room.contracts, today);
+      const resolvedContractId = existing.contractId ?? currentStartedContract?.id ?? null;
       const { activeEntry: activeExpenseEntry, nextSeq: nextTicketLedgerSeq } =
         await resolveActiveTicketExpenseLedger(tx, ctx.tenantId, existing.id);
 
@@ -668,8 +738,8 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
 
       // Build work log entry automatically if no explicit note was supplied
       const autoLogParts: string[] = [];
-      if (input.status && input.status !== existing.status) {
-        autoLogParts.push(`Chuyển trạng thái sang ${input.status}`);
+      if (effectiveStatus && effectiveStatus !== existing.status) {
+        autoLogParts.push(`Chuyển trạng thái sang ${effectiveStatus}`);
       }
       if (input.assigneeId !== undefined && input.assigneeId !== existing.assigneeId) {
         autoLogParts.push(
@@ -705,10 +775,10 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
         where: { id },
         data: {
           version: { increment: 1 },
-          ...(input.status ? { status: input.status } : {}),
+          ...(effectiveStatus ? { status: effectiveStatus } : {}),
           ...(input.assigneeId !== undefined ? { assigneeId: input.assigneeId, assigneeName } : {}),
           ...(input.externalContractorNote !== undefined
-            ? { externalContractorNote: input.externalContractorNote?.trim() || null }
+            ? { externalContractorNote: nextExternalContractorNote }
             : {}),
           ...(shouldPersistCostFields
             ? {
@@ -727,7 +797,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
                   create: {
                     actorId: ctx.user.id,
                     actorName: ctx.user.displayName,
-                    action: input.status ?? 'updated',
+                    action: effectiveStatus ?? 'updated',
                     note: workLogNote,
                   },
                 },
@@ -853,13 +923,17 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
     const ifMatchHeader = req.get('If-Match') ?? undefined;
 
     const updated = await mutate(req, 'tickets.manage', async (tx, ctx) => {
+      const today = day();
       const existing = await tx.ticket.findFirst({
         where: { id, tenantId: ctx.tenantId },
         include: {
           room: {
             include: {
               contracts: {
-                where: { status: { in: ELIGIBLE_CONTRACT_STATUSES } },
+                where: {
+                  status: { in: ELIGIBLE_CONTRACT_STATUSES },
+                  startsOn: { lte: today },
+                },
                 orderBy: [{ startsOn: 'desc' }],
                 take: 1,
               },
@@ -881,7 +955,8 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
         return fail(409, 'Không thể ghi nhận chi phí cho yêu cầu đã hoàn tất hoặc đã hủy.');
       }
 
-      const resolvedContractId = existing.contractId ?? existing.room.contracts[0]?.id ?? null;
+      const currentStartedContract = pickCurrentStartedContract(existing.room.contracts, today);
+      const resolvedContractId = existing.contractId ?? currentStartedContract?.id ?? null;
       const { activeEntry: activeExpenseEntry, nextSeq: nextTicketLedgerSeq } =
         await resolveActiveTicketExpenseLedger(tx, ctx.tenantId, existing.id);
 
@@ -1034,18 +1109,22 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
     if (!mediaCheck.ok) return fail(422, mediaCheck.message);
 
     const created = await mutate(req, 'resident.tickets.manage', async (tx, ctx) => {
+      const today = day();
       const resident = await tx.resident.findFirst({
         where: { tenantId: ctx.tenantId, userId: ctx.user.id, status: 'active' },
         include: {
           contracts: {
-            where: { status: { in: ELIGIBLE_CONTRACT_STATUSES } },
+            where: {
+              status: { in: ELIGIBLE_CONTRACT_STATUSES },
+              startsOn: { lte: today },
+            },
             include: { room: { select: { code: true } } },
             orderBy: [{ startsOn: 'desc' }],
             take: 1,
           },
         },
       });
-      const contract = resident?.contracts[0];
+      const contract = resident ? pickCurrentStartedContract(resident.contracts, today) : null;
       if (!resident || !contract) {
         return fail(409, 'Bạn chưa có hợp đồng phòng đang hiệu lực để gửi yêu cầu sửa chữa.');
       }

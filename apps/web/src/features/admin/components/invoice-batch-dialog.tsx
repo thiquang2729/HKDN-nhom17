@@ -24,8 +24,6 @@ import { NativeSelect } from '@/components/ui/native-select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { StatusIndicator } from '@/features/admin/components/status-indicator';
-import { useAdminSampleStore } from '@/features/admin/data/admin-sample-store';
-import { SAMPLE_BILLING_PERIODS } from '@/features/admin/data/sample-portal-data';
 import {
   fetchInvoicePreflightApi,
   issueInvoiceBatchApi,
@@ -39,7 +37,6 @@ interface InvoiceBatchDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   role: AdminPortalRole;
-  liveMode?: boolean;
   billingPeriods?: ApiBillingPeriodItem[];
   onIssued?: (message: string) => void;
 }
@@ -48,14 +45,11 @@ export function InvoiceBatchDialog({
   open,
   onOpenChange,
   role,
-  liveMode = false,
   billingPeriods = [],
   onIssued,
 }: InvoiceBatchDialogProps) {
-  const { getPreflightSummary, issueInvoiceBatch } = useAdminSampleStore();
-
   const [billingPeriodId, setBillingPeriodId] = React.useState(
-    liveMode ? billingPeriods[0]?.id ?? '' : SAMPLE_BILLING_PERIODS[0]?.id ?? 'bp-2026-10',
+    billingPeriods[0]?.id ?? '',
   );
   const [selectedKeys, setSelectedKeys] = React.useState<string[]>([]);
   const [allowPartial, setAllowPartial] = React.useState(true);
@@ -64,26 +58,17 @@ export function InvoiceBatchDialog({
   const [loadingPreflight, setLoadingPreflight] = React.useState(false);
   const [issuing, setIssuing] = React.useState(false);
 
-  const samplePreflight = React.useMemo(
-    () => (liveMode ? null : getPreflightSummary(billingPeriodId)),
-    [liveMode, getPreflightSummary, billingPeriodId],
-  );
-
   React.useEffect(() => {
     if (!open) return;
     setFormError(null);
-    if (liveMode) {
-      const nextPeriodId = billingPeriods.some((p) => p.id === billingPeriodId)
-        ? billingPeriodId
-        : billingPeriods[0]?.id ?? '';
-      setBillingPeriodId(nextPeriodId);
-    } else if (samplePreflight) {
-      setSelectedKeys(samplePreflight.eligibleRooms.map((item) => item.contract.roomCode));
-    }
-  }, [open, liveMode, billingPeriods, billingPeriodId, samplePreflight]);
+    const nextPeriodId = billingPeriods.some((p) => p.id === billingPeriodId)
+      ? billingPeriodId
+      : billingPeriods[0]?.id ?? '';
+    setBillingPeriodId(nextPeriodId);
+  }, [open, billingPeriods, billingPeriodId]);
 
   React.useEffect(() => {
-    if (!open || !liveMode || !billingPeriodId) return;
+    if (!open || !billingPeriodId) return;
     let active = true;
     setLoadingPreflight(true);
     setFormError(null);
@@ -107,7 +92,7 @@ export function InvoiceBatchDialog({
     return () => {
       active = false;
     };
-  }, [open, liveMode, billingPeriodId]);
+  }, [open, billingPeriodId]);
 
   const toggleKey = (key: string) => {
     setSelectedKeys((prev) =>
@@ -115,124 +100,78 @@ export function InvoiceBatchDialog({
     );
   };
 
-  const eligibleRows = liveMode
-    ? (apiPreflight?.ready ?? []).map((item) => ({
-        key: item.contractId,
-        roomCode: item.roomCode,
-        primaryPayer: item.primaryPayer,
-        contractCode: item.contractCode,
-        electricityConsumption: item.electricityConsumption,
-        waterConsumption: item.waterConsumption,
-        estimatedTotalVnd: item.estimatedTotalVnd ?? null,
-      }))
-    : (samplePreflight?.eligibleRooms ?? []).map((item) => ({
-        key: item.contract.roomCode,
-        roomCode: item.contract.roomCode,
-        primaryPayer: item.contract.primaryPayer,
-        contractCode: item.contract.contractCode,
-        electricityConsumption: item.electricityReading.consumption,
-        waterConsumption: item.waterReading.consumption,
-        estimatedTotalVnd: item.estimatedTotalVnd as number | null,
-      }));
+  const eligibleRows = (apiPreflight?.ready ?? []).map((item) => ({
+    key: item.contractId,
+    roomCode: item.roomCode,
+    primaryPayer: item.primaryPayer,
+    contractCode: item.contractCode,
+    electricityConsumption: item.electricityConsumption,
+    waterConsumption: item.waterConsumption,
+    estimatedTotalVnd: item.estimatedTotalVnd ?? null,
+  }));
 
-  const pendingRows = liveMode
-    ? (apiPreflight?.pendingMeter ?? []).map((item) => ({
-        key: item.contractId,
-        roomCode: item.roomCode,
-        primaryPayer: item.primaryPayer,
-        missingUtilities: item.missingUtilities,
-      }))
-    : (samplePreflight?.pendingRooms ?? []).map((item) => ({
-        key: item.contract.roomCode,
-        roomCode: item.contract.roomCode,
-        primaryPayer: item.contract.primaryPayer,
-        missingUtilities: item.missingUtilities,
-      }));
+  const pendingRows = (apiPreflight?.pendingMeter ?? []).map((item) => ({
+    key: item.contractId,
+    roomCode: item.roomCode,
+    primaryPayer: item.primaryPayer,
+    missingUtilities: item.missingUtilities,
+  }));
 
-  const alreadyBilledRoomCodes = liveMode
-    ? (apiPreflight?.alreadyIssued ?? []).map((r) => r.roomCode)
-    : (samplePreflight?.alreadyBilledRooms ?? []).map((r) => r.roomCode);
+  const alreadyBilledRoomCodes = (apiPreflight?.alreadyIssued ?? []).map((r) => r.roomCode);
 
   const selectedEligibleItems = eligibleRows.filter((item) => selectedKeys.includes(item.key));
   const selectedTotalVnd = selectedEligibleItems.reduce(
     (sum, item) => sum + (item.estimatedTotalVnd ?? 0),
     0,
   );
-  const tariffsBlocked = liveMode && apiPreflight !== null && !apiPreflight.tariffsReady;
+  const tariffsBlocked = apiPreflight !== null && !apiPreflight.tariffsReady;
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setFormError(null);
 
-    if (liveMode) {
-      if (!billingPeriodId) {
-        setFormError('Vui lòng chọn kỳ tính phí hợp lệ.');
-        return;
-      }
-      if (tariffsBlocked) {
-        setFormError('Chưa cấu hình đầy đủ biểu giá điện và nước có hiệu lực cho kỳ này.');
-        return;
-      }
-      if (pendingRows.length > 0 && !allowPartial) {
-        setFormError(
-          'Vui lòng bật cho phép phát hành từng phần hoặc bổ sung đủ chỉ số các phòng còn thiếu.',
-        );
-        return;
-      }
-      if (selectedKeys.length === 0) {
-        setFormError('Vui lòng chọn ít nhất một phòng đủ điều kiện để phát hành.');
-        return;
-      }
-
-      setIssuing(true);
-      try {
-        const res = await issueInvoiceBatchApi({
-          billingPeriodId,
-          contractIds: selectedKeys,
-        });
-        const issuedNumbers = res.issued.map((inv) => inv.invoiceNumber).join(', ');
-        const periodLabel = apiPreflight?.billingPeriod.label ?? '';
-        const pendingNote =
-          res.skippedPendingMeter.length > 0
-            ? ` Tách ${res.skippedPendingMeter.length} phòng thiếu chỉ số.`
-            : '';
-        onIssued?.(
-          res.issued.length > 0
-            ? `Đã phát hành ${res.issued.length} hóa đơn ${periodLabel}: ${issuedNumbers}.${pendingNote}`
-            : 'Không có hóa đơn mới nào được phát hành (các phòng đã có hóa đơn kỳ này).',
-        );
-        onOpenChange(false);
-      } catch (err) {
-        setFormError(err instanceof Error ? err.message : 'Không thể phát hành lô hóa đơn.');
-      } finally {
-        setIssuing(false);
-      }
+    if (!billingPeriodId) {
+      setFormError('Vui lòng chọn kỳ tính phí hợp lệ.');
+      return;
+    }
+    if (tariffsBlocked) {
+      setFormError('Chưa cấu hình đầy đủ biểu giá điện và nước có hiệu lực cho kỳ này.');
+      return;
+    }
+    if (pendingRows.length > 0 && !allowPartial) {
+      setFormError(
+        'Vui lòng bật cho phép phát hành từng phần hoặc bổ sung đủ chỉ số các phòng còn thiếu.',
+      );
+      return;
+    }
+    if (selectedKeys.length === 0) {
+      setFormError('Vui lòng chọn ít nhất một phòng đủ điều kiện để phát hành.');
       return;
     }
 
-    const result = issueInvoiceBatch({
-      billingPeriodId,
-      roomCodes: selectedKeys,
-      allowPartial,
-    });
-
-    if (!result.ok) {
-      setFormError(result.error);
-      return;
+    setIssuing(true);
+    try {
+      const res = await issueInvoiceBatchApi({
+        billingPeriodId,
+        contractIds: selectedKeys,
+      });
+      const issuedNumbers = res.issued.map((inv) => inv.invoiceNumber).join(', ');
+      const periodLabel = apiPreflight?.billingPeriod.label ?? '';
+      const pendingNote =
+        res.skippedPendingMeter.length > 0
+          ? ` Tách ${res.skippedPendingMeter.length} phòng thiếu chỉ số.`
+          : '';
+      onIssued?.(
+        res.issued.length > 0
+          ? `Đã phát hành ${res.issued.length} hóa đơn ${periodLabel}: ${issuedNumbers}.${pendingNote}`
+          : 'Không có hóa đơn mới nào được phát hành (các phòng đã có hóa đơn kỳ này).',
+      );
+      onOpenChange(false);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Không thể phát hành lô hóa đơn.');
+    } finally {
+      setIssuing(false);
     }
-
-    const issuedNumbers = result.data.issuedInvoices
-      .map((inv) => inv.invoiceNumber)
-      .join(', ');
-    const pendingNote =
-      result.data.pendingRooms.length > 0
-        ? ` Tách ${result.data.pendingRooms.length} phòng thiếu chỉ số (${result.data.pendingRooms.map((p) => p.contract.roomCode).join(', ')}) sang danh sách chờ.`
-        : '';
-
-    onIssued?.(
-      `Đã phát hành ${result.data.issuedInvoices.length} hóa đơn kỳ ${result.data.periodLabel}: ${issuedNumbers}.${pendingNote}`,
-    );
-    onOpenChange(false);
   };
 
   return (
@@ -257,20 +196,12 @@ export function InvoiceBatchDialog({
                   setBillingPeriodId(e.target.value);
                 }}
               >
-                {liveMode ? (
-                  billingPeriods.length === 0 ? (
-                    <option value="">Chưa có kỳ tính phí</option>
-                  ) : (
-                    billingPeriods.map((period) => (
-                      <option key={period.id} value={period.id}>
-                        {period.label} ({period.code}) · Hạn thu {period.dueOn}
-                      </option>
-                    ))
-                  )
+                {billingPeriods.length === 0 ? (
+                  <option value="">Chưa có kỳ tính phí</option>
                 ) : (
-                  SAMPLE_BILLING_PERIODS.map((period) => (
+                  billingPeriods.map((period) => (
                     <option key={period.id} value={period.id}>
-                      {period.label} · Hạn thu {period.dueOn}
+                      {period.label} ({period.code}) · Hạn thu {period.dueOn}
                     </option>
                   ))
                 )}

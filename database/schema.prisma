@@ -199,7 +199,9 @@ model ServiceItem {
   name String @db.VarChar(120)
   billingBasis String @db.VarChar(24)
   active Boolean @default(true)
+  version Int @default(1)
   createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
   tenant Organization @relation(fields:[tenantId], references:[id])
   rates ServiceRate[]
   contractServices ContractService[]
@@ -229,8 +231,10 @@ model ServiceRate {
   validFrom DateTime @db.Date
   validTo DateTime? @db.Date
   amountVnd Decimal @db.Decimal(18,0)
+  version Int @default(1)
   usedOnIssuedInvoice Boolean @default(false)
   createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
   service ServiceItem @relation(fields:[serviceId], references:[id], onDelete: Cascade)
   @@index([serviceId, validFrom])
 }
@@ -497,6 +501,8 @@ model Notice {
   targetFilter String? @db.VarChar(500)
   status String @default("draft") @db.VarChar(20)
   revision Int @default(1)
+  lockVersion Int @default(1)
+  recipientSnapshotted Boolean @default(false)
   publishedById String @db.Char(36)
   publishedByName String @db.VarChar(120)
   createdAt DateTime @default(now())
@@ -521,6 +527,10 @@ model NoticeRecipient {
   id String @id @default(uuid()) @db.Char(36)
   noticeId String @db.Char(36)
   residentId String @db.Char(36)
+  userId String? @db.Char(36)
+  residentName String? @db.VarChar(120)
+  roomCode String? @db.VarChar(40)
+  floor Int?
   createdAt DateTime @default(now())
   notice Notice @relation(fields:[noticeId], references:[id], onDelete: Cascade)
   resident Resident @relation(fields:[residentId], references:[id], onDelete: Cascade)
@@ -561,6 +571,7 @@ model NoticeRead {
   id String @id @default(uuid()) @db.Char(36)
   noticeId String @db.Char(36)
   userId String @db.Char(36)
+  readRevision Int @default(1)
   readAt DateTime @default(now())
   notice Notice @relation(fields:[noticeId], references:[id], onDelete: Cascade)
   user User @relation(fields:[userId], references:[id], onDelete: Cascade)

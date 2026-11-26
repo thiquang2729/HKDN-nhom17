@@ -41,16 +41,41 @@ export interface NoticeSummaryMetrics {
   readPercent: number;
 }
 
+export interface SnapshottedNoticeRecipient {
+  residentId: string;
+  userId?: string | null;
+  residentName?: string | null;
+  roomCode?: string | null;
+  floor?: number | null;
+}
+
+export function buildNoticeEtag(id: string, lockVersion: number): string {
+  return `W/"ntc-${id}-v${lockVersion}"`;
+}
+
+export function matchesNoticeIfMatch(
+  expectedEtag: string,
+  ifMatchHeader?: string | null,
+): boolean {
+  if (!ifMatchHeader) return true;
+  const trimmed = ifMatchHeader.trim();
+  if (!trimmed || trimmed === '*') return false;
+  return trimmed === expectedEtag;
+}
+
 export function matchesNoticeTarget(
   notice: NoticeTargetRule,
   resident: ResidentTargetContext,
 ): boolean {
+  if (!resident.residentId || !resident.roomCode) {
+    return false;
+  }
+
   if (notice.targetScope === 'all_residents') {
     return true;
   }
 
   if (notice.targetScope === 'selected_residents') {
-    if (!resident.residentId) return false;
     return notice.recipientResidentIds.includes(resident.residentId);
   }
 
@@ -67,7 +92,7 @@ export function matchesNoticeTarget(
     return tokens.includes(String(resident.floor));
   }
 
-  if (notice.targetScope === 'rooms' && resident.roomCode) {
+  if (notice.targetScope === 'rooms') {
     return tokens.includes(resident.roomCode.toLowerCase());
   }
 
@@ -119,18 +144,25 @@ export function isNoticeVisibleToResidentAt(
   return true;
 }
 
-export function buildNoticeRecipientsReadList(
+export function resolveTargetedDirectoryResidents(
   notice: NoticeTargetRule,
   directory: readonly DirectoryResidentRecord[],
-  readsByUserId: ReadonlyMap<string, string>,
-): NoticeRecipientReadStatus[] {
-  const targeted = directory.filter((resident) =>
+): DirectoryResidentRecord[] {
+  return directory.filter((resident) =>
     matchesNoticeTarget(notice, {
       residentId: resident.id,
       roomCode: resident.roomCode === 'Chưa gán phòng' ? null : resident.roomCode,
       floor: resident.floor,
     }),
   );
+}
+
+export function buildNoticeRecipientsReadList(
+  notice: NoticeTargetRule,
+  directory: readonly DirectoryResidentRecord[],
+  readsByUserId: ReadonlyMap<string, string>,
+): NoticeRecipientReadStatus[] {
+  const targeted = resolveTargetedDirectoryResidents(notice, directory);
 
   return targeted.map((resident) => ({
     residentId: resident.id,
@@ -138,6 +170,24 @@ export function buildNoticeRecipientsReadList(
     residentName: resident.fullName,
     readAt: readsByUserId.get(resident.userId) ?? null,
   }));
+}
+
+export function buildSnapshottedRecipientsReadList(
+  snapshot: readonly SnapshottedNoticeRecipient[],
+  directory: readonly DirectoryResidentRecord[],
+  readsByUserId: ReadonlyMap<string, string>,
+): NoticeRecipientReadStatus[] {
+  const directoryById = new Map(directory.map((d) => [d.id, d]));
+  return snapshot.map((item) => {
+    const fallback = directoryById.get(item.residentId);
+    const userId = item.userId ?? fallback?.userId ?? null;
+    return {
+      residentId: item.residentId,
+      roomCode: item.roomCode ?? fallback?.roomCode ?? 'Đã trả phòng',
+      residentName: item.residentName ?? fallback?.fullName ?? 'Cư dân cũ',
+      readAt: userId ? (readsByUserId.get(userId) ?? null) : null,
+    };
+  });
 }
 
 export function summarizeNotices(

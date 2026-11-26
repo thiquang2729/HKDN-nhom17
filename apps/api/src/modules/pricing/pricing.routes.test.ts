@@ -120,6 +120,7 @@ function createPricingTestHarness() {
               name: 'Internet',
               billingBasis: 'per_room',
               active: true,
+              version: 2,
               rates: [
                 {
                   id: RATE_LOCKED_ID,
@@ -127,11 +128,32 @@ function createPricingTestHarness() {
                   validFrom: new Date('2026-01-01T00:00:00Z'),
                   validTo: closedRateValidTo,
                   amountVnd: 100000,
+                  version: 1,
                   usedOnIssuedInvoice: true,
                 },
               ],
             }
           : null,
+      update: async ({ data }: { data: { name?: string; active?: boolean } }) => ({
+        id: SERVICE_ID,
+        tenantId: TENANT_ID,
+        code: 'WIFI',
+        name: data.name ?? 'Internet',
+        billingBasis: 'per_room',
+        active: data.active ?? true,
+        version: 3,
+        rates: [
+          {
+            id: RATE_LOCKED_ID,
+            serviceId: SERVICE_ID,
+            validFrom: new Date('2026-01-01T00:00:00Z'),
+            validTo: closedRateValidTo,
+            amountVnd: 100000,
+            version: 1,
+            usedOnIssuedInvoice: true,
+          },
+        ],
+      }),
     },
     serviceRate: {
       updateMany: async ({ data }: { data: { validTo: Date | null } }) => {
@@ -318,5 +340,47 @@ describe('pricing.routes', () => {
       .delete(`/api/v1/me/pricing/services/${SERVICE_ID}`)
       .set('X-Test-Role', 'landlord');
     expect(delService.status).toBe(409);
+  });
+
+  it('enforces ETag/If-Match optimistic locking (412) and blocks changing billingBasis on invoiced services (M3, M4)', async () => {
+    const { app } = createPricingTestHarness();
+
+    // Changing billingBasis when service has usedOnIssuedInvoice rate -> 409
+    const changeBasis = await request(app)
+      .patch(`/api/v1/me/pricing/services/${SERVICE_ID}`)
+      .set('X-Test-Role', 'landlord')
+      .set('If-Match', `W/"svc-${SERVICE_ID}-v2"`)
+      .send({ billingBasis: 'per_resident' });
+    expect(changeBasis.status).toBe(409);
+
+    // Stale If-Match on service -> 412
+    const staleService = await request(app)
+      .patch(`/api/v1/me/pricing/services/${SERVICE_ID}`)
+      .set('X-Test-Role', 'landlord')
+      .set('If-Match', `W/"svc-${SERVICE_ID}-v1"`)
+      .send({ name: 'Internet cáp quang' });
+    expect(staleService.status).toBe(412);
+
+    // Matching If-Match updates name and returns bumped ETag
+    const okService = await request(app)
+      .patch(`/api/v1/me/pricing/services/${SERVICE_ID}`)
+      .set('X-Test-Role', 'landlord')
+      .set('If-Match', `W/"svc-${SERVICE_ID}-v2"`)
+      .send({ name: 'Internet cáp quang' });
+    expect(okService.status).toBe(200);
+    expect(okService.headers.etag).toBe(`W/"svc-${SERVICE_ID}-v3"`);
+
+    // Single-tier tiered plan rejected -> 422
+    const badTiered = await request(app)
+      .post('/api/v1/me/pricing/tariffs')
+      .set('X-Test-Role', 'landlord')
+      .send({
+        utility: 'water',
+        name: 'Nước lũy tiến lỗi 1 bậc',
+        pricingMethod: 'tiered',
+        validFrom: '2026-06-01',
+        tiers: [{ position: 1, fromQuantity: 0, toQuantity: null, unitPriceVnd: 20000 }],
+      });
+    expect(badTiered.status).toBe(422);
   });
 });

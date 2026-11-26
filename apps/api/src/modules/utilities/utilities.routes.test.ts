@@ -447,5 +447,37 @@ describe('utilities.routes (FR.01.3.1)', () => {
     expect(moveOutOk.status).toBe(201);
     expect(moveOutOk.body.data.consumption).toBe(8.5);
     expect(moveOutOk.body.data.unit).toBe('m³');
+    expect(moveOutOk.body.data.etag).toMatch(/^W\/"mr-/);
+
+    // M7: Duplicate move_out for same room + contract + utility -> 409
+    const moveOutDup = await request(app)
+      .post('/api/v1/me/meter-readings')
+      .set('x-test-role', 'landlord')
+      .send({
+        roomId: ROOM_ID,
+        contractId: CONTRACT_ID,
+        utility: 'water',
+        purpose: 'move_out',
+        previousValue: 58.5,
+        currentValue: 60,
+        evidenceCode: 'IMG_P101_W_OUT_DUP',
+        evidenceDataUrl: VALID_PNG,
+      });
+    expect(moveOutDup.status).toBe(409);
+
+    // M6: List endpoint omits base64 evidencePreviewUrl & paginates, while detail endpoint returns full image
+    const listRes = await request(app)
+      .get('/api/v1/me/meter-readings?page=1&pageSize=10')
+      .set('x-test-role', 'manager');
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.pagination).toMatchObject({ page: 1, pageSize: 10, total: 1 });
+    expect(listRes.body.data[0].evidencePreviewUrl).toBeNull();
+    expect(listRes.body.data[0].etag).toMatch(/^W\/"mr-/);
+
+    const detailRes = await request(app)
+      .get(`/api/v1/me/meter-readings/${moveOutOk.body.data.id}`)
+      .set('x-test-role', 'manager');
+    expect(detailRes.status).toBe(200);
+    expect(detailRes.body.data.evidencePreviewUrl).toBe(VALID_PNG);
   });
 });

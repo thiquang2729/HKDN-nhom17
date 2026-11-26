@@ -54,6 +54,7 @@ export async function sweepExpiredPublishedNotices(
         withdrawnAt: now,
         withdrawnByName: 'Hệ thống (tự động hết hạn)',
         withdrawalReason: 'Tự động thu hồi khi đến thời điểm hết hạn đã hẹn.',
+        lockVersion: { increment: 1 },
       },
     });
     if (updated.count > 0) {

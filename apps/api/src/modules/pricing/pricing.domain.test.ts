@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   calculateProratedAmount,
   calculateUtilityCharge,
+  validateMethodTiers,
   validateTierContinuity,
 } from './pricing.domain.js';
 
@@ -62,5 +63,19 @@ describe('pricing.domain', () => {
     expect(calculateProratedAmount(6_000_000, 15, 30)).toBe(3_000_000);
     expect(calculateProratedAmount(5_000_000, 10, 30)).toBe(1_666_667);
     expect(calculateProratedAmount(5_000_000, 31, 30)).toBe(5_000_000);
+  });
+
+  it('rejects single-tier tiered plans and reports duplicate tier positions explicitly (M4)', () => {
+    expect(
+      validateMethodTiers('tiered', [
+        { position: 1, fromQuantity: 0, toQuantity: null, unitPriceVnd: 3500 },
+      ]),
+    ).toContain('tối thiểu 2 bậc');
+
+    const dupMsg = validateTierContinuity([
+      { position: 1, fromQuantity: 0, toQuantity: 50, unitPriceVnd: 2000 },
+      { position: 1, fromQuantity: 50, toQuantity: null, unitPriceVnd: 3000 },
+    ]);
+    expect(dupMsg).toContain('position = 1');
   });
 });

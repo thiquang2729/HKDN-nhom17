@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {
+  AlertCircle,
   Bell,
   Eye,
   HandCoins,
@@ -9,6 +10,7 @@ import {
   Search,
 } from 'lucide-react';
 import { useOutletContext } from 'react-router-dom';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -55,17 +57,12 @@ import { toast } from '@/components/ui/toast';
 import type { AdminOutletContext } from '@/features/admin/components/admin-layout';
 import { InvoiceDetailSheet } from '@/features/admin/components/invoice-detail-sheet';
 import { ManualPaymentDialog } from '@/features/admin/components/manual-payment-dialog';
-import { SampleDataNotice } from '@/features/admin/components/sample-data-notice';
 import { StatusIndicator, type StatusTone } from '@/features/admin/components/status-indicator';
 import {
   TablePagination,
   usePagination,
 } from '@/features/admin/components/table-pagination';
-import { useAdminSampleStore } from '@/features/admin/data/admin-sample-store';
-import {
-  FACILITY_SUMMARY,
-  type InvoiceSampleItem,
-} from '@/features/admin/data/sample-portal-data';
+import type { InvoiceSampleItem } from '@/features/admin/data/sample-portal-data';
 import {
   fetchInvoiceByIdApi,
   mapApiInvoiceToUi,
@@ -84,37 +81,23 @@ import {
 } from '@/features/admin/lib/debts-api';
 import { formatVnd } from '@/features/admin/lib/format';
 import { cn } from '@/lib/utils';
-import { useOptionalPortalSession } from '@/ported/admin/components/auth/PortalSessionGate';
 
 type DebtFilter = 'all' | 'overdue' | 'partially_paid' | 'issued';
 
-const STATUS_PRIORITY: Record<InvoiceSampleItem['status'], number> = {
-  overdue: 0,
-  partially_paid: 1,
-  issued: 2,
-  paid: 3,
-  void: 4,
-};
-
 export function DebtsPage() {
   const { role } = useOutletContext<AdminOutletContext>();
-  const sessionUser = useOptionalPortalSession();
-  const liveMode = Boolean(sessionUser);
-
-  const { invoices: sampleInvoices, totalOutstandingVnd: sampleTotalOutstandingVnd } =
-    useAdminSampleStore();
 
   const [apiDebts, setApiDebts] = React.useState<ApiDebtItem[]>([]);
   const [apiSummary, setApiSummary] = React.useState<ApiDebtSummary | null>(null);
   const [pendingExceptions, setPendingExceptions] = React.useState<ApiPaymentExceptionItem[]>([]);
   const [excessNoteMap, setExcessNoteMap] = React.useState<Record<string, string>>({});
   const [resolvingPaymentId, setResolvingPaymentId] = React.useState<string | null>(null);
-  const [loading, setLoading] = React.useState(liveMode);
+  const [loading, setLoading] = React.useState(true);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
 
   const [filter, setFilter] = React.useState<DebtFilter>('all');
   const [searchQuery, setSearchQuery] = React.useState('');
 
-  const [detailInvoiceId, setDetailInvoiceId] = React.useState<string | null>(null);
   const [liveDetailInvoice, setLiveDetailInvoice] = React.useState<InvoiceSampleItem | null>(null);
   const [paymentInvoiceId, setPaymentInvoiceId] = React.useState<string | null>(null);
 
@@ -128,8 +111,8 @@ export function DebtsPage() {
   const reminderIdempotencyRef = React.useRef<string>('');
 
   const loadLiveDebts = React.useCallback(async () => {
-    if (!liveMode) return;
     setLoading(true);
+    setLoadError(null);
     try {
       const [res, exceptionsRes] = await Promise.all([
         fetchDebtsApi(),
@@ -141,57 +124,36 @@ export function DebtsPage() {
       setApiSummary(res.summary);
       setPendingExceptions(exceptionsRes?.items ?? []);
     } catch (err) {
-      toast.add({
-        type: 'error',
-        title: 'Không tải được dữ liệu công nợ',
-        description:
-          err instanceof Error ? err.message : 'Vui lòng kiểm tra kết nối máy chủ API.',
-      });
+      const message =
+        err instanceof Error ? err.message : 'Vui lòng kiểm tra kết nối máy chủ API.';
+      setLoadError(message);
     } finally {
       setLoading(false);
     }
-  }, [liveMode, role]);
+  }, [role]);
 
   React.useEffect(() => {
     void loadLiveDebts();
   }, [loadLiveDebts]);
 
-  const openLiveInvoiceDetail = React.useCallback(
-    async (invoiceId: string) => {
-      if (!liveMode) {
-        setDetailInvoiceId(invoiceId);
-        return;
-      }
-      setDetailInvoiceId(invoiceId);
-      try {
-        const full = await fetchInvoiceByIdApi(invoiceId);
-        setLiveDetailInvoice(mapApiInvoiceToUi(full));
-      } catch (err) {
-        setDetailInvoiceId(null);
-        setLiveDetailInvoice(null);
-        toast.add({
-          type: 'error',
-          title: 'Không tải được chi tiết hóa đơn gốc',
-          description: err instanceof Error ? err.message : 'Vui lòng thử lại.',
-        });
-      }
-    },
-    [liveMode],
-  );
-
-  const debtItems = React.useMemo(() => {
-    if (liveMode) {
-      return apiDebts.map(mapApiDebtToInvoiceItem);
-    }
-    return sampleInvoices
-      .filter((invoice) => invoice.status !== 'void' && invoice.outstandingVnd > 0)
-      .sort((a, b) => {
-        const priorityDiff = STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status];
-        if (priorityDiff !== 0) return priorityDiff;
-        if (a.overdueDays !== b.overdueDays) return b.overdueDays - a.overdueDays;
-        return b.outstandingVnd - a.outstandingVnd;
+  const openLiveInvoiceDetail = React.useCallback(async (invoiceId: string) => {
+    try {
+      const full = await fetchInvoiceByIdApi(invoiceId);
+      setLiveDetailInvoice(mapApiInvoiceToUi(full));
+    } catch (err) {
+      setLiveDetailInvoice(null);
+      toast.add({
+        type: 'error',
+        title: 'Không tải được chi tiết hóa đơn gốc',
+        description: err instanceof Error ? err.message : 'Vui lòng thử lại.',
       });
-  }, [liveMode, apiDebts, sampleInvoices]);
+    }
+  }, []);
+
+  const debtItems = React.useMemo(
+    () => apiDebts.map(mapApiDebtToInvoiceItem),
+    [apiDebts],
+  );
 
   const apiDebtById = React.useMemo(
     () => new Map(apiDebts.map((item) => [item.invoiceId, item])),
@@ -211,25 +173,10 @@ export function DebtsPage() {
     [debtItems],
   );
 
-  const totalOutstandingVnd = liveMode
-    ? apiSummary?.totalOutstandingVnd ?? 0
-    : sampleTotalOutstandingVnd;
-  const overdueTotalVnd = liveMode
-    ? apiSummary?.totalOverdueVnd ?? 0
-    : overdueItems.reduce((sum, item) => sum + item.outstandingVnd, 0);
-  const partialRemainingVnd = liveMode
-    ? apiSummary?.partialRemainingVnd ?? 0
-    : partialItems.reduce((sum, item) => sum + item.outstandingVnd, 0);
-  const pendingExcessCount = liveMode
-    ? apiSummary?.pendingExcessCount ?? 0
-    : sampleInvoices.reduce(
-        (count, invoice) =>
-          count +
-          invoice.payments.filter(
-            (payment) => payment.excessVnd > 0 && !payment.excessResolved,
-          ).length,
-        0,
-      );
+  const totalOutstandingVnd = apiSummary?.totalOutstandingVnd ?? 0;
+  const overdueTotalVnd = apiSummary?.totalOverdueVnd ?? 0;
+  const partialRemainingVnd = apiSummary?.partialRemainingVnd ?? 0;
+  const pendingExcessCount = apiSummary?.pendingExcessCount ?? 0;
 
   const filteredItems = React.useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -244,11 +191,7 @@ export function DebtsPage() {
     });
   }, [debtItems, filter, searchQuery]);
 
-  const detailInvoice = React.useMemo(() => {
-    if (!detailInvoiceId) return null;
-    if (liveMode) return liveDetailInvoice;
-    return sampleInvoices.find((item) => item.id === detailInvoiceId) ?? null;
-  }, [liveMode, liveDetailInvoice, sampleInvoices, detailInvoiceId]);
+  const detailInvoice = liveDetailInvoice;
 
   const paymentInvoice = React.useMemo(
     () => debtItems.find((item) => item.id === paymentInvoiceId) ?? null,
@@ -297,53 +240,38 @@ export function DebtsPage() {
       return;
     }
 
-    if (liveMode) {
-      setSendingReminder(true);
-      setReminderError(null);
-      try {
-        const res = await sendDebtRemindersApi(
-          reminderTargetInvoice
-            ? {
-                invoiceId: reminderTargetInvoice.id,
-                channel: reminderChannel,
-                reason: trimmed,
-              }
-            : {
-                scope: overdueItems.length > 0 ? 'overdue' : 'all_unpaid',
-                channel: reminderChannel,
-                reason: trimmed,
-              },
-          reminderIdempotencyRef.current,
-        );
-        toast.add({
-          type: 'success',
-          title: 'Đã gửi nhắc nợ',
-          description: reminderTargetInvoice
-            ? `Đã tạo tác vụ nhắc nợ cho ${reminderTargetInvoice.invoiceNumber} (${reminderTargetInvoice.roomCode}).`
-            : `Đã tạo ${res.sentCount} tác vụ gửi nhắc nợ gắn về đúng hóa đơn gốc.`,
-        });
-        setReminderDialogOpen(false);
-        setReminderTargetInvoice(null);
-        void loadLiveDebts();
-      } catch (err) {
-        setReminderError(err instanceof Error ? err.message : 'Không thể gửi nhắc nợ.');
-      } finally {
-        setSendingReminder(false);
-      }
-      return;
+    setSendingReminder(true);
+    setReminderError(null);
+    try {
+      const res = await sendDebtRemindersApi(
+        reminderTargetInvoice
+          ? {
+              invoiceId: reminderTargetInvoice.id,
+              channel: reminderChannel,
+              reason: trimmed,
+            }
+          : {
+              scope: overdueItems.length > 0 ? 'overdue' : 'all_unpaid',
+              channel: reminderChannel,
+              reason: trimmed,
+            },
+        reminderIdempotencyRef.current,
+      );
+      toast.add({
+        type: 'success',
+        title: 'Đã gửi nhắc nợ',
+        description: reminderTargetInvoice
+          ? `Đã tạo tác vụ nhắc nợ cho ${reminderTargetInvoice.invoiceNumber} (${reminderTargetInvoice.roomCode}).`
+          : `Đã tạo ${res.sentCount} tác vụ gửi nhắc nợ gắn về đúng hóa đơn gốc.`,
+      });
+      setReminderDialogOpen(false);
+      setReminderTargetInvoice(null);
+      void loadLiveDebts();
+    } catch (err) {
+      setReminderError(err instanceof Error ? err.message : 'Không thể gửi nhắc nợ.');
+    } finally {
+      setSendingReminder(false);
     }
-
-    const targetLabel = reminderTargetInvoice
-      ? `${reminderTargetInvoice.invoiceNumber} (${reminderTargetInvoice.roomCode} · ${reminderTargetInvoice.primaryPayer})`
-      : `${overdueItems.length > 0 ? overdueItems.length : debtItems.length} hóa đơn đang cần nhắc nợ`;
-
-    toast.add({
-      type: 'success',
-      title: 'Đã gửi nhắc nợ (mẫu)',
-      description: `Đã tạo tác vụ gửi nhắc nợ cho ${targetLabel}: "${trimmed}".`,
-    });
-    setReminderDialogOpen(false);
-    setReminderTargetInvoice(null);
   };
 
   return (
@@ -352,7 +280,6 @@ export function DebtsPage() {
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-foreground">
             Công nợ &amp; theo dõi quá hạn
-            {!liveMode && ` · ${FACILITY_SUMMARY.periodLabel}`}
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Ưu tiên theo dõi hóa đơn quá hạn, đối soát phân bổ thanh toán về đúng hóa đơn gốc và gửi nhắc nợ.
@@ -360,22 +287,20 @@ export function DebtsPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          {liveMode && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              isDisabled={loading}
-              onClick={() => void loadLiveDebts()}
-            >
-              <RefreshCw
-                data-icon="inline-start"
-                aria-hidden="true"
-                className={cn(loading && 'animate-spin')}
-              />
-              Tải lại
-            </Button>
-          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            isDisabled={loading}
+            onClick={() => void loadLiveDebts()}
+          >
+            <RefreshCw
+              data-icon="inline-start"
+              aria-hidden="true"
+              className={cn(loading && 'animate-spin')}
+            />
+            Tải lại
+          </Button>
           <Button
             type="button"
             size="sm"
@@ -390,9 +315,25 @@ export function DebtsPage() {
         </div>
       </div>
 
-      {!liveMode && <SampleDataNotice context="B09 / FR.02.3.1 · Công nợ & nhắc nợ" />}
+      {loadError && (
+        <Alert variant="destructive">
+          <AlertCircle aria-hidden="true" />
+          <AlertTitle>Không tải được dữ liệu công nợ</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+            <span>{loadError}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => void loadLiveDebts()}
+            >
+              Thử lại
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
 
-      {role === 'admin' ? (
+      {(!loadError || apiSummary !== null) && (role === 'admin' ? (
         <div className="grid divide-y divide-border rounded-xl border border-border bg-card sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
           <div className="px-5 py-3.5">
             <div className="text-xs text-muted-foreground">Tổng công nợ tồn đọng</div>
@@ -517,7 +458,7 @@ export function DebtsPage() {
             </div>
           </div>
         </div>
-      )}
+      ))}
 
       <Card className="gap-0 py-0 shadow-none">
         <CardHeader className="gap-4 border-b border-border py-4">
@@ -595,6 +536,21 @@ export function DebtsPage() {
               <Skeleton className="h-10 w-full" />
               <Skeleton className="h-10 w-full" />
             </div>
+          ) : loadError && debtItems.length === 0 ? (
+            <div className="px-5 py-10 text-center">
+              <p className="text-sm font-medium text-destructive">
+                Không thể hiển thị danh sách công nợ do lỗi kết nối API.
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="mt-3"
+                onClick={() => void loadLiveDebts()}
+              >
+                Thử lại
+              </Button>
+            </div>
           ) : filteredItems.length === 0 ? (
             <div className="px-5 py-10 text-center text-sm text-muted-foreground">
               {debtItems.length === 0
@@ -617,7 +573,7 @@ export function DebtsPage() {
                 </TableHeader>
                 <TableBody>
                   {pagedDebtItems.map((item) => {
-                    const apiMeta = liveMode ? apiDebtById.get(item.id) : undefined;
+                    const apiMeta = apiDebtById.get(item.id);
                     const tone: StatusTone =
                       item.status === 'overdue'
                         ? 'overdue'
@@ -787,7 +743,7 @@ export function DebtsPage() {
         </CardContent>
       </Card>
 
-      {liveMode && role === 'admin' && pendingExceptions.length > 0 && (
+      {role === 'admin' && pendingExceptions.length > 0 && (
         <Card className="gap-0 border-[var(--status-attention)]/40 py-0 shadow-none">
           <CardHeader className="border-b border-border px-5 py-4">
             <CardTitle className="text-base">
@@ -882,12 +838,10 @@ export function DebtsPage() {
         open={detailInvoice !== null}
         onOpenChange={(open) => {
           if (!open) {
-            setDetailInvoiceId(null);
             setLiveDetailInvoice(null);
           }
         }}
         role={role}
-        liveMode={liveMode}
         onRequestPayment={(inv) => setPaymentInvoiceId(inv.id)}
         onInvoiceUpdated={(msg) => {
           if (msg) {
@@ -897,9 +851,7 @@ export function DebtsPage() {
               description: msg,
             });
           }
-          if (liveMode) {
-            void loadLiveDebts();
-          }
+          void loadLiveDebts();
         }}
       />
 
@@ -909,16 +861,7 @@ export function DebtsPage() {
         onOpenChange={(open) => {
           if (!open) setPaymentInvoiceId(null);
         }}
-        role={role}
-        liveMode={liveMode}
-        onRecorded={(_updated, msg) =>
-          toast.add({
-            type: 'success',
-            title: 'Đã ghi nhận thanh toán',
-            description: msg,
-          })
-        }
-        onRecordedLive={(msg) => {
+        onRecorded={(msg) => {
           toast.add({
             type: 'success',
             title: 'Đã ghi nhận thanh toán',

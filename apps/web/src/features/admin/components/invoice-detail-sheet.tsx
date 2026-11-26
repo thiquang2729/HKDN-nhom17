@@ -22,10 +22,6 @@ import {
 } from '@/components/ui/table';
 import { toast } from '@/components/ui/toast';
 import { StatusIndicator, type StatusTone } from '@/features/admin/components/status-indicator';
-import {
-  getActorDisplayName,
-  useAdminSampleStore,
-} from '@/features/admin/data/admin-sample-store';
 import type { InvoiceSampleItem } from '@/features/admin/data/sample-portal-data';
 import {
   fetchInvoicePdfPayloadApi,
@@ -41,7 +37,6 @@ interface InvoiceDetailSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   role: AdminPortalRole;
-  liveMode?: boolean;
   onRequestPayment: (invoice: InvoiceSampleItem) => void;
   onInvoiceUpdated?: (message?: string) => void;
 }
@@ -62,11 +57,9 @@ export function InvoiceDetailSheet({
   open,
   onOpenChange,
   role,
-  liveMode = false,
   onRequestPayment,
   onInvoiceUpdated,
 }: InvoiceDetailSheetProps) {
-  const { resolvePaymentExcess } = useAdminSampleStore();
   const [expandedEvidenceLineId, setExpandedEvidenceLineId] = React.useState<
     string | null
   >(null);
@@ -97,7 +90,6 @@ export function InvoiceDetailSheet({
   const statusMeta = STATUS_META[invoice.status];
   const canVoid =
     role === 'admin' &&
-    liveMode &&
     invoice.status !== 'void' &&
     invoice.paidVnd === 0 &&
     invoice.payments.length === 0;
@@ -110,39 +102,18 @@ export function InvoiceDetailSheet({
       return;
     }
 
-    if (liveMode) {
-      setResolvingId(paymentId);
-      try {
-        await resolvePaymentExcessApi(paymentId, note);
-        onInvoiceUpdated?.('Đã xác nhận xử lý khoản tiền thừa.');
-      } catch (err) {
-        setExcessError(err instanceof Error ? err.message : 'Không thể xử lý tiền thừa.');
-      } finally {
-        setResolvingId(null);
-      }
-      return;
-    }
-
-    const result = resolvePaymentExcess({
-      invoiceId: invoice.id,
-      paymentId,
-      resolutionNote: note,
-      actorName: getActorDisplayName(role),
-    });
-    if (!result.ok) {
-      setExcessError(result.error);
+    setResolvingId(paymentId);
+    try {
+      await resolvePaymentExcessApi(paymentId, note);
+      onInvoiceUpdated?.('Đã xác nhận xử lý khoản tiền thừa.');
+    } catch (err) {
+      setExcessError(err instanceof Error ? err.message : 'Không thể xử lý tiền thừa.');
+    } finally {
+      setResolvingId(null);
     }
   };
 
   const handleDownloadPdf = async () => {
-    if (!liveMode) {
-      toast.add({
-        type: 'info',
-        title: 'Chế độ dữ liệu mẫu',
-        description: `Đăng nhập hệ thống để xuất hóa đơn ${invoice.invoiceNumber} từ API.`,
-      });
-      return;
-    }
     setDownloadingPdf(true);
     try {
       const payload = await fetchInvoicePdfPayloadApi(invoice.id);

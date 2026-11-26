@@ -1,5 +1,6 @@
 import {
   AdminTenantResolutionError,
+  fetchWithSessionRefresh,
   resolveAdminTenantId,
 } from './tenant-context';
 
@@ -89,7 +90,7 @@ async function requestStaff<T>(path: string, init: RequestInit = {}): Promise<T>
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(`${API}${path}`, {
+  const response = await fetchWithSessionRefresh(`${API}${path}`, {
     ...init,
     credentials: 'include',
     cache: 'no-store',

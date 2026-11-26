@@ -14,6 +14,7 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react';
+import { useOutletContext } from 'react-router-dom';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -74,11 +75,11 @@ import {
   TablePagination,
   usePagination,
 } from '@/features/admin/components/table-pagination';
-import {
-  FACILITY_SUMMARY,
-  type NoticeResidentDirectoryItem,
-  type NoticeSampleItem,
-  type NoticeStatus,
+import type { AdminOutletContext } from '@/features/admin/components/admin-layout';
+import type {
+  NoticeResidentDirectoryItem,
+  NoticeSampleItem,
+  NoticeStatus,
 } from '@/features/admin/data/sample-portal-data';
 import {
   deleteDraftNoticeApi,
@@ -97,6 +98,7 @@ const NOTICE_STATUS_META: Record<NoticeStatus, { label: string; tone: StatusTone
 };
 
 export function NoticesPage() {
+  const { facilityName } = useOutletContext<AdminOutletContext>();
   const [notices, setNotices] = React.useState<NoticeSampleItem[]>([]);
   const [residentDirectory, setResidentDirectory] = React.useState<
     NoticeResidentDirectoryItem[]
@@ -232,7 +234,7 @@ export function NoticesPage() {
 
   const handlePublish = async (notice: NoticeSampleItem) => {
     try {
-      const published = await publishNoticeApi(notice.id);
+      const published = await publishNoticeApi(notice.id, notice.etag);
       toast.add({
         type: 'success',
         title: 'Đã phát hành thông báo',
@@ -265,7 +267,11 @@ export function NoticesPage() {
 
     setIsWithdrawing(true);
     try {
-      const updated = await withdrawNoticeApi(withdrawTarget.id, trimmed);
+      const updated = await withdrawNoticeApi(
+        withdrawTarget.id,
+        trimmed,
+        withdrawTarget.etag,
+      );
       toast.add({
         type: 'info',
         title: 'Đã thu hồi thông báo',
@@ -287,10 +293,11 @@ export function NoticesPage() {
   const handleConfirmDeleteDraft = async () => {
     if (!deleteTarget || isDeleting) return;
     const targetId = deleteTarget.id;
+    const targetEtag = deleteTarget.etag;
     const title = deleteTarget.title;
     setIsDeleting(true);
     try {
-      await deleteDraftNoticeApi(targetId);
+      await deleteDraftNoticeApi(targetId, targetEtag);
       if (detailNoticeId === targetId) {
         setDetailNoticeId(null);
       }
@@ -318,7 +325,7 @@ export function NoticesPage() {
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-foreground">
-            Thông báo &amp; bảng tin · {FACILITY_SUMMARY.name}
+            Thông báo &amp; bảng tin{facilityName ? ` · ${facilityName}` : ''}
           </h2>
           <p className="mt-0.5 text-sm text-muted-foreground">
             Soạn, phát hành và theo dõi lượt đọc bảng tin cư dân.

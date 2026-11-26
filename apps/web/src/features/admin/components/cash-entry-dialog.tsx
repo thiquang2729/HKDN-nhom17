@@ -25,10 +25,6 @@ import {
   EvidenceUploadField,
   type EvidenceAttachmentValue,
 } from '@/features/admin/components/evidence-upload-field';
-import {
-  getActorDisplayName,
-  useAdminSampleStore,
-} from '@/features/admin/data/admin-sample-store';
 import { createCashLedgerEntryApi } from '@/features/admin/lib/cash-ledger-api';
 import {
   formatVnd,
@@ -39,9 +35,7 @@ import {
 interface CashEntryDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  liveMode?: boolean | undefined;
   onSaved?: (message: string) => void;
-  onSavedLive?: (message: string) => void;
 }
 
 const INCOME_CATEGORIES = [
@@ -60,11 +54,8 @@ const EXPENSE_CATEGORIES = [
 export function CashEntryDialog({
   open,
   onOpenChange,
-  liveMode = false,
   onSaved,
-  onSavedLive,
 }: CashEntryDialogProps) {
-  const { recordCashEntry } = useAdminSampleStore();
 
   const [direction, setDirection] = React.useState<'income' | 'expense'>('expense');
   const [category, setCategory] = React.useState<string>(EXPENSE_CATEGORIES[0]);
@@ -122,69 +113,44 @@ export function CashEntryDialog({
       return;
     }
 
-    if (liveMode) {
-      setSubmitting(true);
-      try {
-        const parsedDate = occurredAt ? new Date(occurredAt) : new Date();
-        const isoOccurredAt = Number.isNaN(parsedDate.getTime())
-          ? new Date().toISOString()
-          : parsedDate.toISOString();
-        const fallbackCode = `${direction === 'income' ? 'PT_QUY' : 'PC_QUY'}_${String(Date.now()).slice(-6)}`;
-        const isAllowedDataUrl =
-          evidence?.previewUrl &&
-          /^data:(image\/(jpeg|png|webp)|application\/pdf);base64,/.test(evidence.previewUrl);
+    setSubmitting(true);
+    try {
+      const parsedDate = occurredAt ? new Date(occurredAt) : new Date();
+      const isoOccurredAt = Number.isNaN(parsedDate.getTime())
+        ? new Date().toISOString()
+        : parsedDate.toISOString();
+      const fallbackCode = `${direction === 'income' ? 'PT_QUY' : 'PC_QUY'}_${String(Date.now()).slice(-6)}`;
+      const isAllowedDataUrl =
+        evidence?.previewUrl &&
+        /^data:(image\/(jpeg|png|webp)|application\/pdf);base64,/.test(evidence.previewUrl);
 
-        await createCashLedgerEntryApi(
-          {
-            direction,
-            category,
-            description: trimmedNote.slice(0, 255),
-            detail: category,
-            amountVnd: amountNumber,
-            occurredAt: isoOccurredAt,
-            channelLabel: direction === 'income' ? 'Thu ngoài hóa đơn' : 'Chi vận hành',
-            evidenceCode: evidence?.evidenceCode?.trim() || fallbackCode,
-            ...(evidence?.fileName ? { evidenceFileName: evidence.fileName } : {}),
-            ...(isAllowedDataUrl ? { evidenceDataUrl: evidence.previewUrl } : {}),
-          },
-          idempotencyKeyRef.current,
-        );
+      await createCashLedgerEntryApi(
+        {
+          direction,
+          category,
+          description: trimmedNote.slice(0, 255),
+          detail: category,
+          amountVnd: amountNumber,
+          occurredAt: isoOccurredAt,
+          channelLabel: direction === 'income' ? 'Thu ngoài hóa đơn' : 'Chi vận hành',
+          evidenceCode: evidence?.evidenceCode?.trim() || fallbackCode,
+          ...(evidence?.fileName ? { evidenceFileName: evidence.fileName } : {}),
+          ...(isAllowedDataUrl ? { evidenceDataUrl: evidence.previewUrl } : {}),
+        },
+        idempotencyKeyRef.current,
+      );
 
-        onSavedLive?.(
-          `Đã ghi nhận bút toán ${direction === 'income' ? 'thu' : 'chi'} ${formatVnd(amountNumber)} vào sổ quỹ.`,
-        );
-        onOpenChange(false);
-      } catch (err) {
-        setFormError(
-          err instanceof Error ? err.message : 'Không thể ghi nhận bút toán sổ quỹ.',
-        );
-      } finally {
-        setSubmitting(false);
-      }
-      return;
+      onSaved?.(
+        `Đã ghi nhận bút toán ${direction === 'income' ? 'thu' : 'chi'} ${formatVnd(amountNumber)} vào sổ quỹ.`,
+      );
+      onOpenChange(false);
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Không thể ghi nhận bút toán sổ quỹ.',
+      );
+    } finally {
+      setSubmitting(false);
     }
-
-    const result = recordCashEntry({
-      direction,
-      category,
-      amountVnd: amountNumber,
-      occurredAt,
-      note: trimmedNote,
-      evidenceCode: evidence?.evidenceCode,
-      evidenceFileName: evidence?.fileName,
-      evidencePreviewUrl: evidence?.previewUrl,
-      actorName: getActorDisplayName('admin'),
-    });
-
-    if (!result.ok) {
-      setFormError(result.error);
-      return;
-    }
-
-    onSaved?.(
-      `Đã ghi nhận bút toán ${direction === 'income' ? 'thu' : 'chi'} ${formatVnd(result.data.amountVnd)} vào sổ quỹ.`,
-    );
-    onOpenChange(false);
   };
 
   return (

@@ -8,7 +8,7 @@ import type {
   NoticeSampleItem,
   NoticeStatus,
 } from '@/features/admin/data/sample-portal-data';
-import { resolveAdminTenantId } from './tenant-context';
+import { fetchWithSessionRefresh, resolveAdminTenantId } from './tenant-context';
 
 const API = '/api/v1';
 
@@ -33,6 +33,7 @@ export interface ApiNoticeRevision {
 
 export interface ApiNoticeItem {
   id: string;
+  etag?: string | undefined;
   title: string;
   body: string;
   importance: string;
@@ -162,6 +163,7 @@ export function mapApiNoticeToSampleItem(item: ApiNoticeItem): NoticeSampleItem 
 
   return {
     id: item.id,
+    ...(item.etag ? { etag: item.etag } : {}),
     title: item.title,
     body: item.body,
     importance: normalizeImportance(item.importance),
@@ -202,7 +204,7 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(`${API}${path}`, {
+  const response = await fetchWithSessionRefresh(`${API}${path}`, {
     ...init,
     headers,
     credentials: 'include',
@@ -247,17 +249,20 @@ export async function createNoticeApi(
 export async function reviseNoticeApi(
   id: string,
   payload: ReviseNoticeApiPayload,
+  etag?: string,
 ): Promise<NoticeSampleItem> {
   const res = await apiRequest<{ data: ApiNoticeItem }>(`/me/notices/${id}`, {
     method: 'PATCH',
+    ...(etag ? { headers: { 'If-Match': etag } } : {}),
     body: JSON.stringify(payload),
   });
   return mapApiNoticeToSampleItem(res.data);
 }
 
-export async function publishNoticeApi(id: string): Promise<NoticeSampleItem> {
+export async function publishNoticeApi(id: string, etag?: string): Promise<NoticeSampleItem> {
   const res = await apiRequest<{ data: ApiNoticeItem }>(`/me/notices/${id}/publish`, {
     method: 'POST',
+    ...(etag ? { headers: { 'If-Match': etag } } : {}),
     body: JSON.stringify({}),
   });
   return mapApiNoticeToSampleItem(res.data);
@@ -266,16 +271,19 @@ export async function publishNoticeApi(id: string): Promise<NoticeSampleItem> {
 export async function withdrawNoticeApi(
   id: string,
   reason: string,
+  etag?: string,
 ): Promise<NoticeSampleItem> {
   const res = await apiRequest<{ data: ApiNoticeItem }>(`/me/notices/${id}/withdraw`, {
     method: 'POST',
+    ...(etag ? { headers: { 'If-Match': etag } } : {}),
     body: JSON.stringify({ reason }),
   });
   return mapApiNoticeToSampleItem(res.data);
 }
 
-export async function deleteDraftNoticeApi(id: string): Promise<void> {
+export async function deleteDraftNoticeApi(id: string, etag?: string): Promise<void> {
   await apiRequest<{ data: { id: string; deleted: boolean } }>(`/me/notices/${id}`, {
     method: 'DELETE',
+    ...(etag ? { headers: { 'If-Match': etag } } : {}),
   });
 }

@@ -3,6 +3,7 @@ import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { ZodError } from 'zod';
 import { Problem, fail, permissions, type PortalContextHelpers } from '../../portal/context.js';
+import { sweepExpiredPublishedNotices } from '../outbox/outbox.worker.js';
 import { createCommunicationsRouter } from './communications.routes.js';
 
 const TENANT_ID = '11111111-1111-4111-8111-111111111111';
@@ -21,6 +22,8 @@ interface NoticeRowMock {
   targetFilter: string | null;
   status: string;
   revision: number;
+  lockVersion: number;
+  recipientSnapshotted: boolean;
   publishedById: string;
   publishedByName: string;
   createdAt: Date;
@@ -59,7 +62,15 @@ function createCommunicationsTestHarness() {
   ];
 
   const notices: NoticeRowMock[] = [];
-  const noticeRecipients: { id: string; noticeId: string; residentId: string }[] = [];
+  const noticeRecipients: {
+    id: string;
+    noticeId: string;
+    residentId: string;
+    userId?: string | null;
+    residentName?: string | null;
+    roomCode?: string | null;
+    floor?: number | null;
+  }[] = [];
   const noticeAttachments: {
     id: string;
     noticeId: string;
@@ -82,7 +93,13 @@ function createCommunicationsTestHarness() {
     actorName: string;
     occurredAt: Date;
   }[] = [];
-  const noticeReads: { id: string; noticeId: string; userId: string; readAt: Date }[] = [];
+  const noticeReads: {
+    id: string;
+    noticeId: string;
+    userId: string;
+    readAt: Date;
+    readRevision: number;
+  }[] = [];
   const outboxJobs: { id: string; tenantId: string; jobType: string; idempotencyKey: string }[] = [];
   const auditLogs: { action: string; targetId: string }[] = [];
 
@@ -90,10 +107,16 @@ function createCommunicationsTestHarness() {
     ...n,
     reads: noticeReads
       .filter((r) => r.noticeId === n.id && (!readUserFilter || r.userId === readUserFilter))
-      .map((r) => ({ userId: r.userId, readAt: r.readAt })),
+      .map((r) => ({ userId: r.userId, readAt: r.readAt, readRevision: r.readRevision })),
     recipients: noticeRecipients
       .filter((r) => r.noticeId === n.id)
-      .map((r) => ({ residentId: r.residentId })),
+      .map((r) => ({
+        residentId: r.residentId,
+        userId: r.userId ?? null,
+        residentName: r.residentName ?? null,
+        roomCode: r.roomCode ?? null,
+        floor: r.floor ?? null,
+      })),
     attachments: noticeAttachments
       .filter((a) => a.noticeId === n.id)
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()),
@@ -169,6 +192,8 @@ function createCommunicationsTestHarness() {
           targetFilter: (data.targetFilter as string | null) ?? null,
           status: String(data.status ?? 'draft'),
           revision: Number(data.revision ?? 1),
+          lockVersion: Number(data.lockVersion ?? 1),
+          recipientSnapshotted: Boolean(data.recipientSnapshotted ?? false),
           publishedById: String(data.publishedById),
           publishedByName: String(data.publishedByName),
           createdAt: now,
@@ -183,10 +208,22 @@ function createCommunicationsTestHarness() {
         };
         notices.push(row);
 
-        const recCreate = (data.recipients as { create?: { residentId: string }[] } | undefined)?.create;
+        const recCreate = (
+          data.recipients as
+            | {
+                create?: {
+                  residentId: string;
+                  userId?: string | null;
+                  residentName?: string | null;
+                  roomCode?: string | null;
+                  floor?: number | null;
+                }[];
+              }
+            | undefined
+        )?.create;
         if (recCreate) {
           for (const rec of recCreate) {
-            noticeRecipients.push({ id: nextUuid(), noticeId: id, residentId: rec.residentId });
+            noticeRecipients.push({ id: nextUuid(), noticeId: id, ...rec });
           }
         }
         const attCreate = (
@@ -253,6 +290,12 @@ function createCommunicationsTestHarness() {
         if (data.targetFilter !== undefined) row.targetFilter = data.targetFilter as string | null;
         if (data.status !== undefined) row.status = String(data.status);
         if (data.revision !== undefined) row.revision = Number(data.revision);
+        const lockOp = data.lockVersion as { increment?: number } | number | undefined;
+        if (typeof lockOp === 'number') row.lockVersion = lockOp;
+        else if (lockOp?.increment) row.lockVersion += lockOp.increment;
+        if (data.recipientSnapshotted !== undefined) {
+          row.recipientSnapshotted = Boolean(data.recipientSnapshotted);
+        }
         if (data.publishedAt !== undefined) row.publishedAt = data.publishedAt as Date | null;
         if (data.visibleFrom !== undefined) row.visibleFrom = data.visibleFrom as Date | null;
         if (data.expiresAt !== undefined) row.expiresAt = data.expiresAt as Date | null;
@@ -291,6 +334,30 @@ function createCommunicationsTestHarness() {
         const idx = notices.findIndex((n) => n.id === where.id);
         if (idx >= 0) notices.splice(idx, 1);
       },
+      updateMany: async ({
+        where,
+        data,
+      }: {
+        where: { id: string; status?: string };
+        data: Record<string, unknown>;
+      }) => {
+        const row = notices.find(
+          (n) => n.id === where.id && (!where.status || n.status === where.status),
+        );
+        if (!row) return { count: 0 };
+        if (data.status !== undefined) row.status = String(data.status);
+        if (data.withdrawnAt !== undefined) row.withdrawnAt = data.withdrawnAt as Date | null;
+        if (data.withdrawnByName !== undefined) {
+          row.withdrawnByName = data.withdrawnByName as string | null;
+        }
+        if (data.withdrawalReason !== undefined) {
+          row.withdrawalReason = data.withdrawalReason as string | null;
+        }
+        const lockOp = data.lockVersion as { increment?: number } | undefined;
+        if (lockOp?.increment) row.lockVersion += lockOp.increment;
+        row.updatedAt = new Date();
+        return { count: 1 };
+      },
     },
     noticeRecipient: {
       deleteMany: async ({ where }: { where: { noticeId: string } }) => {
@@ -303,7 +370,14 @@ function createCommunicationsTestHarness() {
       createMany: async ({
         data,
       }: {
-        data: { noticeId: string; residentId: string }[];
+        data: {
+          noticeId: string;
+          residentId: string;
+          userId?: string | null;
+          residentName?: string | null;
+          roomCode?: string | null;
+          floor?: number | null;
+        }[];
       }) => {
         for (const item of data) {
           noticeRecipients.push({ id: nextUuid(), ...item });
@@ -346,9 +420,31 @@ function createCommunicationsTestHarness() {
             r.noticeId === where.noticeId_userId.noticeId &&
             r.userId === where.noticeId_userId.userId,
         ) ?? null,
-      create: async ({ data }: { data: { noticeId: string; userId: string } }) => {
-        const row = { id: nextUuid(), noticeId: data.noticeId, userId: data.userId, readAt: new Date() };
+      create: async ({
+        data,
+      }: {
+        data: { noticeId: string; userId: string; readAt?: Date; readRevision?: number };
+      }) => {
+        const row = {
+          id: nextUuid(),
+          noticeId: data.noticeId,
+          userId: data.userId,
+          readAt: data.readAt ?? new Date(),
+          readRevision: data.readRevision ?? 1,
+        };
         noticeReads.push(row);
+        return row;
+      },
+      update: async ({
+        where,
+        data,
+      }: {
+        where: { id: string };
+        data: { readAt?: Date; readRevision?: number };
+      }) => {
+        const row = noticeReads.find((r) => r.id === where.id)!;
+        if (data.readAt !== undefined) row.readAt = data.readAt;
+        if (data.readRevision !== undefined) row.readRevision = data.readRevision;
         return row;
       },
     },
@@ -429,7 +525,7 @@ function createCommunicationsTestHarness() {
   };
   app.use(errorHandler);
 
-  return { app, notices, outboxJobs, auditLogs };
+  return { app, dbMock, residents, notices, outboxJobs, auditLogs };
 }
 
 describe('communications.routes (FR.06.1.1 + FR.06.2.1)', () => {
@@ -650,8 +746,8 @@ describe('communications.routes (FR.06.1.1 + FR.06.2.1)', () => {
     expect(adminList.body.residentDirectory).toHaveLength(2);
   });
 
-  it('hides future-scheduled notices from residents and auto-withdraws expired notices', async () => {
-    const { app, notices, auditLogs } = createCommunicationsTestHarness();
+  it('hides future-scheduled notices from residents, keeps GET idempotent, and auto-withdraws via background worker (M10)', async () => {
+    const { app, dbMock, notices, auditLogs } = createCommunicationsTestHarness();
 
     const futureStart = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString();
     const futureEnd = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString();
@@ -692,7 +788,7 @@ describe('communications.routes (FR.06.1.1 + FR.06.2.1)', () => {
     expect(feedBefore.status).toBe(200);
     expect(feedBefore.body.data).toHaveLength(0);
 
-    // Simulate time passing past expiresAt -> auto-withdraw triggers on read
+    // Simulate time passing past expiresAt -> GET shows effective 'withdrawn' without mutating DB or writing duplicate audit events
     const row = notices.find((n) => n.id === scheduled.body.data.id);
     if (row) {
       row.visibleFrom = new Date(Date.now() - 48 * 60 * 60 * 1000);
@@ -702,14 +798,22 @@ describe('communications.routes (FR.06.1.1 + FR.06.2.1)', () => {
     const adminAfter = await request(app)
       .get('/api/v1/me/notices')
       .set('X-Test-Role', 'landlord');
+    await request(app).get('/api/v1/me/notices').set('X-Test-Role', 'manager');
     expect(adminAfter.status).toBe(200);
     const expiredNotice = adminAfter.body.data.find(
       (n: { id: string }) => n.id === scheduled.body.data.id,
     );
     expect(expiredNotice.status).toBe('withdrawn');
-    expect(expiredNotice.withdrawnByName).toBe('Hệ thống (tự động)');
+    expect(expiredNotice.withdrawnByName).toBe('Hệ thống (tự động hết hạn)');
     expect(expiredNotice.withdrawalReason).toContain('Tự động thu hồi');
-    expect(auditLogs.some((a) => a.action === 'notices.auto_withdrawn')).toBe(true);
+    expect(auditLogs.filter((a) => a.action === 'notices.auto_withdrawn')).toHaveLength(0);
+
+    // Worker sweep transitions DB state atomically & writes notices.auto_withdrawn exactly once
+    const firstSweep = await sweepExpiredPublishedNotices(dbMock as never, new Date(), TENANT_ID);
+    const secondSweep = await sweepExpiredPublishedNotices(dbMock as never, new Date(), TENANT_ID);
+    expect(firstSweep).toBe(1);
+    expect(secondSweep).toBe(0);
+    expect(auditLogs.filter((a) => a.action === 'notices.auto_withdrawn')).toHaveLength(1);
   });
 
   it('rejects malicious or external attachment dataUrl while accepting valid PDF/image base64 up to 5 MB (C9)', async () => {
@@ -777,5 +881,119 @@ describe('communications.routes (FR.06.1.1 + FR.06.2.1)', () => {
     expect(validPdfRes.body.data.attachments[0].dataUrl).toBe(
       'data:application/pdf;base64,JVBERi0xLjQK',
     );
+  });
+
+  it('enforces ETag/If-Match (M3), blocks moved-out residents, resets read status on new revision, and freezes recipient snapshot (M11)', async () => {
+    const { app, residents } = createCommunicationsTestHarness();
+
+    // Add a moved-out resident without an active room contract
+    const USER_FORMER = '33333333-3333-4333-8333-333333333399';
+    residents.push({
+      id: '22222222-2222-4222-8222-222222222299',
+      tenantId: TENANT_ID,
+      userId: USER_FORMER,
+      status: 'active',
+      user: { displayName: 'Cư dân Đã Trả Phòng' },
+      contracts: [],
+    });
+
+    // 1. Publish notice to all_residents -> snapshot captures only the 2 currently residing tenants
+    const pubRes = await request(app)
+      .post('/api/v1/me/notices')
+      .set('X-Test-Role', 'landlord')
+      .send({
+        title: 'Bảo trì thang máy định kỳ',
+        body: 'Thang máy tạm ngưng từ 09:00 đến 11:00 thứ Năm.',
+        importance: 'normal',
+        targetScope: 'all_residents',
+        publishImmediately: true,
+      });
+    expect(pubRes.status).toBe(201);
+    const noticeId = pubRes.body.data.id as string;
+    const v1Etag = pubRes.headers.etag as string;
+    expect(v1Etag).toMatch(/^W\/"ntc-/);
+    expect(pubRes.body.data.recipients).toHaveLength(2);
+
+    // 2. Former resident without room CANNOT see or mark read all_residents notice
+    const formerFeed = await request(app)
+      .get('/api/v1/me/resident/notices')
+      .set('X-Test-Role', 'resident')
+      .set('X-Test-User-Id', USER_FORMER);
+    expect(formerFeed.status).toBe(200);
+    expect(formerFeed.body.data).toHaveLength(0);
+
+    const formerRead = await request(app)
+      .post(`/api/v1/me/resident/notices/${noticeId}/read`)
+      .set('X-Test-Role', 'resident')
+      .set('X-Test-User-Id', USER_FORMER);
+    expect(formerRead.status).toBe(404);
+
+    // 3. Resident 1 reads v1 -> readCount = 1, unreadCount = 0
+    const readV1 = await request(app)
+      .post(`/api/v1/me/resident/notices/${noticeId}/read`)
+      .set('X-Test-Role', 'resident')
+      .set('X-Test-User-Id', USER_RES_1);
+    expect(readV1.status).toBe(200);
+    expect(readV1.body.data.readRevision).toBe(1);
+
+    // 4. Stale If-Match rejected with 412 (M3)
+    const stalePatch = await request(app)
+      .patch(`/api/v1/me/notices/${noticeId}`)
+      .set('X-Test-Role', 'landlord')
+      .set('If-Match', 'W/"ntc-stale"')
+      .send({
+        body: 'Đổi lịch sang 14:00 đến 16:00 thứ Năm.',
+        changeNote: 'Đổi giờ bảo trì.',
+      });
+    expect(stalePatch.status).toBe(412);
+
+    // 5. Revising notice to v2 with valid If-Match resets read status for v2 (M11)
+    const reviseV2 = await request(app)
+      .patch(`/api/v1/me/notices/${noticeId}`)
+      .set('X-Test-Role', 'landlord')
+      .set('If-Match', v1Etag)
+      .send({
+        body: 'Đổi lịch sang 14:00 đến 16:00 thứ Năm.',
+        changeNote: 'Đổi giờ bảo trì.',
+      });
+    expect(reviseV2.status).toBe(200);
+    expect(reviseV2.body.data.revision).toBe(2);
+    expect(reviseV2.body.data.readCount).toBe(0);
+
+    const res1FeedAfterV2 = await request(app)
+      .get('/api/v1/me/resident/notices')
+      .set('X-Test-Role', 'resident')
+      .set('X-Test-User-Id', USER_RES_1);
+    expect(res1FeedAfterV2.body.unreadCount).toBe(1);
+    expect(res1FeedAfterV2.body.data[0].readAt).toBeNull();
+
+    // Resident 1 reads v2 -> readRevision advances to 2
+    const readV2 = await request(app)
+      .post(`/api/v1/me/resident/notices/${noticeId}/read`)
+      .set('X-Test-Role', 'resident')
+      .set('X-Test-User-Id', USER_RES_1);
+    expect(readV2.status).toBe(200);
+    expect(readV2.body.data.readRevision).toBe(2);
+
+    // 6. Simulate Resident 2 moving out AND a brand-new Resident 3 moving in later -> historical snapshot stays at 2 recipients!
+    residents[1]!.contracts = [];
+    residents.push({
+      id: '22222222-2222-4222-8222-222222222233',
+      tenantId: TENANT_ID,
+      userId: '33333333-3333-4333-8333-333333333333',
+      status: 'active',
+      user: { displayName: 'Lê Hoàng Nam' },
+      contracts: [{ room: { code: 'P301', floor: 3 } }],
+    });
+
+    const adminDetail = await request(app)
+      .get(`/api/v1/me/notices/${noticeId}`)
+      .set('X-Test-Role', 'landlord');
+    expect(adminDetail.status).toBe(200);
+    expect(adminDetail.body.data.recipients).toHaveLength(2);
+    expect(adminDetail.body.data.readCount).toBe(1);
+    expect(
+      adminDetail.body.data.recipients.map((r: { roomCode: string }) => r.roomCode),
+    ).toEqual(['P101', 'P201']);
   });
 });

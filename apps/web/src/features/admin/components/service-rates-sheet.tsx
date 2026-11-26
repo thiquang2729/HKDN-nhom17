@@ -160,11 +160,16 @@ export function ServiceRatesSheet({
     setIsSaving(true);
     try {
       if (editingRate) {
-        await updateServiceRateApi(service.id, editingRate.id, {
-          validFrom,
-          validTo,
-          amountVnd: parsedAmount,
-        });
+        await updateServiceRateApi(
+          service.id,
+          editingRate.id,
+          {
+            validFrom,
+            validTo,
+            amountVnd: parsedAmount,
+          },
+          editingRate.etag,
+        );
         toast.add({
           type: 'success',
           title: 'Đã cập nhật mức giá dịch vụ',
@@ -198,7 +203,7 @@ export function ServiceRatesSheet({
     if (rate.usedOnIssuedInvoice || !canManage || deletingId) return;
     setDeletingId(rate.id);
     try {
-      await deleteServiceRateApi(service.id, rate.id);
+      await deleteServiceRateApi(service.id, rate.id, rate.etag);
       toast.add({
         type: 'info',
         title: 'Đã xóa mức giá dịch vụ',

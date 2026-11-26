@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
 import {
@@ -35,9 +36,43 @@ import {
   type ApiPricingMethod,
   type ApiTariffPlan,
   type ApiUtilityKind,
+  type TariffTierPayload,
   createTariffPlanApi,
   updateTariffPlanApi,
 } from '@/features/admin/lib/settings-api';
+
+interface InlineTierRow {
+  key: string;
+  fromQuantity: string;
+  toQuantity: string;
+  unitPriceVnd: string;
+}
+
+function buildDefaultTieredRows(utility: ApiUtilityKind): InlineTierRow[] {
+  if (utility === 'electricity') {
+    return [
+      { key: 't-1', fromQuantity: '0', toQuantity: '50', unitPriceVnd: '2500' },
+      { key: 't-2', fromQuantity: '50', toQuantity: '', unitPriceVnd: '3500' },
+    ];
+  }
+  return [
+    { key: 't-1', fromQuantity: '0', toQuantity: '10', unitPriceVnd: '18000' },
+    { key: 't-2', fromQuantity: '10', toQuantity: '', unitPriceVnd: '25000' },
+  ];
+}
+
+function planToTieredRows(plan: ApiTariffPlan): InlineTierRow[] {
+  const sorted = [...plan.tiers].sort((a, b) => a.position - b.position);
+  if (sorted.length < 2) {
+    return buildDefaultTieredRows(plan.utility);
+  }
+  return sorted.map((t, idx) => ({
+    key: t.id || `t-${idx + 1}`,
+    fromQuantity: String(t.fromQuantity),
+    toQuantity: t.toQuantity === null ? '' : String(t.toQuantity),
+    unitPriceVnd: String(t.unitPriceVnd),
+  }));
+}
 
 export interface TariffPlanDialogProps {
   open: boolean;
@@ -62,6 +97,9 @@ export function TariffPlanDialog({
   const [validFrom, setValidFrom] = React.useState(getCurrentIsoDate());
   const [validTo, setValidTo] = React.useState<string | null>(null);
   const [fixedPriceText, setFixedPriceText] = React.useState('3500');
+  const [tierRows, setTierRows] = React.useState<InlineTierRow[]>(() =>
+    buildDefaultTieredRows('electricity'),
+  );
   const [formError, setFormError] = React.useState<string | null>(null);
   const [isSaving, setIsSaving] = React.useState(false);
 
@@ -78,8 +116,11 @@ export function TariffPlanDialog({
       setFixedPriceText(
         editingPlan.pricingMethod === 'fixed' && editingPlan.tiers[0]
           ? String(editingPlan.tiers[0].unitPriceVnd)
-          : '',
+          : editingPlan.utility === 'electricity'
+            ? '3500'
+            : '22000',
       );
+      setTierRows(planToTieredRows(editingPlan));
       return;
     }
 
@@ -101,6 +142,7 @@ export function TariffPlanDialog({
         presetVersionFromPlan.tiers[0]?.unitPriceVnd ??
         (presetVersionFromPlan.utility === 'electricity' ? 3500 : 22000);
       setFixedPriceText(String(basePrice));
+      setTierRows(planToTieredRows(presetVersionFromPlan));
       return;
     }
 
@@ -110,6 +152,7 @@ export function TariffPlanDialog({
     setValidFrom(getCurrentIsoDate());
     setValidTo(null);
     setFixedPriceText('3500');
+    setTierRows(buildDefaultTieredRows('electricity'));
   }, [open, editingPlan, presetVersionFromPlan]);
 
   const parsedFixedPrice = Number(fixedPriceText.replace(/[.,\s]/g, ''));
@@ -119,6 +162,99 @@ export function TariffPlanDialog({
     hasFixedPrice && validFixedPrice ? formatVndInWords(parsedFixedPrice) : '';
 
   const unitLabel = utility === 'electricity' ? 'kWh' : 'm³';
+
+  const handleTierRowChange = (
+    index: number,
+    field: 'fromQuantity' | 'toQuantity' | 'unitPriceVnd',
+    value: string,
+  ) => {
+    setTierRows((current) => {
+      const next = current.map((row, idx) =>
+        idx === index ? { ...row, [field]: value } : row,
+      );
+      if (field === 'toQuantity' && index + 1 < next.length) {
+        next[index + 1] = { ...next[index + 1]!, fromQuantity: value };
+      }
+      return next;
+    });
+  };
+
+  const handleAddTierRow = () => {
+    setTierRows((current) => {
+      const last = current[current.length - 1];
+      const step = utility === 'electricity' ? 50 : 10;
+      const nextFrom = last?.toQuantity.trim()
+        ? last.toQuantity.trim()
+        : String((Number(last?.fromQuantity) || 0) + step);
+      const closedPrev = current.map((row, idx) =>
+        idx === current.length - 1 && !row.toQuantity.trim()
+          ? { ...row, toQuantity: nextFrom }
+          : row,
+      );
+      return [
+        ...closedPrev,
+        {
+          key: `t-${Date.now()}-${closedPrev.length + 1}`,
+          fromQuantity: nextFrom,
+          toQuantity: '',
+          unitPriceVnd: last?.unitPriceVnd ?? '0',
+        },
+      ];
+    });
+  };
+
+  const handleRemoveTierRow = (index: number) => {
+    setTierRows((current) => {
+      if (current.length <= 2) return current;
+      const filtered = current.filter((_, idx) => idx !== index);
+      return filtered.map((row, idx) => {
+        if (idx === 0) return { ...row, fromQuantity: '0' };
+        if (idx === filtered.length - 1) {
+          return {
+            ...row,
+            fromQuantity: filtered[idx - 1]?.toQuantity ?? row.fromQuantity,
+            toQuantity: '',
+          };
+        }
+        return { ...row, fromQuantity: filtered[idx - 1]?.toQuantity ?? row.fromQuantity };
+      });
+    });
+  };
+
+  const parseTieredPayload = (): { ok: true; tiers: TariffTierPayload[] } | { ok: false; error: string } => {
+    if (tierRows.length < 2) {
+      return { ok: false, error: 'Biểu giá bậc thang cần tối thiểu 2 bậc lũy tiến.' };
+    }
+    const tiers: TariffTierPayload[] = [];
+    for (let i = 0; i < tierRows.length; i++) {
+      const row = tierRows[i]!;
+      const isLast = i === tierRows.length - 1;
+      const fromQty = Number(row.fromQuantity);
+      const toRaw = row.toQuantity.trim();
+      const toQty = isLast ? (toRaw === '' ? null : Number(toRaw)) : Number(toRaw);
+      const unitPrice = Number(row.unitPriceVnd.replace(/[.,\s]/g, ''));
+
+      if (!Number.isFinite(fromQty) || fromQty < 0) {
+        return { ok: false, error: `Bậc ${i + 1}: ngưỡng bắt đầu không hợp lệ.` };
+      }
+      if (!isLast && (toRaw === '' || !Number.isFinite(toQty!) || toQty! <= fromQty)) {
+        return { ok: false, error: `Bậc ${i + 1}: ngưỡng trên phải lớn hơn ${fromQty}.` };
+      }
+      if (isLast && toQty !== null) {
+        return { ok: false, error: `Bậc cuối (${i + 1}) phải để trống ngưỡng trên (áp dụng đến ∞).` };
+      }
+      if (!Number.isSafeInteger(unitPrice) || unitPrice < 0) {
+        return { ok: false, error: `Bậc ${i + 1}: đơn giá phải là số nguyên không âm.` };
+      }
+      tiers.push({
+        position: i + 1,
+        fromQuantity: fromQty,
+        toQuantity: toQty,
+        unitPriceVnd: unitPrice,
+      });
+    }
+    return { ok: true, tiers };
+  };
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -141,77 +277,50 @@ export function TariffPlanDialog({
       return;
     }
 
-    if (pricingMethod === 'fixed' && (!hasFixedPrice || !validFixedPrice)) {
-      setFormError('Đơn giá cố định phải là số nguyên không âm.');
-      return;
+    let tiersPayload: TariffTierPayload[];
+    if (pricingMethod === 'fixed') {
+      if (!hasFixedPrice || !validFixedPrice) {
+        setFormError('Đơn giá cố định phải là số nguyên không âm.');
+        return;
+      }
+      tiersPayload = [
+        {
+          position: 1,
+          fromQuantity: 0,
+          toQuantity: null,
+          unitPriceVnd: parsedFixedPrice,
+        },
+      ];
+    } else {
+      const parsed = parseTieredPayload();
+      if (!parsed.ok) {
+        setFormError(parsed.error);
+        return;
+      }
+      tiersPayload = parsed.tiers;
     }
 
     setIsSaving(true);
     try {
       if (isEditMode && editingPlan) {
-        const tiersPayload =
-          pricingMethod === 'fixed'
-            ? [
-                {
-                  position: 1,
-                  fromQuantity: 0,
-                  toQuantity: null,
-                  unitPriceVnd: parsedFixedPrice,
-                },
-              ]
-            : editingPlan.tiers.length > 0
-              ? editingPlan.tiers.map((t, index) => ({
-                  position: index + 1,
-                  fromQuantity: t.fromQuantity,
-                  toQuantity: t.toQuantity,
-                  unitPriceVnd: t.unitPriceVnd,
-                }))
-              : [
-                  {
-                    position: 1,
-                    fromQuantity: 0,
-                    toQuantity: null,
-                    unitPriceVnd: utility === 'electricity' ? 3500 : 20000,
-                  },
-                ];
-
-        const updated = await updateTariffPlanApi(editingPlan.id, {
-          name: trimmedName,
-          pricingMethod,
-          validFrom,
-          validTo,
-          tiers: tiersPayload,
-        });
+        const payload = editingPlan.usedOnIssuedInvoice
+          ? { validTo }
+          : {
+              name: trimmedName,
+              pricingMethod,
+              validFrom,
+              validTo,
+              tiers: tiersPayload,
+            };
+        const updated = await updateTariffPlanApi(
+          editingPlan.id,
+          payload,
+          editingPlan.etag,
+        );
         onSaved?.(updated, `Đã cập nhật biểu giá "${updated.name}".`, false);
         onOpenChange(false);
         return;
       }
-
-      const initialTiers =
-        pricingMethod === 'fixed'
-          ? [
-              {
-                position: 1,
-                fromQuantity: 0,
-                toQuantity: null,
-                unitPriceVnd: parsedFixedPrice,
-              },
-            ]
-          : presetVersionFromPlan && presetVersionFromPlan.tiers.length > 0
-            ? presetVersionFromPlan.tiers.map((t, index) => ({
-                position: index + 1,
-                fromQuantity: t.fromQuantity,
-                toQuantity: t.toQuantity,
-                unitPriceVnd: t.unitPriceVnd,
-              }))
-            : [
-                {
-                  position: 1,
-                  fromQuantity: 0,
-                  toQuantity: null,
-                  unitPriceVnd: utility === 'electricity' ? 3500 : 20000,
-                },
-              ];
 
       const created = await createTariffPlanApi({
         utility,
@@ -219,14 +328,10 @@ export function TariffPlanDialog({
         pricingMethod,
         validFrom,
         validTo,
-        tiers: initialTiers,
+        tiers: tiersPayload,
       });
 
-      onSaved?.(
-        created,
-        `Đã tạo biểu giá "${created.name}".`,
-        created.pricingMethod === 'tiered',
-      );
+      onSaved?.(created, `Đã tạo biểu giá "${created.name}".`, false);
       onOpenChange(false);
     } catch (error) {
       setFormError(
@@ -237,6 +342,8 @@ export function TariffPlanDialog({
     }
   };
 
+  const lockedImmutableFields = Boolean(editingPlan?.usedOnIssuedInvoice);
+
   return (
     <Dialog
       open={open}
@@ -244,7 +351,7 @@ export function TariffPlanDialog({
         if (!nextOpen && isSaving) return;
         onOpenChange(nextOpen);
       }}
-      className="max-w-lg"
+      className="max-w-xl"
     >
       <DialogHeader>
         <DialogTitle>
@@ -271,8 +378,9 @@ export function TariffPlanDialog({
                   onValueChange={(value) => {
                     const nextUtility = value as ApiUtilityKind;
                     setUtility(nextUtility);
-                    if (!isEditMode && pricingMethod === 'fixed') {
+                    if (!isEditMode) {
                       setFixedPriceText(nextUtility === 'electricity' ? '3500' : '22000');
+                      setTierRows(buildDefaultTieredRows(nextUtility));
                     }
                   }}
                 >
@@ -290,6 +398,7 @@ export function TariffPlanDialog({
                 <FieldLabel htmlFor="tariff-method">Phương thức tính</FieldLabel>
                 <Select
                   value={pricingMethod}
+                  disabled={lockedImmutableFields}
                   onValueChange={(value) => setPricingMethod(value as ApiPricingMethod)}
                 >
                   <SelectTrigger id="tariff-method" className="w-full">
@@ -308,6 +417,7 @@ export function TariffPlanDialog({
               <Input
                 id="tariff-name"
                 value={name}
+                disabled={lockedImmutableFields}
                 onChange={(event) => setName(event.target.value)}
                 placeholder={
                   utility === 'electricity'
@@ -325,6 +435,7 @@ export function TariffPlanDialog({
                 <DatePicker
                   id="tariff-valid-from"
                   value={validFrom}
+                  disabled={lockedImmutableFields}
                   onChange={(next) => setValidFrom(next ?? '')}
                   placeholder="Chọn ngày bắt đầu"
                 />
@@ -342,7 +453,7 @@ export function TariffPlanDialog({
               </Field>
             </div>
 
-            {pricingMethod === 'fixed' && (
+            {pricingMethod === 'fixed' ? (
               <Field>
                 <FieldLabel htmlFor="tariff-fixed-price">
                   Đơn giá cố định (VNĐ / {unitLabel})
@@ -351,6 +462,7 @@ export function TariffPlanDialog({
                   id="tariff-fixed-price"
                   inputMode="numeric"
                   value={fixedPriceText}
+                  disabled={lockedImmutableFields}
                   onChange={(event) => setFixedPriceText(event.target.value)}
                   placeholder="3500"
                   required
@@ -362,6 +474,81 @@ export function TariffPlanDialog({
                   </FieldDescription>
                 )}
               </Field>
+            ) : (
+              <div className="space-y-2 rounded-lg border border-border p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-foreground">
+                    Cấu hình bậc thang ({unitLabel})
+                  </span>
+                  {!lockedImmutableFields && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={handleAddTierRow}
+                    >
+                      <Plus data-icon="inline-start" aria-hidden="true" />
+                      Thêm bậc
+                    </Button>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  {tierRows.map((row, idx) => {
+                    const isLast = idx === tierRows.length - 1;
+                    return (
+                      <div
+                        key={row.key}
+                        className="grid grid-cols-12 items-center gap-2 text-xs"
+                      >
+                        <span className="col-span-2 font-medium text-muted-foreground tabular-nums">
+                          Bậc {idx + 1}
+                        </span>
+                        <Input
+                          aria-label={`Bậc ${idx + 1} từ sản lượng`}
+                          value={row.fromQuantity}
+                          disabled
+                          className="col-span-3 h-8 tabular-nums"
+                        />
+                        <Input
+                          aria-label={`Bậc ${idx + 1} đến sản lượng`}
+                          value={row.toQuantity}
+                          disabled={lockedImmutableFields || isLast}
+                          placeholder={isLast ? '∞' : 'Đến'}
+                          onChange={(e) =>
+                            handleTierRowChange(idx, 'toQuantity', e.target.value)
+                          }
+                          className="col-span-3 h-8 tabular-nums"
+                        />
+                        <Input
+                          aria-label={`Bậc ${idx + 1} đơn giá VNĐ`}
+                          inputMode="numeric"
+                          value={row.unitPriceVnd}
+                          disabled={lockedImmutableFields}
+                          placeholder="Đơn giá"
+                          onChange={(e) =>
+                            handleTierRowChange(idx, 'unitPriceVnd', e.target.value)
+                          }
+                          className="col-span-3 h-8 tabular-nums"
+                        />
+                        <div className="col-span-1 flex justify-end">
+                          {!lockedImmutableFields && tierRows.length > 2 && (
+                            <Button
+                              type="button"
+                              size="icon-xs"
+                              variant="ghost"
+                              aria-label={`Xóa bậc ${idx + 1}`}
+                              onClick={() => handleRemoveTierRow(idx)}
+                            >
+                              <Trash2 />
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </FieldGroup>
         </FieldSet>
@@ -379,11 +566,7 @@ export function TariffPlanDialog({
           </Button>
           <Button type="submit" isDisabled={isSaving}>
             {isSaving && <Spinner data-icon="inline-start" aria-hidden="true" />}
-            {isEditMode
-              ? 'Lưu thay đổi'
-              : pricingMethod === 'tiered'
-                ? 'Tạo & cấu hình bậc thang'
-                : 'Tạo biểu giá'}
+            {isEditMode ? 'Lưu thay đổi' : 'Tạo biểu giá'}
           </Button>
         </DialogFooter>
       </form>

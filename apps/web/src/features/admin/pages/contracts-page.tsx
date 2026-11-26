@@ -3,7 +3,7 @@ import { CalendarDays, FileText, Plus, Printer, RefreshCw, Search, Settings2, X 
 import { useOutletContext } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { StatusIndicator, type StatusTone } from '@/features/admin/components/status-indicator';
-import { resolveAdminTenantId } from '@/features/admin/lib/tenant-context';
+import { fetchWithSessionRefresh, resolveAdminTenantId } from '@/features/admin/lib/tenant-context';
 import { TableSkeleton } from '@/ported/components/page-skeleton';
 import { useToast } from '@/ported/components/toast-provider';
 import { RoomRentalContractPreview, type RentalContractRoom } from '@/ported/admin/components/room-rental-contract';
@@ -139,7 +139,7 @@ export function ContractsPage() {
 
   const request = React.useCallback(async (path: string, init: RequestInit = {}) => {
     const tenantId = await resolveAdminTenantId();
-    const response = await fetch(`${API}${path}`, {
+    const response = await fetchWithSessionRefresh(`${API}${path}`, {
       ...init,
       credentials: 'include',
       cache: 'no-store',

@@ -1,5 +1,6 @@
 import {
   AdminTenantResolutionError,
+  fetchWithSessionRefresh,
   resolveAdminTenantId,
 } from './tenant-context';
 
@@ -49,6 +50,7 @@ export interface ApiTariffTier {
 
 export interface ApiTariffPlan {
   id: string;
+  etag?: string | undefined;
   utility: ApiUtilityKind;
   name: string;
   pricingMethod: ApiPricingMethod;
@@ -61,6 +63,8 @@ export interface ApiTariffPlan {
 
 export interface ApiServiceRate {
   id: string;
+  etag?: string | undefined;
+  version?: number | undefined;
   serviceId: string;
   validFrom: string;
   validTo: string | null;
@@ -70,6 +74,8 @@ export interface ApiServiceRate {
 
 export interface ApiServiceItem {
   id: string;
+  etag?: string | undefined;
+  version?: number | undefined;
   code: string;
   name: string;
   billingBasis: ApiServiceBillingBasis;
@@ -106,7 +112,7 @@ async function requestSettings<T>(path: string, init: RequestInit = {}): Promise
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(`${API}${path}`, {
+  const response = await fetchWithSessionRefresh(`${API}${path}`, {
     ...init,
     credentials: 'include',
     cache: 'no-store',
@@ -259,22 +265,28 @@ export async function updateTariffPlanApi(
     validTo?: string | null;
     tiers?: TariffTierPayload[];
   },
+  etag?: string,
 ): Promise<ApiTariffPlan> {
   const res = await requestSettings<{ data: ApiTariffPlan }>(
     `/me/pricing/tariffs/${planId}`,
     {
       method: 'PATCH',
+      ...(etag ? { headers: { 'If-Match': etag } } : {}),
       body: JSON.stringify(payload),
     },
   );
   return res.data;
 }
 
-export async function deleteTariffPlanApi(planId: string): Promise<{ id: string }> {
+export async function deleteTariffPlanApi(
+  planId: string,
+  etag?: string,
+): Promise<{ id: string }> {
   const res = await requestSettings<{ data: { id: string } }>(
     `/me/pricing/tariffs/${planId}`,
     {
       method: 'DELETE',
+      ...(etag ? { headers: { 'If-Match': etag } } : {}),
     },
   );
   return res.data;
@@ -315,22 +327,28 @@ export async function updateServiceApi(
     billingBasis?: ApiServiceBillingBasis;
     active?: boolean;
   },
+  etag?: string,
 ): Promise<ApiServiceItem> {
   const res = await requestSettings<{ data: ApiServiceItem }>(
     `/me/pricing/services/${serviceId}`,
     {
       method: 'PATCH',
+      ...(etag ? { headers: { 'If-Match': etag } } : {}),
       body: JSON.stringify(payload),
     },
   );
   return res.data;
 }
 
-export async function deleteServiceApi(serviceId: string): Promise<{ id: string }> {
+export async function deleteServiceApi(
+  serviceId: string,
+  etag?: string,
+): Promise<{ id: string }> {
   const res = await requestSettings<{ data: { id: string } }>(
     `/me/pricing/services/${serviceId}`,
     {
       method: 'DELETE',
+      ...(etag ? { headers: { 'If-Match': etag } } : {}),
     },
   );
   return res.data;
@@ -365,11 +383,13 @@ export async function updateServiceRateApi(
     validTo?: string | null;
     amountVnd?: number;
   },
+  etag?: string,
 ): Promise<ApiServiceRate> {
   const res = await requestSettings<{ data: ApiServiceRate }>(
     `/me/pricing/services/${serviceId}/rates/${rateId}`,
     {
       method: 'PATCH',
+      ...(etag ? { headers: { 'If-Match': etag } } : {}),
       body: JSON.stringify(payload),
     },
   );
@@ -379,11 +399,13 @@ export async function updateServiceRateApi(
 export async function deleteServiceRateApi(
   serviceId: string,
   rateId: string,
+  etag?: string,
 ): Promise<{ id: string }> {
   const res = await requestSettings<{ data: { id: string } }>(
     `/me/pricing/services/${serviceId}/rates/${rateId}`,
     {
       method: 'DELETE',
+      ...(etag ? { headers: { 'If-Match': etag } } : {}),
     },
   );
   return res.data;

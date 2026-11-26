@@ -1,4 +1,4 @@
-import { resolveAdminTenantId } from './tenant-context';
+import { fetchWithSessionRefresh, resolveAdminTenantId } from './tenant-context';
 
 const API = '/api/v1';
 
@@ -43,6 +43,7 @@ export interface ApiMeterReadingOptions {
 
 export interface ApiMeterReadingItem {
   id: string;
+  etag?: string | undefined;
   roomId: string;
   roomCode: string;
   utility: 'electricity' | 'water';
@@ -62,6 +63,7 @@ export interface ApiMeterReadingItem {
   evidenceCode: string;
   evidenceFileName: string | null;
   evidencePreviewUrl: string | null;
+  hasEvidenceImage?: boolean | undefined;
   lockedForBilling: boolean;
   actorId: string;
   actorName: string;
@@ -133,7 +135,7 @@ async function resolveTenantId(): Promise<string> {
 
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const tenantId = await resolveTenantId();
-  const response = await fetch(`${API}${path}`, {
+  const response = await fetchWithSessionRefresh(`${API}${path}`, {
     ...init,
     credentials: 'include',
     cache: 'no-store',
@@ -157,13 +159,40 @@ export async function fetchMeterReadings(params?: {
   locked?: 'true' | 'false' | undefined;
   utility?: 'electricity' | 'water' | undefined;
   search?: string | undefined;
+  page?: number | undefined;
+  pageSize?: number | undefined;
 }): Promise<ApiMeterReadingItem[]> {
   const query = new URLSearchParams();
   if (params?.locked) query.set('locked', params.locked);
   if (params?.utility) query.set('utility', params.utility);
   if (params?.search?.trim()) query.set('search', params.search.trim());
+  if (params?.page) query.set('page', String(params.page));
+  if (params?.pageSize) query.set('pageSize', String(params.pageSize));
   const suffix = query.toString() ? `?${query.toString()}` : '';
   return apiRequest<ApiMeterReadingItem[]>(`/me/meter-readings${suffix}`);
+}
+
+export async function fetchMeterReadingByIdApi(id: string): Promise<ApiMeterReadingItem> {
+  const tenantId = await resolveTenantId();
+  const response = await fetchWithSessionRefresh(`${API}/me/meter-readings/${id}`, {
+    credentials: 'include',
+    cache: 'no-store',
+    headers: {
+      'X-Tenant-Id': tenantId,
+    },
+  });
+  const body = (await response.json().catch(() => null)) as {
+    detail?: string;
+    data?: ApiMeterReadingItem;
+  } | null;
+  if (!response.ok || !body?.data) {
+    throw new Error(body?.detail || 'Không tải được chi tiết chỉ số điện nước.');
+  }
+  const etag = response.headers.get('ETag') ?? body.data.etag;
+  return {
+    ...body.data,
+    ...(etag ? { etag } : {}),
+  };
 }
 
 export async function fetchMeterReadingOptions(): Promise<ApiMeterReadingOptions> {
@@ -203,9 +232,11 @@ export async function createMeterReadingApi(
 export async function updateMeterReadingApi(
   id: string,
   payload: UpdateMeterReadingPayload,
+  etag?: string,
 ): Promise<ApiMeterReadingItem> {
   return apiRequest<ApiMeterReadingItem>(`/me/meter-readings/${id}`, {
     method: 'PATCH',
+    ...(etag ? { headers: { 'If-Match': etag } } : {}),
     body: JSON.stringify(payload),
   });
 }

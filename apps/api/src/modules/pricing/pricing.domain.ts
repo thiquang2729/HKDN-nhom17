@@ -51,6 +51,28 @@ export function hasEffectiveDateOverlap(
   return a.validFrom <= bEnd && b.validFrom <= aEnd;
 }
 
+export function buildTariffPlanEtag(id: string, version: number): string {
+  return `W/"tp-${id}-v${version}"`;
+}
+
+export function buildServiceItemEtag(id: string, version: number): string {
+  return `W/"svc-${id}-v${version}"`;
+}
+
+export function buildServiceRateEtag(id: string, version: number): string {
+  return `W/"sr-${id}-v${version}"`;
+}
+
+export function matchesIfMatchEtag(
+  expectedEtag: string,
+  ifMatchHeader?: string | null,
+): boolean {
+  if (!ifMatchHeader) return true;
+  const trimmed = ifMatchHeader.trim();
+  if (!trimmed || trimmed === '*') return false;
+  return trimmed === expectedEtag;
+}
+
 export function validateMethodTiers(
   pricingMethod: 'fixed' | 'tiered',
   tiers: PricingTierInput[],
@@ -68,11 +90,21 @@ export function validateMethodTiers(
     }
     return null;
   }
+  if (tiers.length < 2) {
+    return 'Biểu giá bậc thang lũy tiến cần tối thiểu 2 bậc (nếu chỉ có 1 mức giá, hãy chọn phương thức Giá cố định).';
+  }
   return validateTierContinuity(tiers);
 }
 
 export function validateTierContinuity(tiers: PricingTierInput[]): string | null {
   if (tiers.length === 0) return 'Biểu giá phải có ít nhất một bậc.';
+  const seenPositions = new Set<number>();
+  for (const tier of tiers) {
+    if (seenPositions.has(tier.position)) {
+      return `Thứ tự bậc thang (position = ${tier.position}) bị trùng lặp.`;
+    }
+    seenPositions.add(tier.position);
+  }
   const sorted = [...tiers].sort((a, b) => a.position - b.position);
   if (sorted[0]!.fromQuantity !== 0) {
     return 'Bậc đầu tiên phải bắt đầu từ 0.';

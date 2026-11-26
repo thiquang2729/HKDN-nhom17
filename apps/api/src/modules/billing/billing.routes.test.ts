@@ -851,5 +851,20 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
     expect(pdfRes.headers['content-type']).toContain('application/pdf');
     const pdfBuffer = pdfRes.body as Buffer;
     expect(pdfBuffer.subarray(0, 8).toString('latin1')).toBe('%PDF-1.4');
+    // M6: GET /me/invoices strips base64 evidencePreviewUrl while GET /me/invoices/:id returns full evidencePreviewUrl
+    const listRes = await request(app)
+      .get('/api/v1/me/invoices?page=1&pageSize=10')
+      .set('x-test-role', 'landlord');
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.data[0].lines[1].meterEvidence.evidenceCode).toBe('IMG_P101_E');
+    expect(listRes.body.data[0].lines[1].meterEvidence.evidencePreviewUrl).toBeNull();
+
+    const detailRes = await request(app)
+      .get(`/api/v1/me/invoices/${inv.id}`)
+      .set('x-test-role', 'landlord');
+    expect(detailRes.status).toBe(200);
+    expect(detailRes.body.data.lines[1].meterEvidence.evidencePreviewUrl).toBe(
+      'data:image/png;base64,AA==',
+    );
   });
 });

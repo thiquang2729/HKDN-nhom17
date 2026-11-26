@@ -82,3 +82,29 @@ export const updateMeterReadingSchema = z
       .max(500),
   })
   .strict();
+
+const optionalQueryUuid = z.preprocess(
+  (v) => (v === '' || v === null ? undefined : v),
+  uuid.optional(),
+);
+
+export const listMeterReadingsQuerySchema = z.object({
+  roomId: optionalQueryUuid,
+  billingPeriodId: optionalQueryUuid,
+  contractId: optionalQueryUuid,
+  utility: z.preprocess(
+    (v) => (v === '' || v === null ? undefined : v),
+    z.enum(['electricity', 'water']).optional(),
+  ),
+  purpose: z.preprocess(
+    (v) => (v === '' || v === null ? undefined : v),
+    z.enum(['period_close', 'move_out']).optional(),
+  ),
+  locked: z.preprocess(
+    (v) => (v === '' || v === null ? undefined : v),
+    z.enum(['true', 'false']).optional(),
+  ),
+  search: z.string().trim().max(120).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(100),
+});

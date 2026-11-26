@@ -183,7 +183,7 @@ export function TariffTiersSheet({
 
     setIsSaving(true);
     try {
-      const updated = await updateTariffPlanApi(plan.id, { tiers: payload });
+      const updated = await updateTariffPlanApi(plan.id, { tiers: payload }, plan.etag);
       toast.add({
         type: 'success',
         title: 'Đã lưu bậc đơn giá',
