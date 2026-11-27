@@ -314,9 +314,6 @@ export function InvoicesPage() {
           <h2 className="text-xl font-semibold tracking-tight text-foreground">
             Hóa đơn &amp; thu phí{facilityName ? ` · ${facilityName}` : ''}
           </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Kiểm tra dữ liệu để phát hành lô hóa đơn bất biến và ghi nhận thu tiền thủ công có chứng từ.
-          </p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -377,9 +374,6 @@ export function InvoicesPage() {
                   />
                 )}
               </div>
-              <CardDescription className="tabular-nums">
-                Tỷ lệ thực thu đạt {selectedRatePercent}% trên tổng phát hành.
-              </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-1 flex-col justify-between gap-4 pt-0">
               {loading ? (
@@ -426,9 +420,6 @@ export function InvoicesPage() {
                   />
                 )}
               </div>
-              <CardDescription className="tabular-nums">
-                Tổng hợp nghĩa vụ phát hành và số tiền đã thực thu theo từng kỳ.
-              </CardDescription>
             </CardHeader>
             <CardContent className="pt-0">
               {loading ? (
@@ -476,9 +467,6 @@ export function InvoicesPage() {
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
           <div>
             <CardTitle className="text-base">Danh sách hóa đơn theo phòng</CardTitle>
-            <CardDescription>
-              Nợ cũ chỉ hiển thị để tham khảo và vẫn được phân bổ thanh toán về đúng hóa đơn gốc.
-            </CardDescription>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

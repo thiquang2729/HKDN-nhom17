@@ -281,9 +281,6 @@ export function DebtsPage() {
           <h2 className="text-xl font-semibold tracking-tight text-foreground">
             Công nợ &amp; theo dõi quá hạn
           </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Ưu tiên theo dõi hóa đơn quá hạn, đối soát phân bổ thanh toán về đúng hóa đơn gốc và gửi nhắc nợ.
-          </p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -465,9 +462,6 @@ export function DebtsPage() {
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <CardTitle className="text-base">Danh sách hóa đơn còn phải thu</CardTitle>
-              <CardDescription>
-                Hóa đơn quá hạn được ưu tiên lên đầu. Mọi khoản thu đều gạch nợ trực tiếp về hóa đơn gốc.
-              </CardDescription>
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">

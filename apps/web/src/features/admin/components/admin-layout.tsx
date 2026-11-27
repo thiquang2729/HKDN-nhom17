@@ -67,23 +67,19 @@ export function AdminLayout() {
 
       <SidebarInset className="min-w-0 bg-background">
         <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border bg-card px-4">
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-full min-w-0 items-center gap-2.5">
             <SidebarTrigger
               className="-ml-1 text-foreground hover:bg-accent hover:text-accent-foreground"
               aria-label="Đóng hoặc mở thanh điều hướng"
               title="Đóng hoặc mở thanh điều hướng (Ctrl+B)"
             />
-            <Separator orientation="vertical" className="h-4" />
-            <div className="flex min-w-0 items-baseline gap-2">
-              <h1 className="truncate text-sm font-semibold text-foreground">
-                {activeItem ? activeItem.label : 'Cổng quản trị'}
-              </h1>
-              {activeItem && (
-                <span className="hidden text-xs text-muted-foreground sm:inline">
-                  {activeItem.screenCode}
-                </span>
-              )}
-            </div>
+            <Separator
+              orientation="vertical"
+              className="data-[orientation=vertical]:h-4"
+            />
+            <h1 className="truncate text-sm leading-none font-semibold text-foreground">
+              {activeItem ? activeItem.label : 'Cổng quản trị'}
+            </h1>
           </div>
         </header>
 

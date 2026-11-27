@@ -263,9 +263,6 @@ export function CashLedgerPage() {
           <h2 className="text-xl font-semibold tracking-tight text-foreground">
             Sổ quỹ thu chi{facilityName ? ` · ${facilityName}` : ''}
           </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Ghi nhận thu/chi thủ công kèm chứng từ đối soát (append-only, chỉ dành cho Admin).
-          </p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -435,9 +432,6 @@ export function CashLedgerPage() {
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
           <div>
             <CardTitle className="text-base">Sổ Quỹ Thu - Chi Vận Hành</CardTitle>
-            <CardDescription>
-              Dữ liệu append-only; điều chỉnh sai sót bằng bút toán bù trừ.
-            </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="relative w-full sm:w-56">

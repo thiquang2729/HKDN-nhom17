@@ -282,9 +282,6 @@ export function MeterReadingsPage() {
           <h2 className="text-xl font-semibold tracking-tight text-foreground">
             Chỉ số điện nước thủ công{facilityName ? ` · ${facilityName}` : ''}
           </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Nhập tay chỉ số điện/nước kèm ảnh đồng hồ bắt buộc (FR.01.3.1).
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-5">
@@ -388,9 +385,6 @@ export function MeterReadingsPage() {
         <Card className="shadow-none">
           <CardHeader className="border-b border-border pb-4">
             <CardTitle className="text-base">Sản lượng tiêu thụ toàn tòa theo kỳ</CardTitle>
-            <CardDescription>
-              Biến động điện (kWh) và nước (m³) tổng hợp từ các kỳ chốt chỉ số thủ công.
-            </CardDescription>
           </CardHeader>
           <CardContent className="pt-0">
             {loading ? (
@@ -410,9 +404,6 @@ export function MeterReadingsPage() {
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
           <div>
             <CardTitle className="text-base">Danh sách chỉ số nhập tay</CardTitle>
-            <CardDescription>
-              Chỉ số chưa lên hóa đơn được phép điều chỉnh kèm audit note; đã chốt sẽ bất biến.
-            </CardDescription>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

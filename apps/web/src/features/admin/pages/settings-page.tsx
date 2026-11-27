@@ -100,11 +100,6 @@ function formatSampleSchedulePreview(
   ) {
     return null;
   }
-  const previewDate = new Date(Date.UTC(2026, 10, closeDay + dueDays));
-  const dueDayStr = String(previewDate.getUTCDate()).padStart(2, '0');
-  const dueMonthStr = String(previewDate.getUTCMonth() + 1).padStart(2, '0');
-  const closeDayStr = String(closeDay).padStart(2, '0');
-  return `Ví dụ kỳ T11: chốt ${closeDayStr}/11 → hạn nộp ${dueDayStr}/${dueMonthStr}`;
 }
 
 export function SettingsPage() {
