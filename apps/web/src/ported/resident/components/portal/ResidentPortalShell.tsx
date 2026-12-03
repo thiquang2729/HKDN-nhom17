@@ -5,6 +5,7 @@ import { usePathname } from '@/ported/compat/navigation';
 import { Home, Bell, MessageCircle, User } from 'lucide-react';
 import { usePortalSession } from '@/ported/resident/components/auth/PortalSessionGate';
 import { profileSettingsUrl } from '@/ported/resident/lib/portal-auth';
+import RoomChatWidget from '@/ported/RoomChatWidget';
 
 export function ResidentPortalShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -27,7 +28,7 @@ export function ResidentPortalShell({ children }: { children: React.ReactNode })
       </Link>
       <div className="flex items-center gap-1 shrink-0">
         <span className="w-9 h-9 flex items-center justify-center text-muted rounded-sm" title="Thông báo"><Bell className="w-4 h-4" /></span>
-        <Link href="/tai-khoan?portal=resident" aria-label="Mở tài khoản cư dân" title="Tài khoản" className="w-9 h-9 flex items-center justify-center text-muted rounded-sm hover:bg-slate-50 hover:text-navy"><MessageCircle className="w-4 h-4" /></Link>
+        <button type="button" onClick={() => window.dispatchEvent(new Event('hkdn:open-room-chat'))} aria-label="Chat với chủ nhà" title="Chat với chủ nhà" className="w-9 h-9 flex items-center justify-center text-muted rounded-sm hover:bg-slate-50 hover:text-navy"><MessageCircle className="w-4 h-4" /></button>
         <Link href={profileUrl} aria-label="Mở hồ sơ cá nhân" className="rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-navy">
           {user.avatarUrl ? <img src={user.avatarUrl} alt="" className="w-7 h-7 rounded-full object-cover" />
             : <div className="w-7 h-7 rounded-full bg-navy flex items-center justify-center text-white" title="Tài khoản cá nhân"><User className="w-4 h-4" /></div>}
@@ -48,5 +49,6 @@ export function ResidentPortalShell({ children }: { children: React.ReactNode })
           : <Link key={label} href={href} className={className}>{content}</Link>;
       })}
     </nav>
-  </div>;
+              <RoomChatWidget resident initialTenantId={user?.memberships?.[0]?.tenantId ?? ''} />
+</div>;
 }

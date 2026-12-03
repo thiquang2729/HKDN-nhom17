@@ -109,6 +109,25 @@ model Resident {
   @@unique([tenantId,nationalIdHash])
   @@unique([id,tenantId])
 }
+model RoomReservation {
+  id         String   @id @default(uuid()) @db.Char(36)
+  tenantId   String   @db.Char(36)
+  roomId     String   @db.Char(36)
+  fullName   String   @db.VarChar(120)
+  phone      String   @db.VarChar(20)
+  amountVnd  Decimal  @db.Decimal(18, 0)
+  receivedAt DateTime @default(now()) @db.DateTime(3)
+  expiresAt  DateTime @db.DateTime(3)
+  status     String   @default("active") @db.VarChar(20)
+  residentId String?  @db.Char(36)
+  contractId String?  @db.Char(36)
+  createdAt  DateTime @default(now()) @db.DateTime(3)
+  updatedAt  DateTime @updatedAt @db.DateTime(3)
+
+  @@index([tenantId, status, expiresAt])
+  @@index([roomId, status, expiresAt])
+}
+
 model Contract {
   id String @id @default(uuid()) @db.Char(36)
   tenantId String @db.Char(36)
@@ -639,4 +658,21 @@ model FileObject {
   @@index([tenantId, purpose, createdAt])
   @@index([uploadedById, createdAt])
   @@index([status])
+}
+
+
+model RoomChatMessage {
+  id           String   @id @default(uuid()) @db.Char(36)
+  tenantId     String   @db.Char(36)
+  roomId       String   @db.Char(36)
+  senderUserId String   @db.Char(36)
+  text         String?  @db.Text
+  mediaKind    String?  @db.VarChar(16)
+  fileId       String?  @db.Char(36)
+  fileName     String?  @db.VarChar(255)
+  mimeType     String?  @db.VarChar(100)
+  createdAt    DateTime @default(now())
+
+  @@index([tenantId, roomId, createdAt])
+  @@index([senderUserId, createdAt])
 }
