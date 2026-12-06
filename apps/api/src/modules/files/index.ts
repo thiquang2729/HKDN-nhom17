@@ -1,6 +1,7 @@
 import type { FileObject } from '@prisma/client';
 import {
   getDefaultObjectStorage,
+  storageForKey,
   type ObjectStorageAdapter,
 } from '../../infrastructure/storage/r2-storage.js';
 import { fail, type Tx } from '../../portal/context.js';
@@ -54,7 +55,8 @@ export async function signFileUrl(
   if (!file || file.status !== 'available' || !file.objectKey) {
     return null;
   }
-  return storage.getPresignedGetUrl(file.objectKey);
+  if(storage.provider==='local'&&!file.objectKey.startsWith('local/'))return null;
+  return storageForKey(file.objectKey,storage).getPresignedGetUrl(file.objectKey);
 }
 
 export async function signFileUrlMap(
@@ -63,13 +65,13 @@ export async function signFileUrlMap(
 ): Promise<Map<string, string>> {
   const unique = new Map<string, Pick<FileObject, 'id' | 'objectKey' | 'status'>>();
   for (const f of files) {
-    if (f && f.status === 'available' && f.objectKey && !unique.has(f.id)) {
+    if (f && f.status === 'available' && f.objectKey && !unique.has(f.id) && (storage.provider!=='local'||f.objectKey.startsWith('local/'))) {
       unique.set(f.id, f);
     }
   }
   const entries = await Promise.all(
     Array.from(unique.values()).map(async (f) => {
-      const url = await storage.getPresignedGetUrl(f.objectKey);
+      const url = await storageForKey(f.objectKey,storage).getPresignedGetUrl(f.objectKey);
       return [f.id, url] as const;
     }),
   );

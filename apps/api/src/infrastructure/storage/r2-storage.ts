@@ -5,7 +5,9 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { mkdir, writeFile, readFile, unlink } from 'node:fs/promises';
+import path from 'node:path';
 import { fail } from '../../portal/context.js';
 
 export interface PutObjectInput {
@@ -16,7 +18,7 @@ export interface PutObjectInput {
 }
 
 export interface ObjectStorageAdapter {
-  readonly provider: 'r2' | 'memory';
+  readonly provider: 'r2' | 'memory' | 'local';
   readonly bucket: string;
   readonly presignedTtlSeconds: number;
   putObject(input: PutObjectInput): Promise<void>;
@@ -44,7 +46,8 @@ export function resolveR2Config(
     env.R2_ENDPOINT?.trim() ||
     (accountId ? `https://${accountId}.r2.cloudflarestorage.com` : '');
 
-  if (!accessKeyId || !secretAccessKey || !bucket || !endpoint) {
+  const placeholder = [accountId, accessKeyId, secretAccessKey].some(value => /example|your[_-]|replace|changeme|placeholder|dummy|[<>]/i.test(value));
+  if (!accessKeyId || !secretAccessKey || !bucket || !endpoint || placeholder) {
     return null;
   }
 
@@ -152,6 +155,42 @@ export class InMemoryObjectStorageAdapter implements ObjectStorageAdapter {
   }
 }
 
+// Development-only durable files; capability URLs are signed and expire, like R2.
+export class LocalObjectStorageAdapter implements ObjectStorageAdapter {
+  readonly provider = 'local' as const;
+  readonly bucket = 'hkdn-local';
+  readonly presignedTtlSeconds = 900;
+  private readonly secret = randomBytes(32);
+  constructor(private readonly root = path.resolve(process.env.HKDN_LOCAL_STORAGE_DIR || '.local/uploads')) {}
+  private filePath(key:string):string {
+    if(!/^local\/hkdn\/[a-zA-Z0-9_/-]+\/[a-f0-9-]+\.[a-z0-9]+$/.test(key)||key.split('/').some(s=>s==='..'||s==='.')) return fail(400,'Đường dẫn tệp không hợp lệ.');
+    const target=path.resolve(this.root,key);
+    if(!target.startsWith(path.resolve(this.root)+path.sep))return fail(400,'Đường dẫn tệp không hợp lệ.');
+    return target;
+  }
+  async putObject(input:PutObjectInput){const target=this.filePath(input.key);await mkdir(path.dirname(target),{recursive:true});await writeFile(target,input.body,{flag:'wx'});}
+  private signature(key:string,expires:number){return createHmac('sha256',this.secret).update(key+'|'+expires).digest('hex');}
+  async getPresignedGetUrl(key:string,ttlSeconds=this.presignedTtlSeconds){
+    this.filePath(key);const expires=Math.floor(Date.now()/1000)+ttlSeconds;
+    return '/api/v1/me/files/local-content?'+new URLSearchParams({key,expires:String(expires),sig:this.signature(key,expires)}).toString();
+  }
+  async readSigned(key:string,expires:number,sig:string):Promise<Buffer>{
+    if(!Number.isSafeInteger(expires)||expires<Math.floor(Date.now()/1000)||!/^[a-f0-9]{64}$/.test(sig)||!timingSafeEqual(Buffer.from(sig,'hex'),Buffer.from(this.signature(key,expires),'hex')))return fail(403,'Liên kết chứng từ không hợp lệ hoặc đã hết hạn.');
+    try{return await readFile(this.filePath(key));}catch{return fail(404,'Không tìm thấy tệp cục bộ.');}
+  }
+  async deleteObject(key:string){await unlink(this.filePath(key));}
+}
+let localStorageAdapter:LocalObjectStorageAdapter|null=null;
+export function getLocalStorageAdapter():LocalObjectStorageAdapter{
+  if(process.env.NODE_ENV==='production')return fail(503,'Lưu trữ cục bộ chỉ hỗ trợ môi trường phát triển.');
+  return localStorageAdapter??=new LocalObjectStorageAdapter();
+}
+export function storageForKey(key:string,preferred:ObjectStorageAdapter=getDefaultObjectStorage()):ObjectStorageAdapter{
+  if(key.startsWith('local/'))return getLocalStorageAdapter();
+  if(preferred.provider==='local')return fail(503,'Ảnh này đã được lưu trên Cloudflare R2 trước đây; cần cấu hình R2 để xem.');
+  return preferred;
+}
+
 class UnconfiguredR2StorageAdapter implements ObjectStorageAdapter {
   readonly provider = 'r2' as const;
   readonly bucket = 'unconfigured';
@@ -189,6 +228,7 @@ export function createObjectStorageFromEnv(
   if (env.NODE_ENV === 'test' || env.VITEST === 'true') {
     return new InMemoryObjectStorageAdapter();
   }
+  if (env.NODE_ENV === 'development') return getLocalStorageAdapter();
   return new UnconfiguredR2StorageAdapter();
 }
 

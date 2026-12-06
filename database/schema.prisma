@@ -28,6 +28,9 @@ model Organization {
   name String @db.VarChar(160)
   address String @db.VarChar(500)
   timezone String @default("Asia/Ho_Chi_Minh") @db.VarChar(64)
+  paymentBankName String? @db.VarChar(120)
+  paymentAccountNumber String? @db.VarChar(40)
+  paymentAccountName String? @db.VarChar(160)
   billingCloseDay Int @default(25)
   dueDays Int @default(5)
   updatedAt DateTime @default(now()) @updatedAt
@@ -121,6 +124,9 @@ model RoomReservation {
   status     String   @default("active") @db.VarChar(20)
   residentId String?  @db.Char(36)
   contractId String?  @db.Char(36)
+  refundVnd Decimal? @db.Decimal(18,0)
+  cancellationNote String? @db.VarChar(500)
+  refundEvidenceCode String? @db.VarChar(64)
   createdAt  DateTime @default(now()) @db.DateTime(3)
   updatedAt  DateTime @updatedAt @db.DateTime(3)
 
@@ -137,6 +143,7 @@ model Contract {
   endsOn DateTime @db.Date
   rentAmountVnd Decimal @db.Decimal(18,0)
   requiredDepositVnd Decimal @db.Decimal(18,0)
+  depositPaidVnd Decimal? @db.Decimal(18,0)
   status String @default("active") @db.VarChar(20)
   room Room @relation(fields:[roomId,tenantId],references:[id,tenantId])
   resident Resident @relation(fields:[residentId,tenantId],references:[id,tenantId])
@@ -147,6 +154,20 @@ model Contract {
   @@unique([id,tenantId])
   @@index([roomId,status])
   @@index([residentId,status])
+}
+model ContractSettlement {
+  id String @id @default(uuid()) @db.Char(36)
+  tenantId String @db.Char(36)
+  contractId String @unique @db.Char(36)
+  depositPaidVnd Decimal @db.Decimal(18,0)
+  finalChargesVnd Decimal @db.Decimal(18,0)
+  refundVnd Decimal @db.Decimal(18,0)
+  collectVnd Decimal @db.Decimal(18,0)
+  evidenceCode String @db.VarChar(64)
+  note String @db.VarChar(500)
+  actorId String @db.Char(36)
+  confirmedAt DateTime @default(now())
+  @@index([tenantId, confirmedAt])
 }
 model Session {
   id String @id @default(uuid()) @db.Char(36)
@@ -339,6 +360,7 @@ model Invoice {
   contract Contract @relation(fields:[contractId, tenantId], references:[id, tenantId])
   resident Resident @relation(fields:[residentId, tenantId], references:[id, tenantId])
   lines InvoiceLine[]
+  paymentRequests PaymentRequest[]
   payments Payment[]
   reminders DebtReminder[]
   @@unique([tenantId, invoiceNumber])
@@ -367,6 +389,24 @@ model InvoiceLine {
   @@index([sourceTicketId])
 }
 
+model PaymentRequest {
+  id String @id @default(uuid()) @db.Char(36)
+  tenantId String @db.Char(36)
+  invoiceId String @db.Char(36)
+  amountVnd Decimal @db.Decimal(18,0)
+  channel String @db.VarChar(24)
+  externalReference String? @db.VarChar(120)
+  evidenceFileId String? @db.Char(36)
+  status String @default("pending") @db.VarChar(24)
+  decisionNote String? @db.VarChar(500)
+  decidedById String? @db.Char(36)
+  decidedAt DateTime?
+  paymentId String? @unique @db.Char(36)
+  createdAt DateTime @default(now())
+  invoice Invoice @relation(fields:[invoiceId,tenantId],references:[id,tenantId])
+  @@index([tenantId,status,createdAt])
+  @@index([invoiceId,status])
+}
 model Payment {
   id String @id @default(uuid()) @db.Char(36)
   tenantId String @db.Char(36)

@@ -1,15 +1,24 @@
 'use client';
 
+import { useState } from 'react';
+import { Dialog, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import Link from '@/ported/compat/link';
 import { usePathname } from '@/ported/compat/navigation';
 import { Home, Bell, MessageCircle, User } from 'lucide-react';
 import { usePortalSession } from '@/ported/resident/components/auth/PortalSessionGate';
 import { profileSettingsUrl } from '@/ported/resident/lib/portal-auth';
+import { useResidentLive, ResidentNoticesCard } from './resident-live-data';
 import RoomChatWidget from '@/ported/RoomChatWidget';
 
 export function ResidentPortalShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const user = usePortalSession();
+  const {unreadCount}=useResidentLive();
+  const [noticesOpen,setNoticesOpen]=useState(false);
+  const [chatUnread,setChatUnread]=useState(0);
+  const active=user.memberships.filter(m=>m.role==='resident'&&m.status==='active');
+  const saved=localStorage.getItem('hkdn_tenant_id');
+  const tenantId=active.find(m=>m.tenantId===saved)?.tenantId??(active.length===1?active[0]?.tenantId:'')??'';
   const profileUrl = profileSettingsUrl();
   const pageTitle = pathname.startsWith('/chat') ? 'Trò chuyện'
     : pathname.startsWith('/energy') ? 'Năng lượng'
@@ -27,8 +36,8 @@ export function ResidentPortalShell({ children }: { children: React.ReactNode })
         <span className="text-[11px] text-muted font-medium truncate">HKDN</span>
       </Link>
       <div className="flex items-center gap-1 shrink-0">
-        <span className="w-9 h-9 flex items-center justify-center text-muted rounded-sm" title="Thông báo"><Bell className="w-4 h-4" /></span>
-        <button type="button" onClick={() => window.dispatchEvent(new Event('hkdn:open-room-chat'))} aria-label="Chat với chủ nhà" title="Chat với chủ nhà" className="w-9 h-9 flex items-center justify-center text-muted rounded-sm hover:bg-slate-50 hover:text-navy"><MessageCircle className="w-4 h-4" /></button>
+        <button type="button" className="relative w-9 h-9 flex items-center justify-center text-muted rounded-sm hover:bg-slate-50" aria-label={"Thông báo, "+unreadCount+" chưa đọc"} aria-expanded={noticesOpen} onClick={()=>setNoticesOpen(v=>!v)}><Bell className="w-4 h-4"/>{unreadCount>0&&<span className="absolute top-0 right-0 rounded-full bg-red-600 text-white text-[9px] min-w-4 px-1">{unreadCount}</span>}</button>
+        <button type="button" onClick={() => window.dispatchEvent(new Event('hkdn:open-room-chat'))} aria-label={'Chat với chủ nhà, '+chatUnread+' tin chưa đọc'} title="Chat với chủ nhà" className="relative w-9 h-9 flex items-center justify-center text-muted rounded-sm hover:bg-slate-50 hover:text-navy"><MessageCircle className="w-4 h-4" />{chatUnread>0&&<span className="absolute top-0 right-0 rounded-full bg-red-600 text-white text-[9px] min-w-4 px-1">{chatUnread}</span>}</button>
         <Link href={profileUrl} aria-label="Mở hồ sơ cá nhân" className="rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-navy">
           {user.avatarUrl ? <img src={user.avatarUrl} alt="" className="w-7 h-7 rounded-full object-cover" />
             : <div className="w-7 h-7 rounded-full bg-navy flex items-center justify-center text-white" title="Tài khoản cá nhân"><User className="w-4 h-4" /></div>}
@@ -49,6 +58,7 @@ export function ResidentPortalShell({ children }: { children: React.ReactNode })
           : <Link key={label} href={href} className={className}>{content}</Link>;
       })}
     </nav>
-              <RoomChatWidget resident initialTenantId={user?.memberships?.[0]?.tenantId ?? ''} />
+              <Dialog open={noticesOpen} onOpenChange={setNoticesOpen}><DialogHeader><DialogTitle>Thông báo</DialogTitle><DialogDescription>Thông báo của chủ trọ và hóa đơn của bạn</DialogDescription></DialogHeader><ResidentNoticesCard/></Dialog>
+    <RoomChatWidget resident initialTenantId={tenantId} onUnreadChange={setChatUnread} />
 </div>;
 }

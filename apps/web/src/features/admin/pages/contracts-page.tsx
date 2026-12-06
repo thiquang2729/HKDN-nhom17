@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { CalendarDays, FileText, Plus, Printer, RefreshCw, Search, Settings2, X } from 'lucide-react';
 import { useOutletContext } from 'react-router-dom';
+import { Dialog, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { StatusIndicator, type StatusTone } from '@/features/admin/components/status-indicator';
 import { fetchWithSessionRefresh, resolveAdminTenantId } from '@/features/admin/lib/tenant-context';
@@ -36,6 +37,8 @@ type Contract = {
   endsOn: string;
   rentAmountVnd: string;
   requiredDepositVnd: string;
+  depositPaidVnd?: string | null;
+  settlement?: {finalChargesVnd:string;refundVnd:string;collectVnd:string;evidenceCode:string}|null;
   status: string;
 };
 
@@ -117,7 +120,7 @@ export function ContractsPage() {
     residents: [],
     services: [],
   });
-  const [selectedId, setSelectedId] = React.useState('');
+  const [selectedId, setSelectedId] = React.useState(() => new URLSearchParams(window.location.search).get('settle') ?? '');
   const [query, setQuery] = React.useState('');
   const [filter, setFilter] = React.useState<'all' | ContractState>('all');
   const [loading, setLoading] = React.useState(true);
@@ -126,6 +129,14 @@ export function ContractsPage() {
   const [createOpen, setCreateOpen] = React.useState(false);
   const [servicesDialogOpen, setServicesDialogOpen] = React.useState(false);
   const [previewOpen, setPreviewOpen] = React.useState(false);
+  const [renewOpen,setRenewOpen]=React.useState(false);
+  const [renewDate,setRenewDate]=React.useState('');
+  const [settlementOpen,setSettlementOpen]=React.useState(false);
+  const [paidDeposit,setPaidDeposit]=React.useState('');
+  const [finalCharges,setFinalCharges]=React.useState('');
+  const [settlementEvidence,setSettlementEvidence]=React.useState('');
+  const [settlementNote,setSettlementNote]=React.useState('');
+  const [settlementConfirmed,setSettlementConfirmed]=React.useState(false);
   const [roomId, setRoomId] = React.useState('');
   const [residentId, setResidentId] = React.useState('');
   const [startsOn, setStartsOn] = React.useState(today());
@@ -292,23 +303,21 @@ export function ContractsPage() {
     }
   }
 
-  async function terminateContract(contract: Contract) {
-    if (
-      role !== 'admin' ||
-      !window.confirm(`Kết thúc hợp đồng ${contract.contractNumber} của ${contract.residentName}?`)
-    ) {
-      return;
-    }
-    setSaving(true);
-    try {
-      await request(`/me/contracts/${contract.id}/terminate`, { method: 'PATCH', body: '{}' });
-      notify(`Đã kết thúc hợp đồng ${contract.contractNumber}.`);
-      await load();
-    } catch (cause) {
-      notify(cause instanceof Error ? cause.message : 'Không thể kết thúc hợp đồng.', 'error');
-    } finally {
-      setSaving(false);
-    }
+
+  function terminateContract(contract: Contract) {
+    if(role!=='admin')return;
+    setPaidDeposit(contract.depositPaidVnd??'');
+    setFinalCharges('');setSettlementEvidence('');setSettlementNote('');setSettlementConfirmed(false);setError('');setSettlementOpen(true);
+  }
+  async function submitRenew(e:React.FormEvent){
+    e.preventDefault();if(!selected)return;setSaving(true);setError('');
+    try{await request('/me/contracts/'+selected.id+'/renew',{method:'PATCH',body:JSON.stringify({endsOn:renewDate})});setRenewOpen(false);notify('Đã gia hạn hợp đồng.');await load();}
+    catch(cause){setError(cause instanceof Error?cause.message:'Không gia hạn được.');}finally{setSaving(false);}
+  }
+  async function submitSettlement(e:React.FormEvent){
+    e.preventDefault();if(!selected||!settlementConfirmed)return;setSaving(true);setError('');
+    try{await request('/me/contracts/'+selected.id+'/settlement',{method:'POST',body:JSON.stringify({depositPaidVnd:Number(paidDeposit),finalChargesVnd:Number(finalCharges),evidenceCode:settlementEvidence,note:settlementNote,confirmed:true})});setSettlementOpen(false);notify('Đã xác nhận quyết toán và kết thúc hợp đồng.');await load();}
+    catch(cause){setError(cause instanceof Error?cause.message:'Không quyết toán được.');}finally{setSaving(false);}
   }
 
   const previewRoom: RentalContractRoom | null = selected
@@ -511,6 +520,8 @@ export function ContractsPage() {
                   ['Ngày hết hạn', dateLabel(selected.endsOn)],
                   ['Tiền thuê/tháng', moneyLabel(selected.rentAmountVnd)],
                   ['Tiền cọc phòng', moneyLabel(selected.requiredDepositVnd)],
+                  ['Cọc thực nhận', selected.depositPaidVnd == null ? 'Chưa xác nhận' : moneyLabel(selected.depositPaidVnd)],
+                  ...(selected.settlement ? [['Phí quyết toán',moneyLabel(selected.settlement.finalChargesVnd)],['Đã hoàn',moneyLabel(selected.settlement.refundVnd)],['Đã thu thêm',moneyLabel(selected.settlement.collectVnd)],['Chứng từ',selected.settlement.evidenceCode]] : []),
                 ].map(([label, value]) => (
                   <div key={label} className="flex items-start justify-between gap-4 py-2.5">
                     <dt className="text-sm text-muted-foreground">{label}</dt>
@@ -564,14 +575,15 @@ export function ContractsPage() {
                   <Printer className="h-4 w-4" />
                   Xem / in hợp đồng
                 </button>
-                {role === 'admin' && stateOf(selected) === 'active' && (
+                {role === 'admin' && selected.status === 'active' && (<button type="button" disabled={saving} onClick={()=>{setRenewDate('');setError('');setRenewOpen(true)}} className="h-9 rounded-md border border-border px-3 text-sm">Gia hạn</button>)}
+                {role === 'admin' && selected.status === 'active' && selected.startsOn <= today() && (
                   <button
                     type="button"
                     disabled={saving}
                     onClick={() => void terminateContract(selected)}
                     className="h-9 rounded-md border border-destructive/30 px-3 text-sm text-destructive hover:bg-destructive/10 disabled:opacity-50"
                   >
-                    Kết thúc
+                    Quyết toán trả phòng
                   </button>
                 )}
               </div>
@@ -902,7 +914,30 @@ export function ContractsPage() {
         </div>
       )}
 
+
+      <Dialog open={renewOpen} onOpenChange={setRenewOpen}>
+        <DialogHeader><DialogTitle>Gia hạn hợp đồng</DialogTitle><DialogDescription>Hạn hiện tại: {selected ? dateLabel(selected.endsOn) : '—'}</DialogDescription></DialogHeader>
+        <form className="grid gap-3" onSubmit={submitRenew}>
+          <label className="text-sm">Ngày hết hạn mới<input required type="date" value={renewDate} onChange={e=>setRenewDate(e.target.value)} className="mt-1 h-10 w-full rounded border border-border px-3"/></label>
+          {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
+          <button type="submit" disabled={saving} className="h-10 rounded bg-primary text-primary-foreground">Xác nhận gia hạn</button>
+        </form>
+      </Dialog>
+      <Dialog open={settlementOpen} onOpenChange={setSettlementOpen}>
+        <DialogHeader><DialogTitle>Quyết toán trả phòng</DialogTitle><DialogDescription>Chốt điện nước, xử lý hóa đơn/công nợ trước khi xác nhận; chỉ nhập phí cuối kỳ chưa ghi hóa đơn.</DialogDescription></DialogHeader>
+        <form className="grid gap-3" onSubmit={submitSettlement}>
+          <label className="text-sm">Tiền cọc thực nhận (đ)<input required type="number" min="0" step="1" value={paidDeposit} readOnly={selected?.depositPaidVnd!=null} onChange={e=>setPaidDeposit(e.target.value)} className="mt-1 h-10 w-full rounded border border-border px-3"/></label>
+          <label className="text-sm">Phí cuối kỳ chưa lập hóa đơn (đ)<input required type="number" min="0" step="1" value={finalCharges} onChange={e=>setFinalCharges(e.target.value)} className="mt-1 h-10 w-full rounded border border-border px-3"/></label>
+          <div className="grid grid-cols-2 gap-3 rounded border border-border p-3 text-sm"><div>Hoàn cọc<strong className="block">{moneyLabel(Math.max(0,Number(paidDeposit)-Number(finalCharges)))}</strong></div><div>Thu thêm<strong className="block">{moneyLabel(Math.max(0,Number(finalCharges)-Number(paidDeposit)))}</strong></div></div>
+          <label className="text-sm">Mã chứng từ<input required maxLength={64} value={settlementEvidence} onChange={e=>setSettlementEvidence(e.target.value)} className="mt-1 h-10 w-full rounded border border-border px-3"/></label>
+          <label className="text-sm">Chi tiết phí và xử lý cọc<textarea required minLength={5} maxLength={500} value={settlementNote} onChange={e=>setSettlementNote(e.target.value)} className="mt-1 w-full rounded border border-border p-3"/></label>
+          <label className="flex items-start gap-2 text-sm"><input type="checkbox" required checked={settlementConfirmed} onChange={e=>setSettlementConfirmed(e.target.checked)}/>Tôi xác nhận đã thực thu/hoàn số tiền hiển thị và kết thúc hợp đồng.</label>
+          {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
+          <button type="submit" disabled={saving||!settlementConfirmed} className="h-10 rounded bg-primary text-primary-foreground disabled:opacity-50">Xác nhận quyết toán</button>
+        </form>
+      </Dialog>
       {previewOpen && previewRoom && (
+
         <RoomRentalContractPreview room={previewRoom} onClose={() => setPreviewOpen(false)} />
       )}
     </div>

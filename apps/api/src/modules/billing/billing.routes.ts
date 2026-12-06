@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { Prisma } from '@prisma/client';
 import {
   day,
+  toVietnamMonthKey,
+  type PortalActorContext,
   fail,
   isAdminRole,
   iso,
@@ -339,10 +341,7 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           period.endsOn,
         );
 
-        const baseRentVnd = roundVnd(Number(c.rentAmountVnd));
-        const rentVnd = proration.isProrated
-          ? calculateProratedAmount(baseRentVnd, proration.activeDays, proration.totalPeriodDays)
-          : baseRentVnd;
+        const rentVnd = roundVnd(Number(c.rentAmountVnd));
 
         const elecCharge = elecTariff
           ? calculateUtilityCharge(
@@ -513,9 +512,8 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
     });
   });
 
-  router.post('/me/invoices/batch', async (req, res) => {
-    const input = batchInvoiceSchema.parse(req.body);
-    const result = await mutate(req, 'billing.manage', async (tx, ctx) => {
+  // Shared issuance logic. Resident callers may only select their own current contracts.
+  async function issueBatch(tx: Tx, ctx: PortalActorContext, input: { billingPeriodId: string; contractIds?: string[] | undefined }, residentId?: string) {
       const period = await tx.billingPeriod.findFirst({
         where: { id: input.billingPeriodId, tenantId: ctx.tenantId },
       });
@@ -581,9 +579,10 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
       }
 
       const selectedSet = input.contractIds ? new Set(input.contractIds) : null;
-      const contracts = selectedSet
-        ? allPeriodContracts.filter((item) => selectedSet.has(item.id))
-        : allPeriodContracts;
+      const contracts = allPeriodContracts.filter((item) =>
+        (!selectedSet || selectedSet.has(item.id)) &&
+        (!residentId || (item.residentId === residentId && item.startsOn <= day() && item.endsOn > day())),
+      );
 
       const createdInvoices: FullInvoice[] = [];
       const skippedPendingMeter: Array<{ contractId: string; roomCode: string; reason: string }> =
@@ -619,6 +618,8 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
               billingPeriodId: period.id,
               roomId: c.roomId,
               utility: 'electricity',
+              purpose: 'period_close',
+              ...(residentId ? { readAt: { lte: new Date() } } : {}),
             },
             orderBy: { readAt: 'desc' },
           }),
@@ -628,6 +629,8 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
               billingPeriodId: period.id,
               roomId: c.roomId,
               utility: 'water',
+              purpose: 'period_close',
+              ...(residentId ? { readAt: { lte: new Date() } } : {}),
             },
             orderBy: { readAt: 'desc' },
           }),
@@ -692,10 +695,7 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           proration,
         );
 
-        const baseRentVnd = roundVnd(Number(c.rentAmountVnd));
-        const rentVnd = proration.isProrated
-          ? calculateProratedAmount(baseRentVnd, proration.activeDays, proration.totalPeriodDays)
-          : baseRentVnd;
+        const rentVnd = roundVnd(Number(c.rentAmountVnd));
 
         const linesData: Array<{
           kind: string;
@@ -709,11 +709,9 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
         }> = [
           {
             kind: 'rent',
-            description: `Tiền thuê phòng ${c.room.code} (${period.code})${prorationSuffix}`,
+            description: `Tiền thuê phòng ${c.room.code} (${period.code})`,
             quantity: new Prisma.Decimal(1),
-            unitLabel: proration.isProrated
-              ? `${proration.activeDays}/${proration.totalPeriodDays} ngày`
-              : 'tháng',
+            unitLabel: 'tháng',
             unitPriceVnd: new Prisma.Decimal(rentVnd),
             amountVnd: new Prisma.Decimal(rentVnd),
           },
@@ -946,6 +944,27 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           update: {},
         });
 
+        // Private in-app notification, one per issued invoice (same UUID).
+        const amountFor = (kind: string) => linesData.filter(line => line.kind === kind)
+          .reduce((sum, line) => sum + Number(line.amountVnd), 0);
+        const vnd = (n: number) => new Intl.NumberFormat('vi-VN').format(n) + ' đ';
+        const body = [
+          'Phòng ' + c.room.code + ' · Kỳ ' + period.code,
+          'Tiền phòng: ' + vnd(amountFor('rent')),
+          'Tiền điện: ' + vnd(amountFor('electricity')),
+          'Tiền nước: ' + vnd(amountFor('water')),
+          'Dịch vụ và phụ phí: ' + vnd(amountFor('service') + amountFor('surcharge')),
+          'Tổng hóa đơn: ' + vnd(currentTotalVnd),
+          'Hạn thanh toán: ' + period.dueOn.toISOString().slice(0,10),
+          'Mở phần hóa đơn trên trang chủ để xem chi tiết và thanh toán.',
+        ].join('\n');
+        await tx.notice.create({data:{
+          id:created.id, tenantId:ctx.tenantId, title:'Hóa đơn ' + period.code + ' · Phòng ' + c.room.code,
+          body, importance:'normal', targetScope:'selected_residents', recipientSnapshotted:true,
+          status:'published', publishedAt:created.issuedAt, visibleFrom:created.issuedAt,
+          publishedById:ctx.user.id, publishedByName:'Hệ thống HKDN',
+          recipients:{create:{residentId:c.residentId,userId:c.resident.userId,residentName:c.resident.user.displayName,roomCode:c.room.code,floor:c.room.floor}},
+        }});
         await audit(tx, ctx, 'billing.invoice.issued', created.id);
         createdInvoices.push(created);
       }
@@ -955,9 +974,32 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
         skippedPendingMeter,
         skippedAlreadyIssued,
       };
-    });
+  }
 
+  router.post('/me/invoices/batch', async (req, res) => {
+    const input = batchInvoiceSchema.parse(req.body);
+    const result = await mutate(req, 'billing.manage', (tx, ctx) => issueBatch(tx, ctx, input));
     res.status(201).json({ data: result });
+  });
+
+  // No arbitrary period or contract IDs from a resident. Use the current Vietnam month.
+  router.post('/me/resident/invoices/current', async (req, res) => {
+    const result = await mutate(req, 'resident.invoices.read', async (tx, ctx) => {
+      const resident = await tx.resident.findFirst({ where: { tenantId: ctx.tenantId, userId: ctx.user.id } });
+      if (!resident) return fail(404, 'Chưa có hồ sơ cư dân.');
+      const period = await tx.billingPeriod.findFirst({
+        where: { tenantId: ctx.tenantId, code: toVietnamMonthKey(), startsOn: { lte: day() } },
+      });
+      if (!period) return fail(409, 'Chủ trọ chưa mở kỳ tính phí tháng này.');
+      if (period.status !== 'open') return fail(409, 'Kỳ tính phí đã đóng. Vui lòng liên hệ chủ trọ nếu chưa có hóa đơn.');
+      const result = await issueBatch(tx, ctx, { billingPeriodId: period.id }, resident.id);
+      if (!result.issued.length && !result.skippedAlreadyIssued.length) {
+        if (result.skippedPendingMeter.length) return fail(409, 'Chủ trọ chưa chốt đủ chỉ số điện và nước tháng này.');
+        return fail(409, 'Bạn chưa có hợp đồng đang cư trú trong tháng này.');
+      }
+      return result;
+    });
+    res.status(200).json({ data: result });
   });
 
   router.get('/me/invoices', async (req, res) => {
@@ -1089,6 +1131,10 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
         }
       }
 
+      await tx.notice.updateMany({
+        where:{id:inv.id,tenantId:ctx.tenantId,publishedByName:'Hệ thống HKDN',status:'published'},
+        data:{status:'withdrawn',withdrawnAt:new Date(),withdrawnById:ctx.user.id,withdrawnByName:ctx.user.displayName,withdrawalReason:'Hóa đơn đã hủy'},
+      });
       await audit(tx, ctx, 'billing.invoice.voided', `${inv.id}:${input.reason.slice(0, 120)}`);
       return voided;
     });

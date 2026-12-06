@@ -96,6 +96,7 @@ function createTestHarness() {
   ];
   const readings: StoredReading[] = [];
   const invoicedReadingIds = new Set<string>();
+  const billedLines = new Map<string, Array<{invoice:{id:string;lines:Array<{kind:string;amountVnd:number}>}}>>();
   const auditLogs: Array<{ action: string; targetId: string }> = [];
   let seq = 1;
 
@@ -105,6 +106,7 @@ function createTestHarness() {
     billingPeriod: billingPeriods.find((bp) => bp.id === r.billingPeriodId) ?? null,
     contract: contracts.find((c) => c.id === r.contractId) ?? null,
     evidenceFile: r.evidenceFileId === EVIDENCE_FILE_ID ? MOCK_EVIDENCE_FILE : null,
+    invoiceLines: billedLines.get(r.id) ?? [],
   });
 
   const filterReadings = (where: Record<string, unknown> = {}) =>
@@ -123,6 +125,8 @@ function createTestHarness() {
     });
 
   const fakeDb = {
+    resident:{findFirst:async()=>({id:"44444444-4444-4444-8444-444444444444"})},
+    tariffPlan:{findFirst:async ({where}:{where:{utility:string}})=>({pricingMethod:"fixed",tiers:[{position:1,fromQuantity:0,toQuantity:null,unitPriceVnd:where.utility==="electricity"?3500:15000}]})},
     fileObject: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         where.id === EVIDENCE_FILE_ID ? MOCK_EVIDENCE_FILE : null,
@@ -154,10 +158,10 @@ function createTestHarness() {
     },
     contract: {
       findMany: async () => contracts,
-      findFirst: async ({ where }: { where: { id: string; tenantId: string; roomId?: string } }) =>
+      findFirst: async ({ where }: { where: { id?: string; tenantId: string; roomId?: string; residentId?: string } }) =>
         contracts.find(
           (c) =>
-            c.id === where.id &&
+            (!where.id || c.id === where.id) && (!where.residentId || c.residentId === where.residentId) &&
             c.tenantId === where.tenantId &&
             (!where.roomId || c.roomId === where.roomId),
         ) ?? null,
@@ -239,7 +243,7 @@ function createTestHarness() {
   };
   app.use(errorHandler);
 
-  return { app, readings, invoicedReadingIds, auditLogs };
+  return { app, readings, invoicedReadingIds, auditLogs, billedLines };
 }
 
 describe('utilities.routes (FR.01.3.1)', () => {
@@ -501,4 +505,36 @@ describe('utilities.routes (FR.01.3.1)', () => {
     expect(detailRes.body.data.evidenceFileId).toBe(EVIDENCE_FILE_ID);
     expect(detailRes.body.data.evidencePreviewUrl).toMatch(/^https:\/\//);
   });
+});
+
+describe('utility price preview',()=>{
+ it('uses only the resident room readings and returns configured room cost',async()=>{
+  const {app,readings}=createTestHarness();
+  const created=await request(app).post('/api/v1/me/meter-readings').set('x-test-role','manager').send({roomId:ROOM_ID,billingPeriodId:PERIOD_1_ID,utility:'electricity',purpose:'period_close',previousValue:1,currentValue:11,readAt:'2026-10-31T08:00:00.000Z',evidenceCode:'IMG_REAL',evidenceFileId:EVIDENCE_FILE_ID});
+  expect(created.status).toBe(201);
+  readings.push({...readings[0]!,id:'55555555-5555-4555-8555-000000000009',roomId:'11111111-1111-4111-8111-111111111112'});
+  const resident=await request(app).get('/api/v1/me/resident/meter-readings').set('x-test-role','resident');
+  expect(resident.status).toBe(200);expect(resident.body.data).toHaveLength(1);expect(resident.body.data[0]).toMatchObject({roomCode:'P.101',consumption:10,amountVnd:35000,billed:false});
+ });
+ it('sums every electricity tier from the linked invoice, not just the meter-linked tier',async()=>{
+  const {app,readings,billedLines}=createTestHarness();
+  const created=await request(app).post('/api/v1/me/meter-readings').set('x-test-role','manager').send({roomId:ROOM_ID,billingPeriodId:PERIOD_1_ID,utility:'electricity',purpose:'period_close',previousValue:1,currentValue:111,readAt:'2026-10-31T08:00:00.000Z',evidenceCode:'IMG_REAL',evidenceFileId:EVIDENCE_FILE_ID});
+  expect(created.status).toBe(201);
+  const invoice={id:'invoice-1',lines:[{kind:'electricity',amountVnd:76040},{kind:'electricity',amountVnd:34335},{kind:'water',amountVnd:67500},{kind:'rent',amountVnd:1600000}]};
+  billedLines.set(readings[0]!.id,[{invoice},{invoice}]);
+  const resident=await request(app).get('/api/v1/me/resident/meter-readings').set('x-test-role','resident');
+  expect(resident.status).toBe(200);
+  expect(resident.body.data[0]).toMatchObject({consumption:110,amountVnd:110375,billed:true});
+ });
+ it('calculates the real configured tariff and denies resident operator-only access',async()=>{
+  const {app}=createTestHarness();
+  const electric=await request(app).get('/api/v1/me/meter-readings/estimate').query({utility:'electricity',consumption:10,billingPeriodId:PERIOD_1_ID}).set('x-test-role','landlord');
+  expect(electric.status).toBe(200);
+  expect(electric.body.data.amountVnd).toBe(35000);
+  const water=await request(app).get('/api/v1/me/meter-readings/estimate').query({utility:'water',consumption:3,billingPeriodId:PERIOD_1_ID}).set('x-test-role','manager');
+  expect(water.status).toBe(200);
+  expect(water.body.data.amountVnd).toBe(45000);
+  const unauthorized=await request(app).get('/api/v1/me/meter-readings/estimate').query({utility:'water',consumption:3}).set('x-test-role','resident');
+  expect(unauthorized.status).toBe(403);
+ });
 });

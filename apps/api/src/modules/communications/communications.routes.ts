@@ -1171,6 +1171,22 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
     } catch (error) { next(error); }
   });
 
+  // Count incoming messages from the stored read timestamp (browser/account/room scoped).
+  router.get('/mc/chat/rooms/:roomId/unread', async (req,res,next)=>{
+    try {
+      const access=await getChatAccess(req,String(req.params.roomId));
+      if(!access.allowed)return res.status(403).json({error:'Bạn không có quyền xem cuộc trò chuyện phòng này.'});
+      const raw=typeof req.query.after==='string'?req.query.after:'';
+      const after=raw?new Date(raw):null;
+      if(after&&!Number.isFinite(after.getTime()))return res.status(400).json({error:'Mốc đọc không hợp lệ.'});
+      const unreadCount=await db.roomChatMessage.count({where:{
+        tenantId:access.ctx.tenantId,roomId:access.room!.id,senderUserId:{not:access.ctx.user.id},
+        ...(after?{createdAt:{gt:after}}:{}),
+      }});
+      res.json({unreadCount});
+    }catch(error){next(error);}
+  });
+
   router.get('/mc/chat/rooms/:roomId/messages', async (req, res, next) => {
     try {
       const access = await getChatAccess(req, String(req.params.roomId));

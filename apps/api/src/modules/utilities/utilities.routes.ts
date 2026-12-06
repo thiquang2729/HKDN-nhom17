@@ -9,6 +9,8 @@ import {
   type Tx,
 } from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
+import { z } from 'zod';
+import { calculateUtilityCharge } from '../pricing/index.js';
 import { assertAvailableFile, signFileUrl } from '../files/index.js';
 import {
   buildReadingEtag,
@@ -185,9 +187,52 @@ export async function getLatestRoomReadings(
   };
 }
 
+async function estimateUtilityCost(db:Pick<Tx,'tariffPlan'>,tenantId:string,utility:UtilityType,consumption:number,atDate:Date){
+  const tariff=await db.tariffPlan.findFirst({where:{tenantId,utility,validFrom:{lte:atDate},OR:[{validTo:null},{validTo:{gte:atDate}}]},include:{tiers:{orderBy:{position:'asc'}}},orderBy:[{validFrom:'desc'},{createdAt:'desc'}]});
+  if(!tariff||!tariff.tiers.length)return null;
+  const result=calculateUtilityCharge(consumption,tariff.pricingMethod as 'fixed'|'tiered',tariff.tiers.map(t=>({position:t.position,fromQuantity:Number(t.fromQuantity),toQuantity:t.toQuantity===null?null:Number(t.toQuantity),unitPriceVnd:Number(t.unitPriceVnd)})));
+  return {amountVnd:result.totalVnd,pricingMethod:tariff.pricingMethod,unitPriceVnd:tariff.pricingMethod==='fixed'?Number(tariff.tiers[0]!.unitPriceVnd):null};
+}
 export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
   const router = Router();
   const { db, context, mutate, audit } = portal;
+
+  // Preview room-level utility cost using the same tariffs and rounding as billing.
+  router.get('/me/meter-readings/estimate',async(req,res)=>{
+    const ctx=await context(req,'utilities.read');
+    const input=z.object({utility:z.enum(['electricity','water']),consumption:z.coerce.number().finite().min(0).max(999999999),billingPeriodId:uuid.optional(),readAt:z.string().datetime().optional()}).parse(req.query);
+    const period=input.billingPeriodId?await db.billingPeriod.findFirst({where:{id:input.billingPeriodId,tenantId:ctx.tenantId}}):null;
+    if(input.billingPeriodId&&!period)return fail(404,'Không tìm thấy kỳ tính phí.');
+    const data=await estimateUtilityCost(db,ctx.tenantId,input.utility,input.consumption,period?.endsOn??(input.readAt?new Date(input.readAt):new Date()));
+    res.json({data});
+  });
+
+  // Resident access is restricted to the room and lease of the signed-in resident.
+  router.get('/me/resident/meter-readings',async(req,res)=>{
+    const ctx=await context(req,'resident.invoices.read');
+    const resident=await db.resident.findFirst({where:{tenantId:ctx.tenantId,userId:ctx.user.id,status:'active'},select:{id:true}});
+    if(!resident)return res.json({data:[]});
+    const now=new Date();
+    const today=new Date(now.toISOString().slice(0,10)+'T00:00:00Z');
+    const contract=await db.contract.findFirst({where:{tenantId:ctx.tenantId,residentId:resident.id,status:'active',startsOn:{lte:today},endsOn:{gte:today}},orderBy:{startsOn:'desc'}});
+    if(!contract)return res.json({data:[]});
+    const readings=await db.meterReading.findMany({
+      where:{tenantId:ctx.tenantId,roomId:contract.roomId,purpose:'period_close',readAt:{gte:contract.startsOn,lte:now},billingPeriod:{endsOn:{gte:contract.startsOn},startsOn:{lte:contract.endsOn}}},
+      include:{billingPeriod:true,room:{select:{code:true}},invoiceLines:{where:{invoice:{tenantId:ctx.tenantId,residentId:resident.id,contractId:contract.id,status:{notIn:['draft','void']}}},select:{invoice:{select:{id:true,lines:{select:{kind:true,amountVnd:true}}}}}}},
+      orderBy:[{readAt:'desc'},{createdAt:'desc'}],take:24,
+    });
+    const data=await Promise.all(readings.map(async r=>{
+      // Only the first tier references the meter. Sum ALL lines of the same utility
+      // on the resident's linked, non-void invoice; deduplicate invoice IDs.
+      const linkedInvoices = new Map(r.invoiceLines.map(line => [line.invoice.id, line.invoice]));
+      const actual = linkedInvoices.size > 0;
+      const billedAmount = [...linkedInvoices.values()].flatMap(invoice => invoice.lines)
+        .filter(line => line.kind === r.utility).reduce((sum, line) => sum + Number(line.amountVnd), 0);
+      const estimate=actual?null:await estimateUtilityCost(db,ctx.tenantId,r.utility as UtilityType,Number(r.consumption),r.billingPeriod?.endsOn??r.readAt);
+      return {id:r.id,roomCode:r.room.code,utility:r.utility,periodCode:r.billingPeriod?.code??r.readAt.toISOString().slice(0,7),periodLabel:r.billingPeriod?.label??r.readAt.toISOString().slice(0,7),previousValue:Number(r.previousValue),currentValue:Number(r.currentValue),consumption:Number(r.consumption),unit:r.unit,readAt:r.readAt.toISOString(),amountVnd:actual?billedAmount:estimate?.amountVnd??null,billed:actual};
+    }));
+    res.json({data});
+  });
 
   router.get('/me/billing-periods', async (req, res) => {
     const ctx = await context(req, 'utilities.read');
@@ -593,6 +638,7 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
         if (linkError) return fail(422, linkError);
       }
 
+      if(!previousReading && input.previousValue===undefined)return fail(422,"Vui lòng nhập chỉ số cũ thực tế cho lần ghi đầu tiên.");
       const previousValue = previousReading
         ? Number(previousReading.currentValue)
         : roundMeterValue(input.previousValue ?? 0);
