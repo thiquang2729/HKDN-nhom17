@@ -1,14 +1,94 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Dialog, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import Link from '@/ported/compat/link';
 import { usePathname } from '@/ported/compat/navigation';
-import { Home, Bell, MessageCircle, User } from 'lucide-react';
+import { Home, Bell, MessageCircle, History, User } from 'lucide-react';
 import { usePortalSession } from '@/ported/resident/components/auth/PortalSessionGate';
 import { profileSettingsUrl } from '@/ported/resident/lib/portal-auth';
 import { useResidentLive, ResidentNoticesCard } from './resident-live-data';
 import RoomChatWidget from '@/ported/RoomChatWidget';
+import type { ApiInvoiceItem } from '@/features/admin/lib/billing-api';
+import { loadResidentInvoices, loadSandbox, paymentMoney, testMethodLabel, type SandboxPayment } from '@/lib/payment-requests-api';
+
+const historyLabels = { rent: 'Tiền phòng', electricity: 'Tiền điện', water: 'Tiền nước', service: 'Tiền dịch vụ', surcharge: 'Phụ phí' } as const;
+const historyDate = (value: string) => new Date(value).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+const lastPayment = (invoice: ApiInvoiceItem) => Math.max(0, ...invoice.payments.map(p => Date.parse(p.receivedAt)));
+
+function HistoryAmounts({ invoice }: { invoice: ApiInvoiceItem }) {
+  return <dl className="space-y-1.5 text-sm">
+    {Object.entries(historyLabels).filter(([kind]) => kind === 'rent' || kind === 'electricity' || kind === 'water' || invoice.lines.some(l => l.kind === kind)).map(([kind, label]) => <div key={kind} className="flex justify-between gap-3"><dt className="text-muted-foreground">{label}</dt><dd className="text-right tabular-nums">{paymentMoney(invoice.lines.filter(l => l.kind === kind).reduce((sum, l) => sum + l.amountVnd, 0))}</dd></div>)}
+    <div className="flex justify-between gap-3 border-t border-border pt-2 font-medium"><dt>Tổng hóa đơn</dt><dd className="tabular-nums">{paymentMoney(invoice.currentTotalVnd)}</dd></div>
+  </dl>;
+}
+
+function ResidentPaymentHistory({ tenantId }: { tenantId: string }) {
+  const [invoices, setInvoices] = useState<ApiInvoiceItem[]>([]);
+  const [tests, setTests] = useState<SandboxPayment[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [testError, setTestError] = useState('');
+  const [revision, setRevision] = useState(0);
+  const [period, setPeriod] = useState('');
+  useEffect(() => {
+    let active = true;
+    let running = false;
+    const load = async () => {
+      if (running) return;
+      if (!tenantId) { setError('Không xác định được nhà trọ.'); setLoading(false); return; }
+      running = true;
+      const [real, test] = await Promise.allSettled([loadResidentInvoices(tenantId), loadSandbox(tenantId)]);
+      if (!active) return;
+      if (real.status === 'fulfilled') { setInvoices(real.value); setError(''); }
+      else setError('Không tải được lịch sử hóa đơn.');
+      if (test.status === 'fulfilled') { setTests(test.value.rows.filter(row => row.status === 'sandbox_paid')); setTestError(''); }
+      else setTestError('Không tải được giao dịch TEST.');
+      setLoading(false);
+      running = false;
+    };
+    void load();
+    const timer = window.setInterval(() => { if (!document.hidden) void load(); }, 5000);
+    window.addEventListener('focus', load);
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', load); };
+  }, [tenantId, revision]);
+  const paid = invoices.filter(i => i.paidVnd > 0 || i.payments.length > 0 || i.status === 'paid').sort((a, b) => lastPayment(b) - lastPayment(a) || b.periodLabel.localeCompare(a.periodLabel));
+  const successfulTests = [...tests].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  const testPeriod = (test: SandboxPayment) => invoices.find(i => i.id === test.invoiceId)?.periodLabel ?? '';
+  const periods = [...new Set([...paid.map(i => i.periodLabel), ...successfulTests.map(testPeriod)].filter(Boolean))].sort((a, b) => b.localeCompare(a));
+  const selectedPeriod = periods.includes(period) ? period : '';
+  const visiblePaid = paid.filter(i => !selectedPeriod || i.periodLabel === selectedPeriod);
+  const visibleTests = successfulTests.filter(test => !selectedPeriod || testPeriod(test) === selectedPeriod);
+  const periodLabel = (value: string) => /^\d{4}-\d{2}$/.test(value) ? 'Tháng ' + value.slice(5) + '/' + value.slice(0, 4) : value;
+  if (loading) return <div className="space-y-3"><Skeleton className="h-24 w-full"/><Skeleton className="h-24 w-full"/></div>;
+  return <div className="space-y-3">
+    {(error || testError) && <div role="alert" className="text-sm text-red-700"><p>{error}</p><p>{testError}</p><Button variant="outline" size="sm" onClick={() => setRevision(v => v + 1)}>Thử lại</Button></div>}
+    <div className="space-y-1.5 rounded-md border border-border bg-white p-3">
+      <label htmlFor="resident-history-period" className="block text-xs font-medium text-charcoal">Lọc theo tháng</label>
+      <select id="resident-history-period" value={selectedPeriod} onChange={event => setPeriod(event.target.value)} className="h-10 w-full rounded-md border border-border bg-white px-3 text-sm text-charcoal focus-visible:outline-2 focus-visible:outline-navy">
+        <option value="">Tất cả các tháng</option>
+        {periods.map(value => <option key={value} value={value}>{periodLabel(value)}</option>)}
+      </select>
+      <p className="text-xs text-muted-foreground">{visiblePaid.length} hóa đơn đã thu{visibleTests.length > 0 ? ' · ' + visibleTests.length + ' giao dịch TEST' : ''}</p>
+    </div>
+    <div key={selectedPeriod} tabIndex={0} aria-label="Danh sách lịch sử thanh toán" className="max-h-[55dvh] min-h-0 space-y-4 overflow-y-auto overscroll-contain pr-1 focus-visible:outline-2 focus-visible:outline-navy">
+    <section aria-label="Thanh toán thật" className="space-y-3">
+      <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold text-navy">Thanh toán đã xác nhận</h3><span className="text-xs text-muted-foreground">{visiblePaid.length} hóa đơn</span></div>
+      {!error && visiblePaid.length === 0 && <p className="text-sm text-muted-foreground">Chưa có khoản thanh toán nào được xác nhận trong kỳ đã chọn.</p>}
+      {visiblePaid.map(invoice => <article key={invoice.id} className="space-y-3 rounded-lg border border-border bg-white p-3">
+        <div className="flex items-start justify-between gap-2"><div className="min-w-0"><h4 className="font-semibold">Hóa đơn {invoice.periodLabel}</h4><p className="break-words text-xs text-muted-foreground">Phòng {invoice.roomCode} · {invoice.invoiceNumber}</p></div><Badge variant="outline" className={invoice.status === 'void' ? 'text-muted-foreground' : invoice.outstandingVnd === 0 ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-800'}>{invoice.status === 'void' ? 'Đã hủy' : invoice.outstandingVnd === 0 ? 'Đã thanh toán' : 'Đóng một phần'}</Badge></div>
+        <p className="text-xs text-muted-foreground">Chi tiết hóa đơn</p><HistoryAmounts invoice={invoice}/>
+        <div className="space-y-1 rounded-md bg-slate-50 p-2 text-sm"><div className="flex justify-between gap-2 font-semibold text-emerald-700"><span>Đã thu</span><span className="tabular-nums">{paymentMoney(invoice.paidVnd)}</span></div>{invoice.outstandingVnd > 0 && <div className="flex justify-between gap-2"><span className="text-muted-foreground">Còn nợ</span><span className="tabular-nums">{paymentMoney(invoice.outstandingVnd)}</span></div>}</div>
+        {invoice.payments.length > 0 && <div className="divide-y divide-border"><p className="pb-1 text-xs font-medium text-muted-foreground">Các lần đóng tiền</p>{[...invoice.payments].sort((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt)).map(payment => <div key={payment.id} className="flex justify-between gap-2 py-2 text-xs"><div><p>{payment.channel === 'cash' ? 'Tiền mặt' : 'Chuyển khoản'}</p><p className="text-muted-foreground">{historyDate(payment.receivedAt)}</p></div><div className="text-right"><p className="font-semibold tabular-nums">{paymentMoney(payment.amountVnd)}</p>{payment.allocatedVnd !== payment.amountVnd && <p className="text-muted-foreground">Gạch nợ: {paymentMoney(payment.allocatedVnd)}</p>}</div></div>)}</div>}
+      </article>)}
+    </section>
+    {visibleTests.length > 0 && <section aria-label="Giao dịch thử" className="space-y-3 border-t border-border pt-4"><h3 className="text-sm font-semibold text-navy">Thanh toán thử (TEST)</h3><p className="text-xs text-muted-foreground">Không dùng tiền thật và không giảm công nợ thật.</p>{visibleTests.map(test => { const invoice = invoices.find(i => i.id === test.invoiceId); return <article key={test.id} className="space-y-2 rounded-lg border border-border p-3 text-sm"><div className="flex items-start justify-between gap-2"><div><h4 className="font-semibold">{invoice ? 'Hóa đơn ' + invoice.periodLabel : 'Giao dịch thử'}</h4><p className="text-xs text-muted-foreground">{invoice ? 'Phòng ' + invoice.roomCode + ' · ' + invoice.invoiceNumber : ''}</p></div><Badge variant="outline" className="border-blue-200 bg-blue-50 text-blue-800">TEST</Badge></div><p>{testMethodLabel(test.channel)} · Thành công</p><p className="text-xs text-muted-foreground">Tạo lúc: {historyDate(test.createdAt)}</p>{invoice && <><p className="text-xs text-muted-foreground">Chi tiết hóa đơn</p><HistoryAmounts invoice={invoice}/></>}<div className="flex justify-between gap-2 border-t border-border pt-2 font-semibold"><span>Số tiền thử</span><span className="tabular-nums">{paymentMoney(test.amountVnd)}</span></div></article>; })}</section>}
+    </div>
+  </div>;
+}
 
 export function ResidentPortalShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -16,6 +96,7 @@ export function ResidentPortalShell({ children }: { children: React.ReactNode })
   const {unreadCount}=useResidentLive();
   const [noticesOpen,setNoticesOpen]=useState(false);
   const [chatUnread,setChatUnread]=useState(0);
+  const [historyOpen,setHistoryOpen]=useState(false);
   const active=user.memberships.filter(m=>m.role==='resident'&&m.status==='active');
   const saved=localStorage.getItem('hkdn_tenant_id');
   const tenantId=active.find(m=>m.tenantId===saved)?.tenantId??(active.length===1?active[0]?.tenantId:'')??'';
@@ -38,6 +119,7 @@ export function ResidentPortalShell({ children }: { children: React.ReactNode })
       <div className="flex items-center gap-1 shrink-0">
         <button type="button" className="relative w-9 h-9 flex items-center justify-center text-muted rounded-sm hover:bg-slate-50" aria-label={"Thông báo, "+unreadCount+" chưa đọc"} aria-expanded={noticesOpen} onClick={()=>setNoticesOpen(v=>!v)}><Bell className="w-4 h-4"/>{unreadCount>0&&<span className="absolute top-0 right-0 rounded-full bg-red-600 text-white text-[9px] min-w-4 px-1">{unreadCount}</span>}</button>
         <button type="button" onClick={() => window.dispatchEvent(new Event('hkdn:open-room-chat'))} aria-label={'Chat với chủ nhà, '+chatUnread+' tin chưa đọc'} title="Chat với chủ nhà" className="relative w-9 h-9 flex items-center justify-center text-muted rounded-sm hover:bg-slate-50 hover:text-navy"><MessageCircle className="w-4 h-4" />{chatUnread>0&&<span className="absolute top-0 right-0 rounded-full bg-red-600 text-white text-[9px] min-w-4 px-1">{chatUnread}</span>}</button>
+        <button type="button" onClick={()=>setHistoryOpen(true)} aria-label="Lịch sử thanh toán" title="Lịch sử thanh toán" aria-expanded={historyOpen} className="w-9 h-9 flex items-center justify-center text-muted rounded-sm hover:bg-slate-50 hover:text-navy focus-visible:outline focus-visible:outline-2 focus-visible:outline-navy"><History className="w-4 h-4"/></button>
         <Link href={profileUrl} aria-label="Mở hồ sơ cá nhân" className="rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-navy">
           {user.avatarUrl ? <img src={user.avatarUrl} alt="" className="w-7 h-7 rounded-full object-cover" />
             : <div className="w-7 h-7 rounded-full bg-navy flex items-center justify-center text-white" title="Tài khoản cá nhân"><User className="w-4 h-4" /></div>}
@@ -58,7 +140,8 @@ export function ResidentPortalShell({ children }: { children: React.ReactNode })
           : <Link key={label} href={href} className={className}>{content}</Link>;
       })}
     </nav>
-              <Dialog open={noticesOpen} onOpenChange={setNoticesOpen}><DialogHeader><DialogTitle>Thông báo</DialogTitle><DialogDescription>Thông báo của chủ trọ và hóa đơn của bạn</DialogDescription></DialogHeader><ResidentNoticesCard/></Dialog>
+    <Dialog open={noticesOpen} onOpenChange={setNoticesOpen}><DialogHeader><DialogTitle>Thông báo</DialogTitle><DialogDescription>Thông báo của chủ trọ và hóa đơn của bạn</DialogDescription></DialogHeader><ResidentNoticesCard/></Dialog>
+    <Dialog open={historyOpen} onOpenChange={setHistoryOpen} className="max-w-[26rem] max-h-[90dvh] [&>[data-slot=dialog]]:gap-3 [&>[data-slot=dialog]]:p-4"><DialogHeader><DialogTitle>Lịch sử thanh toán</DialogTitle><DialogDescription>Tiền phòng, điện nước và các khoản đã đóng của bạn.</DialogDescription></DialogHeader>{historyOpen && <ResidentPaymentHistory key={tenantId} tenantId={tenantId}/>}</Dialog>
     <RoomChatWidget resident initialTenantId={tenantId} onUnreadChange={setChatUnread} />
-</div>;
+  </div>;
 }

@@ -132,6 +132,10 @@ export function ContractsPage() {
   const [renewOpen,setRenewOpen]=React.useState(false);
   const [renewDate,setRenewDate]=React.useState('');
   const [settlementOpen,setSettlementOpen]=React.useState(false);
+  const [settlementPreview,setSettlementPreview]=React.useState<{eligible:false;reason:string}|{eligible:true;month:string;rentVnd:number;electricityVnd:number;waterVnd:number;otherVnd:number;totalPaidVnd:number;refundVnd:number;depositConfirmed:boolean;previewKey:string}|null>(null);
+  const [settlementLoading,setSettlementLoading]=React.useState(false);
+  const [settlementContractId,setSettlementContractId]=React.useState('');
+  const settlementRequest=React.useRef(0);
   const [paidDeposit,setPaidDeposit]=React.useState('');
   const [finalCharges,setFinalCharges]=React.useState('');
   const [settlementEvidence,setSettlementEvidence]=React.useState('');
@@ -304,10 +308,17 @@ export function ContractsPage() {
   }
 
 
-  function terminateContract(contract: Contract) {
+  async function terminateContract(contract: Contract) {
     if(role!=='admin')return;
+    const seq=++settlementRequest.current;
+    setSettlementContractId(contract.id);setSettlementPreview(null);setSettlementLoading(true);
     setPaidDeposit(contract.depositPaidVnd??'');
     setFinalCharges('');setSettlementEvidence('');setSettlementNote('');setSettlementConfirmed(false);setError('');setSettlementOpen(true);
+    try{
+      const result=await request('/me/contracts/'+contract.id+'/settlement-preview');
+      if(seq===settlementRequest.current)setSettlementPreview(result.data);
+    }catch(cause){if(seq===settlementRequest.current)setError(cause instanceof Error?cause.message:'Không tải được thông tin quyết toán. Vui lòng mở lại.');}
+    finally{if(seq===settlementRequest.current)setSettlementLoading(false);}
   }
   async function submitRenew(e:React.FormEvent){
     e.preventDefault();if(!selected)return;setSaving(true);setError('');
@@ -315,8 +326,11 @@ export function ContractsPage() {
     catch(cause){setError(cause instanceof Error?cause.message:'Không gia hạn được.');}finally{setSaving(false);}
   }
   async function submitSettlement(e:React.FormEvent){
-    e.preventDefault();if(!selected||!settlementConfirmed)return;setSaving(true);setError('');
-    try{await request('/me/contracts/'+selected.id+'/settlement',{method:'POST',body:JSON.stringify({depositPaidVnd:Number(paidDeposit),finalChargesVnd:Number(finalCharges),evidenceCode:settlementEvidence,note:settlementNote,confirmed:true})});setSettlementOpen(false);notify('Đã xác nhận quyết toán và kết thúc hợp đồng.');await load();}
+    e.preventDefault();
+    if(!selected||selected.id!==settlementContractId||settlementLoading||!settlementPreview||saving||(!settlementPreview.eligible&&!settlementConfirmed))return;
+    setSaving(true);setError('');
+    const body=settlementPreview.eligible?{mode:'paid_invoice',previewKey:settlementPreview.previewKey,confirmed:true}:{depositPaidVnd:Number(paidDeposit),finalChargesVnd:Number(finalCharges),evidenceCode:settlementEvidence,note:settlementNote,confirmed:true};
+    try{await request('/me/contracts/'+selected.id+'/settlement',{method:'POST',body:JSON.stringify(body)});setSettlementOpen(false);notify('Đã xác nhận trả phòng và kết thúc hợp đồng.');await load();}
     catch(cause){setError(cause instanceof Error?cause.message:'Không quyết toán được.');}finally{setSaving(false);}
   }
 
@@ -924,16 +938,32 @@ export function ContractsPage() {
         </form>
       </Dialog>
       <Dialog open={settlementOpen} onOpenChange={setSettlementOpen}>
-        <DialogHeader><DialogTitle>Quyết toán trả phòng</DialogTitle><DialogDescription>Chốt điện nước, xử lý hóa đơn/công nợ trước khi xác nhận; chỉ nhập phí cuối kỳ chưa ghi hóa đơn.</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Quyết toán trả phòng</DialogTitle><DialogDescription>{settlementPreview?.eligible?'Hóa đơn tháng này đã được thanh toán đầy đủ.':'Kiểm tra hóa đơn, công nợ và tiền cọc trước khi trả phòng.'}</DialogDescription></DialogHeader>
         <form className="grid gap-3" onSubmit={submitSettlement}>
-          <label className="text-sm">Tiền cọc thực nhận (đ)<input required type="number" min="0" step="1" value={paidDeposit} readOnly={selected?.depositPaidVnd!=null} onChange={e=>setPaidDeposit(e.target.value)} className="mt-1 h-10 w-full rounded border border-border px-3"/></label>
-          <label className="text-sm">Phí cuối kỳ chưa lập hóa đơn (đ)<input required type="number" min="0" step="1" value={finalCharges} onChange={e=>setFinalCharges(e.target.value)} className="mt-1 h-10 w-full rounded border border-border px-3"/></label>
-          <div className="grid grid-cols-2 gap-3 rounded border border-border p-3 text-sm"><div>Hoàn cọc<strong className="block">{moneyLabel(Math.max(0,Number(paidDeposit)-Number(finalCharges)))}</strong></div><div>Thu thêm<strong className="block">{moneyLabel(Math.max(0,Number(finalCharges)-Number(paidDeposit)))}</strong></div></div>
-          <label className="text-sm">Mã chứng từ<input required maxLength={64} value={settlementEvidence} onChange={e=>setSettlementEvidence(e.target.value)} className="mt-1 h-10 w-full rounded border border-border px-3"/></label>
-          <label className="text-sm">Chi tiết phí và xử lý cọc<textarea required minLength={5} maxLength={500} value={settlementNote} onChange={e=>setSettlementNote(e.target.value)} className="mt-1 w-full rounded border border-border p-3"/></label>
-          <label className="flex items-start gap-2 text-sm"><input type="checkbox" required checked={settlementConfirmed} onChange={e=>setSettlementConfirmed(e.target.checked)}/>Tôi xác nhận đã thực thu/hoàn số tiền hiển thị và kết thúc hợp đồng.</label>
+          {settlementLoading ? <div role="status" className="rounded border border-border p-4 text-sm text-muted-foreground">Đang kiểm tra hóa đơn và tiền cọc…</div> : settlementPreview?.eligible ? <>
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800"><span>Kỳ thanh toán {settlementPreview.month}</span><Badge variant="outline" className="border-emerald-300 text-emerald-700">Đã thanh toán</Badge></div>
+            <dl className="divide-y divide-border rounded-lg border border-border px-4 text-sm">
+              <div className="flex justify-between gap-3 py-3"><dt>Tiền phòng đã đóng</dt><dd className="font-medium">{moneyLabel(settlementPreview.rentVnd)}</dd></div>
+              <div className="flex justify-between gap-3 py-3"><dt>Tiền điện đã đóng</dt><dd className="font-medium">{moneyLabel(settlementPreview.electricityVnd)}</dd></div>
+              <div className="flex justify-between gap-3 py-3"><dt>Tiền nước đã đóng</dt><dd className="font-medium">{moneyLabel(settlementPreview.waterVnd)}</dd></div>
+              {settlementPreview.otherVnd!==0&&<div className="flex justify-between gap-3 py-3"><dt>Khoản khác</dt><dd>{moneyLabel(settlementPreview.otherVnd)}</dd></div>}
+              <div className="flex justify-between gap-3 py-3 font-semibold"><dt>Tổng đã thanh toán</dt><dd>{moneyLabel(settlementPreview.totalPaidVnd)}</dd></div>
+              <div className="flex justify-between gap-3 py-3"><dt>Còn phải thu</dt><dd className="font-semibold text-emerald-700">{moneyLabel(0)}</dd></div>
+            </dl>
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-emerald-800"><p className="text-sm font-medium">Tiền cọc hoàn trả cho cư dân</p><strong className="mt-1 block text-2xl">{moneyLabel(settlementPreview.refundVnd)}</strong><p className="mt-2 text-xs">{settlementPreview.depositConfirmed?'Theo tiền cọc thực nhận đã ghi trong hợp đồng.':'Theo mức cọc hợp đồng (chưa có xác nhận thực nhận). Chỉ xác nhận nếu đã thực nhận đúng số cọc này.'}</p></div>
+            <p className="text-sm text-muted-foreground">Chỉ bấm xác nhận sau khi đã hoàn cọc thực tế (nếu có). Hợp đồng sẽ kết thúc và khoản hoàn cọc được ghi vào sổ thu chi.</p>
+            <button type="submit" disabled={saving} className="h-10 rounded bg-primary text-primary-foreground disabled:opacity-50">{saving?'Đang xác nhận…':'Xác nhận trả phòng'}</button>
+          </> : settlementPreview ? <>
+            <p className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">{settlementPreview.reason} Vui lòng xử lý theo luồng quyết toán đầy đủ bên dưới.</p>
+            <label className="text-sm">Tiền cọc thực nhận (đ)<input required type="number" min="0" step="1" value={paidDeposit} readOnly={selected?.depositPaidVnd!=null} onChange={e=>setPaidDeposit(e.target.value)} className="mt-1 h-10 w-full rounded border border-border px-3"/></label>
+            <label className="text-sm">Phí cuối kỳ chưa lập hóa đơn (đ)<input required type="number" min="0" step="1" value={finalCharges} onChange={e=>setFinalCharges(e.target.value)} className="mt-1 h-10 w-full rounded border border-border px-3"/></label>
+            <div className="grid grid-cols-2 gap-3 rounded border border-border p-3 text-sm"><div>Hoàn cọc<strong className="block">{moneyLabel(Math.max(0,Number(paidDeposit)-Number(finalCharges)))}</strong></div><div>Thu thêm<strong className="block">{moneyLabel(Math.max(0,Number(finalCharges)-Number(paidDeposit)))}</strong></div></div>
+            <label className="text-sm">Mã chứng từ<input required maxLength={64} value={settlementEvidence} onChange={e=>setSettlementEvidence(e.target.value)} className="mt-1 h-10 w-full rounded border border-border px-3"/></label>
+            <label className="text-sm">Chi tiết phí và xử lý cọc<textarea required minLength={5} maxLength={500} value={settlementNote} onChange={e=>setSettlementNote(e.target.value)} className="mt-1 w-full rounded border border-border p-3"/></label>
+            <label className="flex items-start gap-2 text-sm"><input type="checkbox" required checked={settlementConfirmed} onChange={e=>setSettlementConfirmed(e.target.checked)}/>Tôi xác nhận đã thực thu/hoàn số tiền hiển thị và kết thúc hợp đồng.</label>
+            <button type="submit" disabled={saving||!settlementConfirmed} className="h-10 rounded bg-primary text-primary-foreground disabled:opacity-50">Xác nhận quyết toán</button>
+          </> : null}
           {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
-          <button type="submit" disabled={saving||!settlementConfirmed} className="h-10 rounded bg-primary text-primary-foreground disabled:opacity-50">Xác nhận quyết toán</button>
         </form>
       </Dialog>
       {previewOpen && previewRoom && (

@@ -14,9 +14,9 @@ export const loadResidentRequests=(tenantId:string)=>paymentApi<PaymentRequest[]
 export const loadBank=(tenantId:string)=>paymentApi<BankDetails>(tenantId,'/me/payment-instructions');
 export function paymentMoney(v:number){return new Intl.NumberFormat('vi-VN').format(v)+' đ';}
 
-export type SandboxPayment={channel:'bank_test'|'zalopay_test'|'zalopay_sandbox';id:string;invoiceId:string;amountVnd:number;status:'sandbox_pending'|'sandbox_paid'|'sandbox_failed';orderUrl?:string|null;createdAt:string};
+export type SandboxPayment={channel:'bank_test'|'zalopay_test'|'zalopay_sandbox'|'vnpay_test';id:string;invoiceId:string;amountVnd:number;status:'sandbox_pending'|'sandbox_paid'|'sandbox_failed';orderUrl?:string|null;createdAt:string};
 export type SandboxReview=SandboxPayment&{invoiceNumber:string;roomCode:string};
 export const loadSandbox=(tenantId:string)=>paymentApi<{enabled:boolean;localTestEnabled:boolean;rows:SandboxPayment[]}>(tenantId,'/me/resident/sandbox-payments');
 export const sandboxLabel=(status:SandboxPayment['status'])=>status==='sandbox_paid'?'Thành công (TEST)':status==='sandbox_failed'?'Thất bại / hết hạn':'Chờ thanh toán (TEST)';
 
-export const testMethodLabel=(channel:SandboxPayment['channel'])=>channel==='bank_test'?'Chuyển khoản mô phỏng':channel==='zalopay_test'?'ZaloPay mô phỏng':'ZaloPay Sandbox';
+export const testMethodLabel=(channel:SandboxPayment['channel'])=>channel==='vnpay_test'?'VNPAY (TEST)':channel==='bank_test'?'Chuyển khoản mô phỏng':channel==='zalopay_test'?'ZaloPay mô phỏng':'ZaloPay Sandbox';

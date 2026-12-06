@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import {
@@ -98,10 +98,8 @@ async function sandboxCall(endpoint: 'create' | 'query', body: Record<string, un
   } catch { return fail(503, 'Không kết nối được ZaloPay Sandbox. Hãy thử lại sau.'); }
 }
 const sandboxChannel = 'zalopay_sandbox';
-const testChannels = [sandboxChannel,'bank_test','zalopay_test'];
-export const localTestEnabled = (env: NodeJS.ProcessEnv = process.env) =>
-  env.NODE_ENV === 'development' && env.HKDN_LOCAL_PAYMENT_TEST !== 'false';
-const localTestInput = z.object({channel:z.enum(['bank_test','zalopay_test'])}).strict();
+const testChannels = [sandboxChannel,'bank_test','zalopay_test','vnpay_test'];
+export const localTestEnabled = () => false;
 
 export function createPaymentsRouter(portal: PortalContextHelpers): Router {
   const router = Router();
@@ -114,63 +112,11 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
     const resident=await db.resident.findFirst({where:{tenantId:ctx.tenantId,userId:ctx.user.id}});
     if(!resident)return fail(404,'Chưa có hồ sơ cư dân.');
     const rows=await db.paymentRequest.findMany({where:{tenantId:ctx.tenantId,channel:{in:testChannels},invoice:{residentId:resident.id}},orderBy:{createdAt:'desc'}});
-    res.json({data:{enabled:Boolean(sandboxConfig()),localTestEnabled:localTestEnabled(),rows:rows.map(x=>({id:x.id,channel:x.channel,invoiceId:x.invoiceId,amountVnd:Number(x.amountVnd),status:x.status,orderUrl:x.status==='sandbox_pending'?sandboxCheckoutUrl(x.decisionNote):null,createdAt:x.createdAt.toISOString()}))}});
+    res.json({data:{enabled:false,localTestEnabled:localTestEnabled(),rows:rows.map(x=>({id:x.id,channel:x.channel,invoiceId:x.invoiceId,amountVnd:Number(x.amountVnd),status:x.status,orderUrl:null,createdAt:x.createdAt.toISOString()}))}});
   });
-  // Local simulation: no banking API, real card details or real accounting writes.
-  router.post('/me/resident/invoices/:id/test-payment',async(req,res)=>{
-    const id=uuid.parse(req.params.id),input=localTestInput.parse(req.body);
-    if(!localTestEnabled())return fail(403,'Chỉ cho phép mô phỏng thanh toán trong môi trường phát triển.');
-    const data=await mutate(req,'resident.invoices.read',async(tx,ctx)=>{
-      const resident=await tx.resident.findFirst({where:{tenantId:ctx.tenantId,userId:ctx.user.id}});
-      if(!resident)return fail(404,'Chưa có hồ sơ cư dân.');
-      const invoice=await tx.invoice.findFirst({where:{id,tenantId:ctx.tenantId,residentId:resident.id,status:{notIn:['draft','void']}},include:{billingPeriod:true}});
-      if(!invoice)return fail(404,'Không tìm thấy hóa đơn của bạn.');
-      const invoiceMonth=/^\d{4}-\d{2}$/.test(invoice.billingPeriod.code)?invoice.billingPeriod.code:invoice.billingPeriod.endsOn.toISOString().slice(0,7);
-      const amount=Number(invoice.outstandingVnd);
-      if(invoiceMonth>toVietnamMonthKey()||!Number.isSafeInteger(amount)||amount<=0)return fail(409,'Hóa đơn không còn đủ điều kiện thanh toán thử.');
-      if(await tx.paymentRequest.findFirst({where:{invoiceId:id,tenantId:ctx.tenantId,status:'pending'}}))return fail(409,'Đang chờ xác nhận thanh toán thật.');
-      const prior=await tx.paymentRequest.findFirst({where:{invoiceId:id,tenantId:ctx.tenantId,channel:{in:testChannels},status:{in:['sandbox_pending','sandbox_paid']}}});
-      if(prior){
-        if(prior.status==='sandbox_paid'&&prior.channel===input.channel)return {id:prior.id,status:prior.status,amountVnd:Number(prior.amountVnd)};
-        return fail(409,prior.status==='sandbox_paid'?'Hóa đơn đã thanh toán thử thành công.':'Đang có giao dịch thử chờ xác minh.');
-      }
-      const record=await tx.paymentRequest.create({data:{tenantId:ctx.tenantId,invoiceId:id,amountVnd:amount,channel:input.channel,status:'sandbox_paid',externalReference:'TEST-'+randomUUID(),decidedAt:new Date()}});
-      await audit(tx,ctx,'payment.local_test.completed',record.id);
-      return {id:record.id,status:record.status,amountVnd:amount};
-    });
-    res.json({data});
-  });
-  router.post('/me/resident/invoices/:id/sandbox-payment',async(req,res)=>{
-    const id=uuid.parse(req.params.id), config=sandboxConfig();
-    if(!config)return fail(503,'ZaloPay Sandbox chưa được bật hoặc cấu hình App ID/Key1.');
-    const data=await mutate(req,'resident.invoices.read',async(tx,ctx)=>{
-      const resident=await tx.resident.findFirst({where:{tenantId:ctx.tenantId,userId:ctx.user.id}});
-      if(!resident)return fail(404,'Chưa có hồ sơ cư dân.');
-      const invoice=await tx.invoice.findFirst({where:{id,tenantId:ctx.tenantId,residentId:resident.id,status:{notIn:['draft','void']}},include:{billingPeriod:true}});
-      if(!invoice)return fail(404,'Không tìm thấy hóa đơn của bạn.');
-      const invoiceMonth=/^\d{4}-\d{2}$/.test(invoice.billingPeriod.code)?invoice.billingPeriod.code:invoice.billingPeriod.endsOn.toISOString().slice(0,7);
-      const amount=Number(invoice.outstandingVnd);
-      if(invoiceMonth>toVietnamMonthKey()||!Number.isSafeInteger(amount)||amount<=0)return fail(409,'Hóa đơn không còn đủ điều kiện thanh toán.');
-      if(await tx.paymentRequest.findFirst({where:{invoiceId:id,tenantId:ctx.tenantId,status:'pending'}}))return fail(409,'Đang có yêu cầu thanh toán thật chờ xác nhận.');
-      const prior=await tx.paymentRequest.findFirst({where:{invoiceId:id,tenantId:ctx.tenantId,channel:{in:testChannels},status:{in:['sandbox_pending','sandbox_paid']}}});
-      if(prior){
-        if(prior.status==='sandbox_paid')return fail(409,'Hóa đơn đã được thanh toán thử.');
-        return {id:prior.id,orderUrl:sandboxCheckoutUrl(prior.decisionNote)};
-      }
-      const app_trans_id=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ho_Chi_Minh',year:'2-digit',month:'2-digit',day:'2-digit'}).format(new Date()).replace(/-/g,'')+'_'+randomUUID().replace(/-/g,'');
-      const app_id=config.appId, app_user=resident.id, app_time=Date.now();
-      const embed_data=JSON.stringify({redirecturl:config.redirectUrl+'?sandboxInvoice='+id,preferred_payment_method:['domestic_card','account']});
-      const item=JSON.stringify([{itemid:id,itemname:'HKDN invoice TEST',itemprice:amount,itemquantity:1}]);
-      const mac=sandboxMac(config.key,[app_id,app_trans_id,app_user,amount,app_time,embed_data,item]);
-      const result=await sandboxCall('create',{app_id,app_trans_id,app_user,app_time,amount,embed_data,item,mac,bank_code:'',description:'HKDN TEST '+invoice.invoiceNumber});
-      const orderUrl=sandboxCheckoutUrl(result.order_url);
-      if(result.return_code!==1||!orderUrl)return fail(502,'ZaloPay Sandbox không tạo được giao dịch. Kiểm tra App ID và quyền thanh toán ATM.');
-      const record=await tx.paymentRequest.create({data:{tenantId:ctx.tenantId,invoiceId:id,amountVnd:amount,channel:sandboxChannel,status:'sandbox_pending',externalReference:app_trans_id,decisionNote:orderUrl}});
-      await audit(tx,ctx,'payment.sandbox.created',record.id);
-      return {id:record.id,orderUrl};
-    });
-    res.json({data});
-  });
+  // Online payment creation is retired; retain historical records for audit.
+  router.post('/me/resident/invoices/:id/test-payment',()=>fail(403,'Chỉ hỗ trợ thanh toán bằng tiền mặt.'));
+  router.post('/me/resident/invoices/:id/sandbox-payment',()=>fail(403,'Chỉ hỗ trợ thanh toán bằng tiền mặt.'));
   router.post('/me/resident/sandbox-payments/:id/query',async(req,res)=>{
     const id=uuid.parse(req.params.id), config=sandboxConfig();
     if(!config)return fail(503,'ZaloPay Sandbox chưa được cấu hình.');
@@ -230,6 +176,7 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
     res.json({data:requests.map(x=>({id:x.id,invoiceId:x.invoiceId,amountVnd:Number(x.amountVnd),channel:x.channel,status:x.status,decisionNote:x.decisionNote,createdAt:x.createdAt.toISOString()}))});
   });
   router.post('/me/resident/invoices/:id/payment-requests',async(req,res)=>{
+    if(req.body?.channel !== 'cash') return fail(403,'Chỉ hỗ trợ thanh toán bằng tiền mặt.');
     const invoiceId=uuid.parse(req.params.id),input=submissionSchema.parse(req.body);
     const item=await mutate(req,'resident.invoices.read',async(tx,ctx)=>{
       const resident=await tx.resident.findFirst({where:{tenantId:ctx.tenantId,userId:ctx.user.id}});

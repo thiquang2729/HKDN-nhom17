@@ -345,15 +345,63 @@ router.post('/me/reservations/:id/cancel',async(req,res)=>{
     });
     res.json({data});
   });
+  async function getQuickSettlement(tx:Tx, actorMember:{role:string;status:string}, tenantId:string, c:{id:string;roomId:string;startsOn:Date;depositPaidVnd:Prisma.Decimal|null;requiredDepositVnd:Prisma.Decimal}) {
+    const month=day().toISOString().slice(0,7);
+    const blocked=(reason:string)=>({eligible:false as const,reason});
+    if(c.startsOn>day())return blocked('Hợp đồng chưa bắt đầu.');
+    const [invoices,debt,surcharges,latest]=await Promise.all([
+      tx.invoice.findMany({where:{tenantId,contractId:c.id,billingPeriod:{code:month},status:{notIn:['void','draft']}},include:{lines:{include:{meterReading:true}}},orderBy:{id:'asc'}}),
+      getContractOutstandingDebt(tx,actorMember,tenantId,c.id),
+      getContractUnbilledTicketSurcharges(tx,actorMember,tenantId,c.id),
+      getLatestRoomReadings(tx,actorMember,tenantId,c.roomId),
+    ]);
+    if(debt.totalOutstandingVnd>0)return blocked('Hợp đồng còn công nợ chưa thanh toán.');
+    if(surcharges.totalUnbilledSurchargeVnd>0)return blocked('Còn phụ thu sửa chữa chưa lập hóa đơn.');
+    if(!invoices.length||invoices.some(i=>i.status!=='paid'||Number(i.outstandingVnd)!==0))return blocked('Chưa có hóa đơn tháng này đã thanh toán đầy đủ.');
+    const lines=invoices.flatMap(i=>i.lines);
+    if(!lines.some(l=>l.kind==='rent'))return blocked('Hóa đơn chưa có tiền phòng.');
+    for(const utility of ['electricity','water'] as const){
+      const reading=lines.filter(l=>l.kind===utility&&l.meterReading).map(l=>l.meterReading!).sort((a,b)=>b.readAt.getTime()-a.readAt.getTime())[0];
+      const newest=latest[utility];
+      if(!reading||!reading.lockedForBilling||!newest||newest.currentValue!==Number(reading.currentValue))return blocked('Chưa có đủ chỉ số điện nước đã thanh toán hoặc có chỉ số mới cần xử lý.');
+    }
+    const sum=(kind:string)=>lines.filter(l=>l.kind===kind).reduce((s,l)=>s+Number(l.amountVnd),0);
+    const depositConfirmed=c.depositPaidVnd!==null;
+    const refundVnd=Number(c.depositPaidVnd??c.requiredDepositVnd);
+    const rentVnd=sum('rent'),electricityVnd=sum('electricity'),waterVnd=sum('water');
+    const totalPaidVnd=invoices.reduce((s,i)=>s+Number(i.paidVnd),0);
+    const otherVnd=totalPaidVnd-rentVnd-electricityVnd-waterVnd;
+    const previewKey=digest(JSON.stringify({month,invoices:invoices.map(i=>[i.id,i.version]),rentVnd,electricityVnd,waterVnd,totalPaidVnd,refundVnd,depositConfirmed,latest}));
+    return {eligible:true as const,month,rentVnd,electricityVnd,waterVnd,otherVnd,totalPaidVnd,refundVnd,depositConfirmed,previewKey};
+  }
+  router.get('/me/contracts/:id/settlement-preview',async(req,res)=>{
+    const id=uuid.parse(req.params.id);
+    const ctx=await context(req,'contract.manage');
+    const c=await db.contract.findFirst({where:{id,tenantId:ctx.tenantId,status:'active'}});
+    if(!c)return fail(409,'Hợp đồng đã kết thúc hoặc không tồn tại.');
+    res.json({data:await getQuickSettlement(db,ctx.member,ctx.tenantId,c)});
+  });
   router.post('/me/contracts/:id/settlement',async(req,res)=>{
     const id=uuid.parse(req.params.id);
-    const input=z.object({depositPaidVnd:z.number().int().min(0).max(9e12),finalChargesVnd:z.number().int().min(0).max(9e12),evidenceCode:z.string().trim().min(2).max(64),note:z.string().trim().min(5).max(500),confirmed:z.literal(true)}).strict().parse(req.body);
+    const parsed=z.union([
+      z.object({mode:z.literal('paid_invoice'),previewKey:z.string().regex(/^[a-f0-9]{64}$/),confirmed:z.literal(true)}).strict(),
+      z.object({depositPaidVnd:z.number().int().min(0).max(9e12),finalChargesVnd:z.number().int().min(0).max(9e12),evidenceCode:z.string().trim().min(2).max(64),note:z.string().trim().min(5).max(500),confirmed:z.literal(true)}).strict(),
+    ]).parse(req.body);
     const data=await mutate(req,'contract.manage',async(tx,ctx)=>{
       const c=await tx.contract.findFirst({where:{id,tenantId:ctx.tenantId,status:'active'}});
       if(!c)return fail(409,'Hợp đồng đã kết thúc hoặc không tồn tại.');
       if(c.startsOn>day())return fail(409,'Hợp đồng chưa bắt đầu.');
-      if(c.depositPaidVnd!==null&&Number(c.depositPaidVnd)!==input.depositPaidVnd)return fail(422,'Tiền cọc thực nhận không khớp dữ liệu hợp đồng.');
-      await verifyAndLockContractTermination(tx,ctx.member,ctx.tenantId,c);
+      let input:{depositPaidVnd:number;finalChargesVnd:number;evidenceCode:string;note:string};
+      if('mode' in parsed){
+        const preview=await getQuickSettlement(tx,ctx.member,ctx.tenantId,c);
+        if(!preview.eligible)return fail(409,preview.reason);
+        if(preview.previewKey!==parsed.previewKey)return fail(409,'Dữ liệu đã thay đổi. Vui lòng mở lại quyết toán.');
+        input={depositPaidVnd:preview.refundVnd,finalChargesVnd:0,evidenceCode:'QT-'+id,note:'Quyết toán hóa đơn đã thanh toán '+preview.month+'; phòng '+preview.rentVnd+'; điện '+preview.electricityVnd+'; nước '+preview.waterVnd+'; hoàn cọc '+preview.refundVnd+(preview.depositConfirmed?'':' (chủ trọ xác nhận đã nhận cọc theo hợp đồng và đã hoàn cọc).')};
+      }else{
+        input=parsed;
+        if(c.depositPaidVnd!==null&&Number(c.depositPaidVnd)!==input.depositPaidVnd)return fail(422,'Tiền cọc thực nhận không khớp dữ liệu hợp đồng.');
+        await verifyAndLockContractTermination(tx,ctx.member,ctx.tenantId,c);
+      }
       const refundVnd=Math.max(0,input.depositPaidVnd-input.finalChargesVnd),collectVnd=Math.max(0,input.finalChargesVnd-input.depositPaidVnd);
       const settlement=await tx.contractSettlement.create({data:{tenantId:ctx.tenantId,contractId:id,depositPaidVnd:input.depositPaidVnd,finalChargesVnd:input.finalChargesVnd,refundVnd,collectVnd,evidenceCode:input.evidenceCode,note:input.note,actorId:ctx.user.id}});
       if(refundVnd||collectVnd)await tx.cashLedgerEntry.create({data:{tenantId:ctx.tenantId,direction:refundVnd?'out':'in',category:refundVnd?'Hoàn cọc':'Thu quyết toán',description:'Quyết toán hợp đồng '+id,amountVnd:refundVnd||collectVnd,actorId:ctx.user.id,actorName:ctx.user.displayName,channelLabel:'Quyết toán trả phòng',evidenceCode:input.evidenceCode,idempotencyKey:'settlement:'+id}});
