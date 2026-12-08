@@ -66,20 +66,48 @@ export function buildInvoicePdfBuffer(data: InvoicePdfInput): Buffer {
   lines.push(`Da thu phan bo: ${fmtVnd(invoice.paidVnd)}`);
   lines.push(`Con no hoa don nay: ${fmtVnd(invoice.outstandingVnd)}`);
 
-  const textOps: string[] = ['BT', '/F1 10 Tf', '42 790 Td', '14 TL'];
-  for (const rawLine of lines.slice(0, 48)) {
-    textOps.push(`(${toPdfAscii(rawLine)}) Tj T*`);
+  const LINES_PER_PAGE = 48;
+  const pages: string[][] = [];
+  for (let i = 0; i < lines.length; i += LINES_PER_PAGE) {
+    pages.push(lines.slice(i, i + LINES_PER_PAGE));
   }
-  textOps.push('ET');
-  const streamContent = textOps.join('\n');
-  const streamBytes = Buffer.byteLength(streamContent, 'utf8');
+  if (pages.length === 0) pages.push(['']);
 
+  // Object 1: Catalog, Object 2: Pages, Object 3: Font, then for each page: Page obj + Content obj
+  const fontObjId = 3;
+  const pageObjIds: number[] = [];
+  const pageAndContentObjs: string[] = [];
+
+  pages.forEach((pageLines, idx) => {
+    const pageObjId = 4 + idx * 2;
+    const contentObjId = pageObjId + 1;
+    pageObjIds.push(pageObjId);
+
+    const textOps: string[] = ['BT', '/F1 10 Tf', '42 790 Td', '14 TL'];
+    for (const rawLine of pageLines) {
+      textOps.push(`(${toPdfAscii(rawLine)}) Tj T*`);
+    }
+    if (pages.length > 1) {
+      textOps.push(`(--- Trang ${idx + 1}/${pages.length} ---) Tj T*`);
+    }
+    textOps.push('ET');
+    const streamContent = textOps.join('\n');
+    const streamBytes = Buffer.byteLength(streamContent, 'utf8');
+
+    pageAndContentObjs.push(
+      `${pageObjId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 ${fontObjId} 0 R >> >> /Contents ${contentObjId} 0 R >>\nendobj\n`,
+    );
+    pageAndContentObjs.push(
+      `${contentObjId} 0 obj\n<< /Length ${streamBytes} >>\nstream\n${streamContent}\nendstream\nendobj\n`,
+    );
+  });
+
+  const kidsRef = pageObjIds.map((id) => `${id} 0 R`).join(' ');
   const objects = [
     '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
-    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
-    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n',
-    '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
-    `5 0 obj\n<< /Length ${streamBytes} >>\nstream\n${streamContent}\nendstream\nendobj\n`,
+    `2 0 obj\n<< /Type /Pages /Kids [${kidsRef}] /Count ${pages.length} >>\nendobj\n`,
+    `${fontObjId} 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n`,
+    ...pageAndContentObjs,
   ];
 
   let pdf = '%PDF-1.4\n';

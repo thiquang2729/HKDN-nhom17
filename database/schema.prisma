@@ -21,6 +21,7 @@ model User {
   sessions Session[]
   residents Resident[]
   noticeReads NoticeRead[]
+  roomChatMessages RoomChatMessage[]
   @@index([avatarFileId])
 }
 model Organization {
@@ -51,6 +52,10 @@ model Organization {
   notices Notice[]
   outboxJobs OutboxJob[]
   files FileObject[]
+  roomReservations RoomReservation[]
+  contractParticipants ContractParticipant[]
+  contractSettlements ContractSettlement[]
+  roomChatMessages RoomChatMessage[]
 }
 model Floor {
   id String @id @default(uuid()) @db.Char(36)
@@ -91,6 +96,8 @@ model Room {
   meterReadings MeterReading[]
   invoices Invoice[]
   tickets Ticket[]
+  reservations RoomReservation[]
+  chatMessages RoomChatMessage[]
   @@unique([tenantId,code])
   @@unique([id,tenantId])
 }
@@ -108,6 +115,7 @@ model Resident {
   debtReminders DebtReminder[]
   tickets Ticket[]
   noticeRecipients NoticeRecipient[]
+  contractParticipants ContractParticipant[]
   @@unique([tenantId,userId])
   @@unique([tenantId,nationalIdHash])
   @@unique([id,tenantId])
@@ -129,6 +137,8 @@ model RoomReservation {
   refundEvidenceCode String? @db.VarChar(64)
   createdAt  DateTime @default(now()) @db.DateTime(3)
   updatedAt  DateTime @updatedAt @db.DateTime(3)
+  tenant     Organization @relation(fields:[tenantId], references:[id])
+  room       Room @relation(fields:[roomId, tenantId], references:[id, tenantId])
 
   @@index([tenantId, status, expiresAt])
   @@index([roomId, status, expiresAt])
@@ -151,9 +161,27 @@ model Contract {
   invoices Invoice[]
   tickets Ticket[]
   services ContractService[]
+  participants ContractParticipant[]
+  settlement ContractSettlement?
   @@unique([id,tenantId])
   @@index([roomId,status])
   @@index([residentId,status])
+}
+model ContractParticipant {
+  id String @id @default(uuid()) @db.Char(36)
+  tenantId String @db.Char(36)
+  contractId String @db.Char(36)
+  residentId String @db.Char(36)
+  isPrimaryPayer Boolean @default(false)
+  joinedOn DateTime @db.Date
+  leftOn DateTime? @db.Date
+  createdAt DateTime @default(now())
+  tenant Organization @relation(fields:[tenantId], references:[id])
+  contract Contract @relation(fields:[contractId, tenantId], references:[id, tenantId], onDelete: Cascade)
+  resident Resident @relation(fields:[residentId, tenantId], references:[id, tenantId])
+  @@unique([contractId, residentId])
+  @@index([tenantId, contractId])
+  @@index([tenantId, residentId])
 }
 model ContractSettlement {
   id String @id @default(uuid()) @db.Char(36)
@@ -167,6 +195,9 @@ model ContractSettlement {
   note String @db.VarChar(500)
   actorId String @db.Char(36)
   confirmedAt DateTime @default(now())
+  tenant Organization @relation(fields:[tenantId], references:[id])
+  contract Contract @relation(fields:[contractId, tenantId], references:[id, tenantId])
+  @@unique([contractId, tenantId])
   @@index([tenantId, confirmedAt])
 }
 model Session {
@@ -412,9 +443,11 @@ model PaymentRequest {
   expiresAt DateTime?
   createdAt DateTime @default(now())
   invoice Invoice @relation(fields:[invoiceId,tenantId],references:[id,tenantId])
+  evidenceFile FileObject? @relation(fields:[evidenceFileId],references:[id],onDelete:SetNull)
   @@index([tenantId,status,createdAt])
   @@index([invoiceId,status])
   @@index([tenantId,channel,status,createdAt])
+  @@index([evidenceFileId])
 }
 
 model BankWebhookEvent {
@@ -727,6 +760,8 @@ model FileObject {
   tickets Ticket[]
   ticketAttachments TicketAttachment[]
   noticeAttachments NoticeAttachment[]
+  paymentRequests PaymentRequest[]
+  roomChatMessages RoomChatMessage[]
   @@index([tenantId, purpose, createdAt])
   @@index([uploadedById, createdAt])
   @@index([status])
@@ -744,7 +779,12 @@ model RoomChatMessage {
   fileName     String?  @db.VarChar(255)
   mimeType     String?  @db.VarChar(100)
   createdAt    DateTime @default(now())
+  tenant       Organization @relation(fields:[tenantId], references:[id])
+  room         Room @relation(fields:[roomId, tenantId], references:[id, tenantId])
+  sender       User @relation(fields:[senderUserId], references:[id])
+  file         FileObject? @relation(fields:[fileId], references:[id], onDelete: SetNull)
 
   @@index([tenantId, roomId, createdAt])
   @@index([senderUserId, createdAt])
+  @@index([fileId])
 }

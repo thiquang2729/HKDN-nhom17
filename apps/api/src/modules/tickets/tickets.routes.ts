@@ -173,7 +173,7 @@ async function loadAssignableOperators(
   const members = await client.membership.findMany({
     where: {
       tenantId,
-      role: { in: ['landlord', 'manager'] },
+      role: { in: ['admin', 'landlord', 'manager'] },
       status: 'active',
       user: { status: 'active' },
     },
@@ -513,7 +513,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
           where: {
             tenantId: ctx.tenantId,
             userId: input.assigneeId,
-            role: { in: ['landlord', 'manager'] },
+            role: { in: ['admin', 'landlord', 'manager'] },
             status: 'active',
             user: { status: 'active' },
           },
@@ -656,7 +656,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
             where: {
               tenantId: ctx.tenantId,
               userId: input.assigneeId,
-              role: { in: ['landlord', 'manager'] },
+              role: { in: ['admin', 'landlord', 'manager'] },
               status: 'active',
               user: { status: 'active' },
             },

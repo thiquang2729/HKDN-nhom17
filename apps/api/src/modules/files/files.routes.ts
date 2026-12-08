@@ -270,14 +270,45 @@ export function createFilesRouter(
                   },
                   select: { id: true },
                 });
-                authorized = Boolean(match);
+                if (match) {
+                  authorized = true;
+                } else if (file.purpose === 'ticket_attachment') {
+                  // Also authorize RoomChatMessage media for residents of the same room (since contract.startsOn)
+                  const chatMsg = await db.roomChatMessage.findFirst({
+                    where: { tenantId: file.tenantId, fileId: file.id },
+                    select: { roomId: true, createdAt: true },
+                  });
+                  if (chatMsg) {
+                    const activeContract = await db.contract.findFirst({
+                      where: {
+                        tenantId: file.tenantId,
+                        residentId: resident.id,
+                        roomId: chatMsg.roomId,
+                        status: 'active',
+                        startsOn: { lte: chatMsg.createdAt },
+                      },
+                      select: { id: true },
+                    });
+                    authorized = Boolean(activeContract);
+                  }
+                }
               } else if (file.purpose === 'notice_attachment') {
+                const now = new Date();
                 const match = await db.notice.findFirst({
                   where: {
                     tenantId: file.tenantId,
                     status: 'published',
                     attachments: { some: { fileId: file.id } },
-                    recipients: { some: { residentId: resident.id } },
+                    AND: [
+                      { OR: [{ visibleFrom: null }, { visibleFrom: { lte: now } }] },
+                      { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+                      {
+                        OR: [
+                          { recipients: { some: { residentId: resident.id } } },
+                          { targetScope: 'all_residents', recipientSnapshotted: false },
+                        ],
+                      },
+                    ],
                   },
                   select: { id: true },
                 });

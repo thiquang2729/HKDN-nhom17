@@ -202,10 +202,11 @@ export async function createResidentTicket(
     priority: ResidentTicketPriority;
     attachments?: Array<{
       fileId: string;
-      mediaKind: 'image';
+      mediaKind: 'image' | 'video';
       fileName: string;
-      mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+      mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'video/mp4' | 'video/webm';
       byteSize: number;
+      durationSeconds?: number;
     }>;
   },
 ): Promise<ResidentTicketItem> {
@@ -226,6 +227,7 @@ export async function submitResidentTicketAcceptance(
   payload: {
     expectedVersion: number;
     decision: 'completed' | 'reopened';
+    rating?: number;
     note?: string;
   },
 ): Promise<ResidentTicketItem> {

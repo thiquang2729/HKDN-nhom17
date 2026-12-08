@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { CalendarDays, FileText, Plus, Printer, RefreshCw, Search, Settings2, X } from 'lucide-react';
+import { Bell, CalendarDays, CheckCircle2, FileText, Plus, Printer, RefreshCw, Search, Settings2, Trash2, UserPlus, X } from 'lucide-react';
 import { useOutletContext } from 'react-router-dom';
 import { Dialog, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
@@ -18,6 +18,16 @@ type ContractServiceSub = {
   quantity: number;
 };
 
+type ContractParticipantItem = {
+  id: string;
+  residentId: string;
+  displayName: string;
+  email: string;
+  phone: string | null;
+  isPrimaryPayer: boolean;
+  joinedOn: string;
+};
+
 type Contract = {
   id: string;
   contractNumber: string;
@@ -31,6 +41,9 @@ type Contract = {
   residentName: string;
   residentEmail: string;
   residentPhone: string | null;
+  participants?: ContractParticipantItem[];
+  daysRemaining?: number;
+  expiryReminderStage?: 'overdue' | 'within_15_days' | 'within_30_days' | 'normal';
   roomTenants: { name: string; startsOn: string; endsOn: string }[];
   services?: ContractServiceSub[];
   startsOn: string;
@@ -74,7 +87,8 @@ type ContractOptions = {
   services?: ServiceOption[];
 };
 
-type ContractState = 'active' | 'upcoming' | 'expired' | 'terminated';
+type ContractState = 'active' | 'pending_activation' | 'upcoming' | 'expired' | 'terminated';
+type ContractFilter = 'all' | ContractState | 'expiring_30' | 'expiring_15';
 
 const API = '/api/v1';
 
@@ -99,6 +113,7 @@ function basisLabel(basis: string): string {
 
 function stateOf(contract: Contract): ContractState {
   if (contract.status === 'terminated') return 'terminated';
+  if (contract.status === 'pending_activation') return 'pending_activation';
   if (contract.endsOn < today()) return 'expired';
   if (contract.startsOn > today()) return 'upcoming';
   return 'active';
@@ -106,6 +121,7 @@ function stateOf(contract: Contract): ContractState {
 
 const stateMeta: Record<ContractState, { label: string; tone: StatusTone }> = {
   active: { label: 'Đang hiệu lực', tone: 'occupied' },
+  pending_activation: { label: 'Chờ duyệt', tone: 'reserved' },
   upcoming: { label: 'Sắp bắt đầu', tone: 'reserved' },
   expired: { label: 'Đã hết hạn', tone: 'expiring' },
   terminated: { label: 'Đã kết thúc', tone: 'neutral' },
@@ -122,7 +138,8 @@ export function ContractsPage() {
   });
   const [selectedId, setSelectedId] = React.useState(() => new URLSearchParams(window.location.search).get('settle') ?? '');
   const [query, setQuery] = React.useState('');
-  const [filter, setFilter] = React.useState<'all' | ContractState>('all');
+  const [filter, setFilter] = React.useState<ContractFilter>('all');
+  const [addingParticipantId, setAddingParticipantId] = React.useState('');
   const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState('');
@@ -198,7 +215,14 @@ export function ContractsPage() {
     const term = query.trim().toLocaleLowerCase('vi');
     return contracts.filter((contract) => {
       const state = stateOf(contract);
-      const matchFilter = filter === 'all' || filter === state;
+      const matchFilter =
+        filter === 'all' ||
+        (filter === 'expiring_30'
+          ? contract.expiryReminderStage === 'within_30_days' ||
+            contract.expiryReminderStage === 'within_15_days'
+          : filter === 'expiring_15'
+            ? contract.expiryReminderStage === 'within_15_days'
+            : filter === state);
       const matchText =
         !term ||
         [
@@ -325,6 +349,90 @@ export function ContractsPage() {
     try{await request('/me/contracts/'+selected.id+'/renew',{method:'PATCH',body:JSON.stringify({endsOn:renewDate})});setRenewOpen(false);notify('Đã gia hạn hợp đồng.');await load();}
     catch(cause){setError(cause instanceof Error?cause.message:'Không gia hạn được.');}finally{setSaving(false);}
   }
+  async function activateContract(contract: Contract) {
+    setSaving(true);
+    setError('');
+    try {
+      await request(`/me/contracts/${contract.id}/activate`, { method: 'POST' });
+      notify(`Đã duyệt kích hoạt hợp đồng ${contract.contractNumber}.`);
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Không thể kích hoạt hợp đồng.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function sendExpiryReminders() {
+    setSaving(true);
+    setError('');
+    try {
+      const res = await request('/me/contracts/expiry-reminders', { method: 'POST' });
+      const sent = Number(res?.data?.sentCount ?? 0);
+      const checked = Number(res?.data?.checkedCount ?? 0);
+      notify(
+        sent > 0
+          ? `Đã gửi ${sent}/${checked} nhắc nhở sắp hết hạn (30/15 ngày).`
+          : `Đã kiểm tra ${checked} hợp đồng sắp hết hạn; tất cả đã được nhắc trước đó.`,
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Không gửi được nhắc hết hạn.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function addParticipant(contract: Contract) {
+    if (!addingParticipantId) return;
+    setSaving(true);
+    setError('');
+    try {
+      await request(`/me/contracts/${contract.id}/participants`, {
+        method: 'POST',
+        body: JSON.stringify({ residentId: addingParticipantId }),
+      });
+      setAddingParticipantId('');
+      notify('Đã thêm thành viên ở cùng vào hợp đồng.');
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Không thêm được thành viên.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function setPrimaryPayer(contract: Contract, participantId: string) {
+    setSaving(true);
+    setError('');
+    try {
+      await request(`/me/contracts/${contract.id}/participants/${participantId}/primary-payer`, {
+        method: 'PATCH',
+      });
+      notify('Đã cập nhật người đại diện thanh toán.');
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Không cập nhật được người đại diện.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function removeParticipant(contract: Contract, participantId: string) {
+    setSaving(true);
+    setError('');
+    try {
+      await request(`/me/contracts/${contract.id}/participants/${participantId}`, {
+        method: 'DELETE',
+      });
+      notify('Đã gỡ thành viên khỏi hợp đồng.');
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Không gỡ được thành viên.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function submitSettlement(e:React.FormEvent){
     e.preventDefault();
     if(!selected||selected.id!==settlementContractId||settlementLoading||!settlementPreview||saving||(!settlementPreview.eligible&&!settlementConfirmed))return;
@@ -359,7 +467,18 @@ export function ContractsPage() {
             Theo dõi thời hạn thuê, người ở và dịch vụ đăng ký theo từng hợp đồng.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          {role === 'admin' && (
+            <button
+              type="button"
+              onClick={() => void sendExpiryReminders()}
+              disabled={saving || loading}
+              className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-card px-3 text-sm hover:bg-accent disabled:opacity-50"
+            >
+              <Bell className="h-4 w-4" />
+              Nhắc hết hạn 30/15 ngày
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void load()}
@@ -419,12 +538,15 @@ export function ContractsPage() {
             </label>
             <select
               value={filter}
-              onChange={(event) => setFilter(event.target.value as typeof filter)}
+              onChange={(event) => setFilter(event.target.value as ContractFilter)}
               aria-label="Lọc trạng thái hợp đồng"
               className="h-9 rounded-md border border-border bg-background px-3 text-sm"
             >
               <option value="all">Tất cả trạng thái</option>
               <option value="active">Đang hiệu lực</option>
+              <option value="expiring_30">Sắp hết hạn ≤ 30 ngày</option>
+              <option value="expiring_15">Sắp hết hạn ≤ 15 ngày</option>
+              <option value="pending_activation">Chờ duyệt kích hoạt</option>
               <option value="upcoming">Sắp bắt đầu</option>
               <option value="expired">Đã hết hạn</option>
               <option value="terminated">Đã kết thúc</option>
@@ -549,6 +671,87 @@ export function ContractsPage() {
               <div className="border-t border-border px-5 py-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-foreground">
+                    Thành viên ở cùng ({selected.participants?.length ?? 1}/{selected.capacity})
+                  </span>
+                </div>
+                <ul className="mt-2 space-y-2 text-xs">
+                  {(selected.participants ?? []).map((p) => (
+                    <li key={p.id} className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-foreground">{p.displayName}</p>
+                        <p className="truncate text-[11px] text-muted-foreground">{p.email}</p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {p.isPrimaryPayer ? (
+                          <Badge variant="default" className="text-[10px]">
+                            Đại diện thanh toán
+                          </Badge>
+                        ) : (
+                          role === 'admin' &&
+                          selected.status !== 'terminated' && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => void setPrimaryPayer(selected, p.id)}
+                                className="rounded border border-border px-1.5 py-0.5 text-[11px] text-primary hover:bg-accent"
+                              >
+                                Đặt đại diện
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Gỡ ${p.displayName}`}
+                                disabled={saving}
+                                onClick={() => void removeParticipant(selected, p.id)}
+                                className="rounded p-1 text-destructive hover:bg-destructive/10"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          )
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                {role === 'admin' &&
+                  selected.status !== 'terminated' &&
+                  (selected.participants?.length ?? 1) < selected.capacity && (
+                    <div className="mt-2.5 flex gap-1.5">
+                      <select
+                        aria-label="Chọn cư dân ở cùng"
+                        value={addingParticipantId}
+                        onChange={(e) => setAddingParticipantId(e.target.value)}
+                        className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs"
+                      >
+                        <option value="">Thêm thành viên ở cùng...</option>
+                        {options.residents
+                          .filter(
+                            (r) =>
+                              !(selected.participants ?? []).some((p) => p.residentId === r.id),
+                          )
+                          .map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.displayName} ({r.email})
+                            </option>
+                          ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={saving || !addingParticipantId}
+                        onClick={() => void addParticipant(selected)}
+                        className="inline-flex h-8 items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
+                      >
+                        <UserPlus className="h-3.5 w-3.5" />
+                        Thêm
+                      </button>
+                    </div>
+                  )}
+              </div>
+
+              <div className="border-t border-border px-5 py-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-foreground">
                     Dịch vụ đăng ký ({selected.services?.length ?? 0})
                   </span>
                   {role === 'admin' && selected.status !== 'terminated' && (
@@ -589,6 +792,17 @@ export function ContractsPage() {
                   <Printer className="h-4 w-4" />
                   Xem / in hợp đồng
                 </button>
+                {role === 'admin' && selected.status === 'pending_activation' && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void activateContract(selected)}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    Duyệt kích hoạt
+                  </button>
+                )}
                 {role === 'admin' && selected.status === 'active' && (<button type="button" disabled={saving} onClick={()=>{setRenewDate('');setError('');setRenewOpen(true)}} className="h-9 rounded-md border border-border px-3 text-sm">Gia hạn</button>)}
                 {role === 'admin' && selected.status === 'active' && selected.startsOn <= today() && (
                   <button

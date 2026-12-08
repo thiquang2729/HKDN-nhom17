@@ -4,6 +4,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { spaPath } from '@/ported/compat/navigation';
 import { Skeleton } from '@/components/ui/skeleton';
+import { fetchWithSessionRefresh, refreshPortalSession } from '@/features/admin/lib/tenant-context';
 import { authWebUrl, classifySession, handoffBlocked, type PortalUser } from '../../lib/portal-auth';
 
 const SessionContext = createContext<PortalUser | null>(null);
@@ -41,7 +42,7 @@ export function PortalSessionGate({ children }: { children: React.ReactNode }) {
       if (checking || navigating || controller.signal.aborted) return;
       checking = true;
       try {
-        const response = await fetch('/api/v1/me', {
+        const response = await fetchWithSessionRefresh('/api/v1/me', {
           credentials: 'same-origin', cache: 'no-store',
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
         });
@@ -71,11 +72,16 @@ export function PortalSessionGate({ children }: { children: React.ReactNode }) {
     const onVisible = () => { if (document.visibilityState === 'visible') void check(); };
     void check();
     const timer = window.setInterval(onVisible, 60000);
+    const keepAliveTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshPortalSession(true);
+      }
+    }, 12 * 60_000);
     window.addEventListener('focus', onVisible);
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('pageshow', onVisible);
     return () => {
-      controller.abort(); window.clearInterval(timer);
+      controller.abort(); window.clearInterval(timer); window.clearInterval(keepAliveTimer);
       window.removeEventListener('focus', onVisible);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('pageshow', onVisible);

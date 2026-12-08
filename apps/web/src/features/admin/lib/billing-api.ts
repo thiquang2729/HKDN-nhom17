@@ -283,6 +283,7 @@ export async function fetchInvoicesApi(params?: {
   if (params?.billingPeriodId) query.set('billingPeriodId', params.billingPeriodId);
   if (params?.status) query.set('status', params.status);
   if (params?.search?.trim()) query.set('search', params.search.trim());
+  query.set('pageSize', '200');
   const suffix = query.toString() ? `?${query.toString()}` : '';
   return apiRequest<ApiInvoiceItem[]>(`/me/invoices${suffix}`);
 }

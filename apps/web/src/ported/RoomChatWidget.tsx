@@ -198,9 +198,9 @@ export default function RoomChatWidget({
     if (roomId && tenantId) void loadMessages(roomId);
   }, [roomId, tenantId, loadMessages]);
 
-  const roomStreamKey = resident
-    ? roomId
-    : rooms.map((room) => room.id).join(',');
+  // Only open a single SSE connection for the currently active room when the chat panel is open
+  // to avoid exhausting the browser's 6-connection-per-origin HTTP/1.1 limit.
+  const roomStreamKey = open && roomId ? roomId : '';
 
   useEffect(() => {
     if (!tenantId || !roomStreamKey) return;

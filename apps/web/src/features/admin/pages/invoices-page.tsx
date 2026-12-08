@@ -227,10 +227,6 @@ export function InvoicesPage() {
     0,
     selectedPeriod.issuedVnd - selectedPeriod.collectedVnd,
   );
-  const selectedRatePercent =
-    selectedPeriod.issuedVnd > 0
-      ? ((selectedPeriod.collectedVnd / selectedPeriod.issuedVnd) * 100).toFixed(1)
-      : '0.0';
 
   const adminCollectionSlices: DonutSliceItem[] = [
     {

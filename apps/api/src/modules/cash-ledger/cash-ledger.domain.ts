@@ -165,7 +165,8 @@ export function buildMonthlyCashFlowSeries(
   for (const entry of entries) {
     const dt = entry.occurredAt;
     if (dt > latestDate) latestDate = dt;
-    const key = formatMonthKey(dt.getUTCFullYear(), dt.getUTCMonth());
+    const vnDt = new Date(dt.getTime() + 7 * 3600 * 1000);
+    const key = formatMonthKey(vnDt.getUTCFullYear(), vnDt.getUTCMonth());
     const bucket = byMonth.get(key) ?? { inflowVnd: 0, outflowVnd: 0 };
     const amount = Number(entry.amountVnd);
     const isOffset =

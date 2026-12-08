@@ -1,6 +1,6 @@
 # Database ERD — HKDN internal v2
 
-**Updated:** 2026-11-11. **Physical source:** [SQL baseline](../../database/internal/migrations/0001_internal.sql); [Prisma target](../../database/internal/schema.prisma). Hai file dành database mới của dự án.
+**Updated:** 2026-11-11. **Physical source:** [SQL baseline](../../database/internal/migrations/0001_internal.sql); [Prisma target](../../database/schema.prisma). Hai file dành database mới của dự án.
 
 ## Mô hình một cơ sở
 

@@ -137,7 +137,7 @@ Bắt đầu theo [kế hoạch triển khai mới](docs/IMPLEMENTATION_PLAN.md)
 
 ## 7. Nguồn database/API hiện hành
 
-[ERD](.spec/design/06-database-erd.md) · [SQL baseline](database/internal/migrations/0001_internal.sql) · [Prisma target](database/internal/schema.prisma) · [OpenAPI v2](.spec/api/openapi.yaml) · [khởi tạo mới](database/internal/SETUP.md). Database mới không có tenant/membership hay bảng của tính năng để sau. Chỉ số thủ công là nguồn billable; nợ cũ không tạo nghĩa vụ trùng.
+[ERD](.spec/design/06-database-erd.md) · [SQL baseline](database/internal/migrations/0001_internal.sql) · [Prisma target](database/schema.prisma) · [OpenAPI v2](.spec/api/openapi.yaml) · [khởi tạo mới](database/internal/SETUP.md). Database mới không có tenant/membership hay bảng của tính năng để sau. Chỉ số thủ công là nguồn billable; nợ cũ không tạo nghĩa vụ trùng.
 
 Chi tiết đã đối chiếu xuyên UI/FR/API/SQL tại [cross-layer contract](.spec/design/08-cross-layer-contract.md); dùng cùng quyết định khi triển khai, áp dụng cùng quy tắc trong mọi module.
 
@@ -1600,7 +1600,7 @@ Không có MQTT ingest/freeze, VietQR/bank webhook, biometric command/revocation
 
 # Database ERD — HKDN internal v2
 
-**Updated:** 2026-11-11. **Physical source:** [SQL baseline](database/internal/migrations/0001_internal.sql); [Prisma target](database/internal/schema.prisma). Hai file dành database mới của dự án.
+**Updated:** 2026-11-11. **Physical source:** [SQL baseline](database/internal/migrations/0001_internal.sql); [Prisma target](database/schema.prisma). Hai file dành database mới của dự án.
 
 ## Mô hình một cơ sở
 

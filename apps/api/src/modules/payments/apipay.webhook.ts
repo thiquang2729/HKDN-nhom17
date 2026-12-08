@@ -229,6 +229,23 @@ export async function processApiPayWebhook(
         });
 
         if (!invoice || invoice.status === 'void' || invoice.status === 'draft') {
+          await tx.cashLedgerEntry.create({
+            data: {
+              tenantId: paymentRequest.tenantId,
+              direction: 'in',
+              category: 'Tiền chuyển khoản chờ hoàn/đối soát',
+              description: !invoice
+                ? `ApiPay (${matchedPaymentCode}) vào hóa đơn không tồn tại — cần đối soát hoàn tiền.`
+                : `ApiPay (${matchedPaymentCode}) vào hóa đơn ${invoice.invoiceNumber} (${invoice.status}) — cần đối soát hoàn tiền.`,
+              amountVnd: new Prisma.Decimal(parsed.amountVnd),
+              occurredAt: new Date(),
+              actorId: APIPAY_SYSTEM_ACTOR_ID,
+              actorName: APIPAY_SYSTEM_ACTOR_NAME,
+              channelLabel: 'Chuyển khoản ApiPay (cần hoàn)',
+              evidenceCode: `APIPAY_${matchedPaymentCode}`.slice(0, 64),
+              idempotencyKey: `apipay-void:${parsed.transactionId}`,
+            },
+          });
           await tx.bankWebhookEvent.create({
             data: {
               provider: 'apipay',
@@ -240,8 +257,8 @@ export async function processApiPayWebhook(
               matchedPaymentCode,
               status: 'invoice_void',
               note: !invoice
-                ? 'Không tìm thấy hóa đơn liên kết.'
-                : `Hóa đơn ${invoice.invoiceNumber} đang ở trạng thái ${invoice.status}, không thể gạch nợ tự động.`,
+                ? 'Không tìm thấy hóa đơn liên kết. Đã ghi nhận tiền vào sổ quỹ để đối soát hoàn tiền.'
+                : `Hóa đơn ${invoice.invoiceNumber} đang ở trạng thái ${invoice.status}, không thể gạch nợ tự động. Đã ghi nhận tiền vào sổ quỹ để đối soát hoàn tiền.`,
               tenantId: paymentRequest.tenantId,
               invoiceId: paymentRequest.invoiceId,
               paymentRequestId: paymentRequest.id,

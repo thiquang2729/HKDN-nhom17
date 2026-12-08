@@ -66,15 +66,15 @@ export function RoomRentalContractPreview({ room, onClose }: { room: RentalContr
       <section className="contract-section">
         <h2>I. BÊN CHO THUÊ NHÀ Ở (BÊN A)</h2>
         <p>- Tên tổ chức, cá nhân: {editable('Tên bên cho thuê')}</p>
-        <p>- Người đại diện: {editable('Người đại diện')}　Chức vụ: {editable('Chức vụ')}</p>
+        <p>- Người đại diện: {editable('Người đại diện')} · Chức vụ: {editable('Chức vụ')}</p>
         <p>- CCCD/Hộ chiếu/Mã số doanh nghiệp: {editable('Giấy tờ bên cho thuê')}</p>
         <p>- Địa chỉ: {editable('Địa chỉ bên cho thuê')}</p>
-        <p>- Điện thoại: {editable('Điện thoại bên cho thuê')}　Email: {editable('Email bên cho thuê')}</p>
+        <p>- Điện thoại: {editable('Điện thoại bên cho thuê')} · Email: {editable('Email bên cho thuê')}</p>
         <h2>II. BÊN THUÊ NHÀ Ở (BÊN B)</h2>
         <p>- Người thuê phòng <strong>{code}</strong> ({room.occupants}/{room.capacity} người theo sức chứa):</p>
         <ol className="contract-tenant-list">{tenantRows}</ol>
         <p>- Địa chỉ cư trú: {editable('Địa chỉ bên thuê')}</p>
-        <p>- Điện thoại liên hệ: {editable('Điện thoại bên thuê')}　Email: {editable('Email bên thuê')}</p>
+        <p>- Điện thoại liên hệ: {editable('Điện thoại bên thuê')} · Email: {editable('Email bên thuê')}</p>
         <p>Hai bên thống nhất ký hợp đồng thuê nhà ở với các điều khoản sau:</p>
       </section>
 

@@ -1,9 +1,12 @@
 import { Router } from 'express';
 import { fail, type PortalContextHelpers } from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
-import { processPendingOutboxJobs } from './outbox.worker.js';
+import { processPendingOutboxJobs, type OutboxMailSender } from './outbox.worker.js';
 
-export function createOutboxRouter(portal: PortalContextHelpers): Router {
+export function createOutboxRouter(
+  portal: PortalContextHelpers,
+  sendMail?: OutboxMailSender,
+): Router {
   const router = Router();
   const { db, context } = portal;
 
@@ -12,6 +15,7 @@ export function createOutboxRouter(portal: PortalContextHelpers): Router {
     const summary = await processPendingOutboxJobs(db, {
       tenantId: ctx.tenantId,
       batchSize: 50,
+      ...(sendMail ? { sendMail } : {}),
     });
     res.json({ data: summary });
   });
@@ -42,6 +46,7 @@ export function createOutboxRouter(portal: PortalContextHelpers): Router {
     const summary = await processPendingOutboxJobs(db, {
       tenantId: ctx.tenantId,
       batchSize: 10,
+      ...(sendMail ? { sendMail } : {}),
     });
     const refreshed = await db.outboxJob.findUnique({ where: { id } });
 

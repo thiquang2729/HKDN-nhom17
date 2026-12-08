@@ -36,7 +36,6 @@ export const day = () =>
 export const currentLease = () => ({
   status: 'active',
   startsOn: { lte: day() },
-  endsOn: { gt: day() },
 });
 
 export const iso = (d: Date | null | undefined) => d?.toISOString().slice(0, 10) ?? null;
@@ -72,6 +71,8 @@ export function permissions(role: string): string[] {
     ...(normalized === 'admin' || normalized === 'manager'
       ? [
           'room.manage',
+          'resident.read',
+          'resident.manage',
           'membership.read',
           'contract.read',
           'contract.create',

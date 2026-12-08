@@ -112,9 +112,9 @@ export function buildReconciliationSeries(
 
   for (const inv of invoices) {
     if (inv.status === 'void' || inv.status === 'draft') continue;
-    const d = inv.periodStartsOn;
-    const year = d.getUTCFullYear();
-    const month = d.getUTCMonth() + 1;
+    const vnDate = new Date(inv.periodStartsOn.getTime() + 7 * 3600 * 1000);
+    const year = vnDate.getUTCFullYear();
+    const month = vnDate.getUTCMonth() + 1;
     const monthKey = `${year}-${String(month).padStart(2, '0')}`;
     const shortYear = String(year).slice(-2);
     const monthLabel = `T${month}/${shortYear}`;

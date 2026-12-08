@@ -512,6 +512,7 @@ describe('utility price preview',()=>{
   const {app,readings}=createTestHarness();
   const created=await request(app).post('/api/v1/me/meter-readings').set('x-test-role','manager').send({roomId:ROOM_ID,billingPeriodId:PERIOD_1_ID,utility:'electricity',purpose:'period_close',previousValue:1,currentValue:11,readAt:'2026-10-31T08:00:00.000Z',evidenceCode:'IMG_REAL',evidenceFileId:EVIDENCE_FILE_ID});
   expect(created.status).toBe(201);
+  readings[0]!.lockedForBilling=true;
   readings.push({...readings[0]!,id:'55555555-5555-4555-8555-000000000009',roomId:'11111111-1111-4111-8111-111111111112'});
   const resident=await request(app).get('/api/v1/me/resident/meter-readings').set('x-test-role','resident');
   expect(resident.status).toBe(200);expect(resident.body.data).toHaveLength(1);expect(resident.body.data[0]).toMatchObject({roomCode:'P.101',consumption:10,amountVnd:35000,billed:false});
@@ -520,6 +521,7 @@ describe('utility price preview',()=>{
   const {app,readings,billedLines}=createTestHarness();
   const created=await request(app).post('/api/v1/me/meter-readings').set('x-test-role','manager').send({roomId:ROOM_ID,billingPeriodId:PERIOD_1_ID,utility:'electricity',purpose:'period_close',previousValue:1,currentValue:111,readAt:'2026-10-31T08:00:00.000Z',evidenceCode:'IMG_REAL',evidenceFileId:EVIDENCE_FILE_ID});
   expect(created.status).toBe(201);
+  readings[0]!.lockedForBilling=true;
   const invoice={id:'invoice-1',lines:[{kind:'electricity',amountVnd:76040},{kind:'electricity',amountVnd:34335},{kind:'water',amountVnd:67500},{kind:'rent',amountVnd:1600000}]};
   billedLines.set(readings[0]!.id,[{invoice},{invoice}]);
   const resident=await request(app).get('/api/v1/me/resident/meter-readings').set('x-test-role','resident');

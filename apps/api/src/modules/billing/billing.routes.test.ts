@@ -842,7 +842,7 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
 
     const preflight = await request(app).get('/api/v1/me/invoices/preflight?billingPeriodId=' + PERIOD_ID).set('x-test-role', 'landlord');
     expect(preflight.status).toBe(200);
-    expect(preflight.body.data.ready[0].estimatedTotalVnd).toBe(4_412_500);
+    expect(preflight.body.data.ready[0].estimatedTotalVnd).toBe(2_412_500);
 
     const batch = await request(app)
       .post('/api/v1/me/invoices/batch')
@@ -851,12 +851,12 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
     expect(batch.status).toBe(201);
     const inv = batch.body.data.issued[0];
 
-    // Rent is always the full contractual monthly amount, even on mid-month move-in.
+    // Prorated rent (15/30 days of 4,000,000 = 2,000,000)
     // Tiered prorated elec: 50,000 + 262,500 = 312,500 (2 separate lines!)
     // Water: 5 * 20,000 = 100,000
     // Service: 0 (not subscribed in ContractService)
-    expect(inv.currentTotalVnd).toBe(4_412_500);
-    expect(inv.lines.find((l: {kind:string})=>l.kind==='rent')).toMatchObject({amountVnd:4_000_000,unitLabel:'tháng'});
+    expect(inv.currentTotalVnd).toBe(2_412_500);
+    expect(inv.lines.find((l: {kind:string})=>l.kind==='rent')).toMatchObject({amountVnd:2_000_000,unitLabel:'15/30 ngày'});
     const elecLines = inv.lines.filter((l: { kind: string }) => l.kind === 'electricity');
     expect(elecLines).toHaveLength(2);
     expect(inv.lines.some((l: { kind: string }) => l.kind === 'service')).toBe(false);
@@ -935,24 +935,34 @@ describe('current month self-service billing', () => {
       expect(invoices).toHaveLength(0);
     } finally { vi.useRealTimers(); }
   });
-  it('issues only the residents own invoice, reuses it on retry, and rejects future-period payment', async () => {
+  it('blocks resident self-issuance until operator issues, then returns own invoice and rejects future-period payment', async () => {
     const { app, invoices, generatedNotices } = createBillingTestHarness();
     vi.setSystemTime(new Date('2026-11-30T12:00:00Z'));
     try {
       const url = '/api/v1/me/resident/invoices/current';
-      const first = await request(app).post(url).set('x-test-role','resident');
+      const beforeIssue = await request(app).post(url).set('x-test-role', 'resident');
+      expect(beforeIssue.status).toBe(409);
+      expect(invoices).toHaveLength(0);
+
+      const batch = await request(app)
+        .post('/api/v1/me/invoices/batch')
+        .set('x-test-role', 'landlord')
+        .send({ billingPeriodId: PERIOD_ID, contractIds: [CONTRACT_1_ID] });
+      expect(batch.status).toBe(201);
+      expect(invoices).toHaveLength(1);
+      expect(generatedNotices).toHaveLength(1);
+      expect(String(generatedNotices[0]?.body)).toContain('Tiền điện:');
+
+      const first = await request(app).post(url).set('x-test-role', 'resident');
       expect(first.status).toBe(200);
       expect(first.body.data.issued).toHaveLength(1);
       expect(first.body.data.issued[0].contractId).toBe(CONTRACT_1_ID);
-      const again = await request(app).post(url).set('x-test-role','resident');
-      expect(again.status).toBe(200);
-      expect(again.body.data.issued).toHaveLength(0);
-      expect(invoices).toHaveLength(1);
-      expect(generatedNotices).toHaveLength(1);
-      expect(generatedNotices[0]).toMatchObject({id:first.body.data.issued[0].id,targetScope:'selected_residents',status:'published'});
-      expect(String(generatedNotices[0]?.body)).toContain('Tiền điện:');
+
       vi.setSystemTime(new Date('2026-10-30T12:00:00Z'));
-      const premature = await request(app).post('/api/v1/me/resident/invoices/'+first.body.data.issued[0].id+'/payment-requests').set('x-test-role','resident').send({channel:'cash',amountVnd:1});
+      const premature = await request(app)
+        .post('/api/v1/me/resident/invoices/' + first.body.data.issued[0].id + '/payment-requests')
+        .set('x-test-role', 'resident')
+        .send({ channel: 'cash', amountVnd: 1 });
       expect(premature.status).toBe(409);
     } finally { vi.useRealTimers(); }
   });

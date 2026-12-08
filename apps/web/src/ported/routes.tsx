@@ -80,6 +80,11 @@ const StaffPage = lazy(() =>
     default: m.StaffPage,
   })),
 );
+const ReservationsManager = lazy(() =>
+  import('@/features/admin/pages/reservations-manager').then((m) => ({
+    default: m.ReservationsManager,
+  })),
+);
 
 export function PortalRoutes() {
   return (
@@ -121,7 +126,7 @@ export function PortalRoutes() {
             }
           />
           <Route path="members" element={<Navigate to="/admin/residents" replace />} />
-          <Route path="reservations" element={<AdminModulePlaceholderPage />} />
+          <Route path="reservations" element={<ReservationsManager />} />
           <Route path="contracts" element={<ContractsPage />} />
           <Route path="meter-readings" element={<MeterReadingsPage />} />
           <Route path="energy" element={<Navigate to="/admin/meter-readings" replace />} />

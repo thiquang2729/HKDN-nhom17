@@ -44,7 +44,7 @@ export function createSettingsRouter(portal: PortalContextHelpers): Router {
         dueDays: org.dueDays,
         updatedAt: org.updatedAt.toISOString(),
       },
-      canManage: ctx.member.role === 'landlord',
+      canManage: ctx.member.role === 'landlord' || ctx.member.role === 'admin',
     });
   });
 
@@ -123,7 +123,7 @@ export function createSettingsRouter(portal: PortalContextHelpers): Router {
 
     res.json({
       data: buildFloorDtos(floors, rooms),
-      canManage: ctx.member.role === 'landlord',
+      canManage: ctx.member.role === 'landlord' || ctx.member.role === 'admin',
     });
   });
 

@@ -147,7 +147,7 @@ export function ResidentLiveProvider({ children }: { children: ReactNode }) {
     void load();
     const interval = window.setInterval(() => {
       if (!document.hidden) void load();
-    }, 5000);
+    }, 30_000);
     const focus = () => void load();
     window.addEventListener('focus', focus);
     document.addEventListener('visibilitychange', focus);

@@ -11,8 +11,10 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Star,
   Trash2,
   UserCheck,
+  Video,
   Wrench,
 } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -79,13 +81,18 @@ const ALLOWED_IMAGE_TYPES = new Set([
   'image/png',
   'image/webp',
 ]);
+const ALLOWED_VIDEO_TYPES = new Set(['video/mp4', 'video/webm']);
 const MAX_IMAGES = 5;
+const MAX_VIDEOS = 1;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 15 * 1024 * 1024;
 
-type StagedImage = {
+type StagedMedia = {
   id: string;
   file: File;
+  mediaKind: 'image' | 'video';
   previewUrl: string;
+  durationSeconds?: number;
 };
 
 function formatDateTime(iso: string): string {
@@ -241,13 +248,14 @@ function ResidentTicketsContent() {
   const [category, setCategory] = useState<string>(TICKET_CATEGORIES[0]);
   const [priority, setPriority] = useState<ResidentTicketPriority>('normal');
   const [description, setDescription] = useState('');
-  const [images, setImages] = useState<StagedImage[]>([]);
+  const [images, setImages] = useState<StagedMedia[]>([]);
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [acceptBusy, setAcceptBusy] = useState(false);
+  const [acceptRating, setAcceptRating] = useState<number>(5);
   const [reopenMode, setReopenMode] = useState(false);
   const [reopenNote, setReopenNote] = useState('');
   const [acceptError, setAcceptError] = useState('');
@@ -340,25 +348,46 @@ function ResidentTicketsContent() {
   function handlePickImages(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return;
     setFormError('');
-    const next: StagedImage[] = [...images];
+    const next: StagedMedia[] = [...images];
     for (const file of Array.from(fileList)) {
-      if (next.length >= MAX_IMAGES) {
-        setFormError(`Chỉ đính kèm tối đa ${MAX_IMAGES} ảnh cho mỗi yêu cầu.`);
-        break;
-      }
-      if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
-        setFormError('Chỉ hỗ trợ ảnh định dạng JPG, PNG hoặc WebP.');
+      const isVideo = ALLOWED_VIDEO_TYPES.has(file.type);
+      const isImage = ALLOWED_IMAGE_TYPES.has(file.type);
+      if (!isImage && !isVideo) {
+        setFormError('Chỉ hỗ trợ ảnh (JPG, PNG, WebP) hoặc video (MP4, WebM).');
         continue;
       }
-      if (file.size > MAX_IMAGE_BYTES) {
-        setFormError(`Ảnh "${file.name}" vượt quá giới hạn 5 MB.`);
-        continue;
+      if (isImage) {
+        if (next.filter((m) => m.mediaKind === 'image').length >= MAX_IMAGES) {
+          setFormError(`Chỉ đính kèm tối đa ${MAX_IMAGES} ảnh cho mỗi yêu cầu.`);
+          continue;
+        }
+        if (file.size > MAX_IMAGE_BYTES) {
+          setFormError(`Ảnh "${file.name}" vượt quá giới hạn 5 MB.`);
+          continue;
+        }
+        next.push({
+          id: `${file.name}-${file.size}-${Date.now()}-${Math.random()}`,
+          file,
+          mediaKind: 'image',
+          previewUrl: URL.createObjectURL(file),
+        });
+      } else {
+        if (next.filter((m) => m.mediaKind === 'video').length >= MAX_VIDEOS) {
+          setFormError(`Chỉ đính kèm tối đa ${MAX_VIDEOS} video (≤ 30 giây) cho mỗi yêu cầu.`);
+          continue;
+        }
+        if (file.size > MAX_VIDEO_BYTES) {
+          setFormError(`Video "${file.name}" vượt quá giới hạn 15 MB.`);
+          continue;
+        }
+        next.push({
+          id: `${file.name}-${file.size}-${Date.now()}-${Math.random()}`,
+          file,
+          mediaKind: 'video',
+          previewUrl: URL.createObjectURL(file),
+          durationSeconds: 15,
+        });
       }
-      next.push({
-        id: `${file.name}-${file.size}-${Date.now()}-${Math.random()}`,
-        file,
-        previewUrl: URL.createObjectURL(file),
-      });
     }
     setImages(next);
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -391,10 +420,11 @@ function ResidentTicketsContent() {
     try {
       const uploadedAttachments: Array<{
         fileId: string;
-        mediaKind: 'image';
+        mediaKind: 'image' | 'video';
         fileName: string;
-        mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+        mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'video/mp4' | 'video/webm';
         byteSize: number;
+        durationSeconds?: number;
       }> = [];
 
       for (const item of images) {
@@ -402,15 +432,30 @@ function ResidentTicketsContent() {
           tenantId,
           fileName: item.file.name,
         });
-        const mimeType = ALLOWED_IMAGE_TYPES.has(uploaded.mimeType)
-          ? (uploaded.mimeType as 'image/jpeg' | 'image/png' | 'image/webp')
-          : (item.file.type as 'image/jpeg' | 'image/png' | 'image/webp');
+        const mimeType =
+          ALLOWED_IMAGE_TYPES.has(uploaded.mimeType) ||
+          ALLOWED_VIDEO_TYPES.has(uploaded.mimeType)
+            ? (uploaded.mimeType as
+                | 'image/jpeg'
+                | 'image/png'
+                | 'image/webp'
+                | 'video/mp4'
+                | 'video/webm')
+            : (item.file.type as
+                | 'image/jpeg'
+                | 'image/png'
+                | 'image/webp'
+                | 'video/mp4'
+                | 'video/webm');
         uploadedAttachments.push({
           fileId: uploaded.id,
-          mediaKind: 'image',
+          mediaKind: item.mediaKind,
           fileName: uploaded.fileName,
           mimeType,
           byteSize: uploaded.byteSize,
+          ...(item.mediaKind === 'video' && item.durationSeconds
+            ? { durationSeconds: item.durationSeconds }
+            : {}),
         });
       }
 
@@ -461,7 +506,8 @@ function ResidentTicketsContent() {
         {
           expectedVersion: ticket.version,
           decision,
-          ...(decision === 'reopened' ? { note: trimmedNote } : {}),
+          ...(decision === 'completed' ? { rating: acceptRating } : {}),
+          ...(trimmedNote ? { note: trimmedNote } : {}),
         },
       );
       setTickets((prev) =>
@@ -899,12 +945,12 @@ function ResidentTicketsContent() {
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-foreground">
-                    Ảnh hiện trạng ({images.length}/{MAX_IMAGES})
+                    Ảnh / video hiện trạng ({images.length}/{MAX_IMAGES + MAX_VIDEOS})
                   </span>
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/jpeg,image/png,image/webp"
+                    accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"
                     multiple
                     className="hidden"
                     onChange={(e) => handlePickImages(e.target.files)}
@@ -913,14 +959,14 @@ function ResidentTicketsContent() {
                     type="button"
                     variant="outline"
                     size="xs"
-                    isDisabled={submitting || images.length >= MAX_IMAGES}
+                    isDisabled={submitting || images.length >= MAX_IMAGES + MAX_VIDEOS}
                     onClick={() => fileInputRef.current?.click()}
                   >
                     <ImagePlus
                       className="h-3.5 w-3.5"
                       data-icon="inline-start"
                     />
-                    Thêm ảnh
+                    Thêm ảnh/video
                   </Button>
                 </div>
 
@@ -931,11 +977,20 @@ function ResidentTicketsContent() {
                         key={img.id}
                         className="relative overflow-hidden rounded-lg border border-border bg-muted/40"
                       >
-                        <img
-                          src={img.previewUrl}
-                          alt={img.file.name}
-                          className="h-20 w-full object-cover"
-                        />
+                        {img.mediaKind === 'video' ? (
+                          <div className="flex h-20 w-full flex-col items-center justify-center gap-1 bg-slate-900 text-white">
+                            <Video className="h-5 w-5" />
+                            <span className="max-w-full truncate px-1 text-[10px]">
+                              {img.file.name}
+                            </span>
+                          </div>
+                        ) : (
+                          <img
+                            src={img.previewUrl}
+                            alt={img.file.name}
+                            className="h-20 w-full object-cover"
+                          />
+                        )}
                         <button
                           type="button"
                           aria-label={`Xóa ảnh ${img.file.name}`}
@@ -1066,7 +1121,7 @@ function ResidentTicketsContent() {
                 {selectedTicket.attachments.length > 0 && (
                   <div className="space-y-2">
                     <p className="text-xs font-medium text-muted-foreground">
-                      Ảnh đính kèm ({selectedTicket.attachments.length})
+                      Tệp đính kèm ({selectedTicket.attachments.length})
                     </p>
                     <div className="grid grid-cols-2 gap-2">
                       {selectedTicket.attachments.map((att) =>
@@ -1080,16 +1135,25 @@ function ResidentTicketsContent() {
                                 title: att.fileName,
                                 subtitle: `${selectedTicket.ticketNumber} · ${selectedTicket.title}`,
                                 previewUrl: att.previewUrl ?? undefined,
-                                mediaKind: 'image',
+                                mediaKind: att.mediaKind === 'video' ? 'video' : 'image',
                               })
                             }
                             className="overflow-hidden rounded-lg border border-border bg-muted/30"
                           >
-                            <img
-                              src={att.previewUrl}
-                              alt={att.fileName}
-                              className="h-28 w-full object-cover"
-                            />
+                            {att.mediaKind === 'video' ? (
+                              <div className="flex h-28 w-full flex-col items-center justify-center gap-1 bg-slate-900 text-white">
+                                <Video className="h-6 w-6" />
+                                <span className="max-w-full truncate px-2 text-[11px]">
+                                  {att.fileName}
+                                </span>
+                              </div>
+                            ) : (
+                              <img
+                                src={att.previewUrl}
+                                alt={att.fileName}
+                                className="h-28 w-full object-cover"
+                              />
+                            )}
                           </button>
                         ) : null,
                       )}
@@ -1100,8 +1164,34 @@ function ResidentTicketsContent() {
                 {selectedTicket.status === 'awaiting_acceptance' && (
                   <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
                     <p className="text-xs font-semibold text-amber-900">
-                      Ban quản lý đã báo hoàn tất sửa chữa. Vui lòng xác nhận:
+                      Ban quản lý đã báo hoàn tất sửa chữa. Vui lòng đánh giá và xác nhận:
                     </p>
+                    {!reopenMode && (
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs text-amber-900">Đánh giá:</span>
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <button
+                            key={star}
+                            type="button"
+                            aria-label={`Đánh giá ${star} sao`}
+                            disabled={acceptBusy}
+                            onClick={() => setAcceptRating(star)}
+                            className="p-0.5 text-amber-500 transition-transform hover:scale-110"
+                          >
+                            <Star
+                              className={`h-5 w-5 ${
+                                star <= acceptRating
+                                  ? 'fill-amber-400 text-amber-500'
+                                  : 'text-amber-300'
+                              }`}
+                            />
+                          </button>
+                        ))}
+                        <span className="ml-1 text-xs font-medium text-amber-900">
+                          {acceptRating}/5
+                        </span>
+                      </div>
+                    )}
                     {reopenMode ? (
                       <div className="space-y-2">
                         <Textarea

@@ -9,10 +9,11 @@ if(env.NODE_ENV==='production'&&(env.MAIL_TRANSPORT!=='smtp'||!env.SMTP_HOST||!e
 if(env.MAIL_TRANSPORT==='smtp'&&(!env.SMTP_HOST||!env.SMTP_USER||!env.SMTP_PASS))throw new Error('SMTP_HOST, SMTP_USER, and SMTP_PASS are required when MAIL_TRANSPORT=smtp.');
 const db=new PrismaClient();
 const transport=env.MAIL_TRANSPORT==='smtp'?nodemailer.createTransport({host:env.SMTP_HOST!,port:env.SMTP_PORT,secure:env.SMTP_SECURE,auth:{user:env.SMTP_USER!,pass:env.SMTP_PASS!}}):null;
-const app=createPortalApp(db,{origin:env.WEB_ORIGIN,development:env.NODE_ENV==='development',secret:env.APP_SECRET,secureCookies:env.NODE_ENV==='production',localMail:env.MAIL_TRANSPORT==='local',sendCode:async(to,code)=>{if(transport)await transport.sendMail({from:env.MAIL_FROM,to,subject:'Mã xác minh tài khoản HKDN',text:`Mã xác minh của bạn: ${code}. Mã có hiệu lực trong 10 phút. Không chia sẻ mã với người khác.`});}});
+const sendMail=async({to,subject,text}:{to:string;subject:string;text:string})=>{if(transport)await transport.sendMail({from:env.MAIL_FROM,to,subject,text});};
+const app=createPortalApp(db,{origin:env.WEB_ORIGIN,development:env.NODE_ENV==='development',secret:env.APP_SECRET,secureCookies:env.NODE_ENV==='production',localMail:env.MAIL_TRANSPORT==='local',sendMail,sendCode:async(to,code)=>{await sendMail({to,subject:'Mã xác minh tài khoản HKDN',text:`Mã xác minh của bạn: ${code}. Mã có hiệu lực trong 10 phút. Không chia sẻ mã với người khác.`});}});
 await db.$connect();
 if(env.NODE_ENV==='development')await seedDevelopmentOwners(db);
-const outboxWorker=startOutboxWorker(db,{intervalMs:5000,sendMail:async({to,subject,text})=>{if(transport)await transport.sendMail({from:env.MAIL_FROM,to,subject,text});}});
+const outboxWorker=startOutboxWorker(db,{intervalMs:5000,sendMail});
 const server=app.listen(env.PORT,process.env.HOST||'127.0.0.1',()=>console.log(`HKDN API http://localhost:${env.PORT} — MySQL; mail: ${env.MAIL_TRANSPORT}; outbox: active`));
 let stopping=false;
 function shutdown(){if(stopping)return;stopping=true;void outboxWorker.stop().finally(()=>{server.close(()=>{void db.$disconnect().finally(()=>process.exit(0));});});setTimeout(()=>process.exit(1),10000).unref();}

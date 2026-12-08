@@ -219,6 +219,9 @@ function containsDepositKeyword(category?: string | null, description?: string |
   return (
     hay.includes('tiền cọc') ||
     hay.includes('đặt cọc') ||
+    hay.includes('cọc giữ phòng') ||
+    hay.includes('nhận cọc') ||
+    hay.includes('thu cọc') ||
     hay.includes('giữ chỗ') ||
     hay.includes('hoàn cọc') ||
     hay.includes('deposit')
@@ -325,7 +328,7 @@ export function buildOccupancyReport(rooms: readonly ReportRoomInput[]): Occupan
   for (const room of activeRooms) {
     if (room.activeContractCount > 0) {
       occupiedRooms += 1;
-    } else if (room.operationalStatus !== 'available') {
+    } else if (room.operationalStatus === 'maintenance') {
       maintenanceRooms += 1;
     }
   }
@@ -682,7 +685,7 @@ export function buildRoomPerformanceBreakdown(
     const occupancyStatus: RoomPerformanceRow['occupancyStatus'] =
       room.activeContractCount > 0
         ? 'occupied'
-        : room.operationalStatus !== 'available'
+        : room.operationalStatus === 'maintenance'
           ? 'maintenance'
           : 'available';
 

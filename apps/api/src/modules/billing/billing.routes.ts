@@ -341,7 +341,10 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           period.endsOn,
         );
 
-        const rentVnd = roundVnd(Number(c.rentAmountVnd));
+        const baseRentVnd = roundVnd(Number(c.rentAmountVnd));
+        const rentVnd = proration.isProrated
+          ? calculateProratedAmount(baseRentVnd, proration.activeDays, proration.totalPeriodDays)
+          : baseRentVnd;
 
         const elecCharge = elecTariff
           ? calculateUtilityCharge(
@@ -518,6 +521,9 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
         where: { id: input.billingPeriodId, tenantId: ctx.tenantId },
       });
       if (!period) return fail(404, 'Không tìm thấy kỳ hóa đơn.');
+      if (period.status !== 'open') {
+        return fail(409, 'Kỳ hóa đơn đã đóng, không thể phát hành thêm hóa đơn.');
+      }
 
       const [elecTariff, waterTariff, activeServices, contractSubscriptions] = await Promise.all([
         findActiveTariff(tx, ctx.tenantId, 'electricity', period.endsOn),
@@ -695,7 +701,10 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           proration,
         );
 
-        const rentVnd = roundVnd(Number(c.rentAmountVnd));
+        const baseRentVnd = roundVnd(Number(c.rentAmountVnd));
+        const rentVnd = proration.isProrated
+          ? calculateProratedAmount(baseRentVnd, proration.activeDays, proration.totalPeriodDays)
+          : baseRentVnd;
 
         const linesData: Array<{
           kind: string;
@@ -709,9 +718,11 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
         }> = [
           {
             kind: 'rent',
-            description: `Tiền thuê phòng ${c.room.code} (${period.code})`,
+            description: `Tiền thuê phòng ${c.room.code} (${period.code})${prorationSuffix}`,
             quantity: new Prisma.Decimal(1),
-            unitLabel: 'tháng',
+            unitLabel: proration.isProrated
+              ? `${proration.activeDays}/${proration.totalPeriodDays} ngày`
+              : 'tháng',
             unitPriceVnd: new Prisma.Decimal(rentVnd),
             amountVnd: new Prisma.Decimal(rentVnd),
           },
@@ -820,8 +831,11 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
               0,
               255,
             ),
-            quantity: new Prisma.Decimal(sub.quantity),
-            unitLabel: formatBasisUnitLabel(svc.billingBasis),
+            quantity: new Prisma.Decimal(svcSlotCount > 1 ? 1 : sub.quantity),
+            unitLabel:
+              svcSlotCount > 1
+                ? `${sub.quantity} ${formatBasisUnitLabel(svc.billingBasis)} (chia ${svcSlotCount})`
+                : formatBasisUnitLabel(svc.billingBasis),
             unitPriceVnd: new Prisma.Decimal(svcSlotCount > 1 ? svcAmount : effectiveUnitPrice),
             amountVnd: new Prisma.Decimal(svcAmount),
           });
@@ -982,24 +996,69 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
     res.status(201).json({ data: result });
   });
 
-  // No arbitrary period or contract IDs from a resident. Use the current Vietnam month.
-  router.post('/me/resident/invoices/current', async (req, res) => {
-    const result = await mutate(req, 'resident.invoices.read', async (tx, ctx) => {
-      const resident = await tx.resident.findFirst({ where: { tenantId: ctx.tenantId, userId: ctx.user.id } });
-      if (!resident) return fail(404, 'Chưa có hồ sơ cư dân.');
+  router.post('/me/billing-periods/:id/close', async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    const data = await mutate(req, 'billing.manage', async (tx, ctx) => {
       const period = await tx.billingPeriod.findFirst({
-        where: { tenantId: ctx.tenantId, code: toVietnamMonthKey(), startsOn: { lte: day() } },
+        where: { id, tenantId: ctx.tenantId },
       });
-      if (!period) return fail(409, 'Chủ trọ chưa mở kỳ tính phí tháng này.');
-      if (period.status !== 'open') return fail(409, 'Kỳ tính phí đã đóng. Vui lòng liên hệ chủ trọ nếu chưa có hóa đơn.');
-      const result = await issueBatch(tx, ctx, { billingPeriodId: period.id }, resident.id);
-      if (!result.issued.length && !result.skippedAlreadyIssued.length) {
-        if (result.skippedPendingMeter.length) return fail(409, 'Chủ trọ chưa chốt đủ chỉ số điện và nước tháng này.');
-        return fail(409, 'Bạn chưa có hợp đồng đang cư trú trong tháng này.');
+      if (!period) return fail(404, 'Không tìm thấy kỳ hóa đơn.');
+      if (period.status === 'closed') {
+        return fail(409, 'Kỳ hóa đơn đã được đóng trước đó.');
       }
-      return result;
+      const closed = await tx.billingPeriod.update({
+        where: { id: period.id },
+        data: { status: 'closed' },
+      });
+      await audit(tx, ctx, 'billing.period.closed', closed.id);
+      return {
+        id: closed.id,
+        code: closed.code,
+        label: closed.label,
+        status: closed.status,
+      };
     });
-    res.status(200).json({ data: result });
+    res.json({ data });
+  });
+
+  // Residents may only query already-issued invoices for the current month; never trigger batch issuance.
+  router.post('/me/resident/invoices/current', async (req, res) => {
+    const ctx = await context(req, 'resident.invoices.read');
+    const resident = await db.resident.findFirst({
+      where: { tenantId: ctx.tenantId, userId: ctx.user.id },
+    });
+    if (!resident) return fail(404, 'Chưa có hồ sơ cư dân.');
+    const period = await db.billingPeriod.findFirst({
+      where: { tenantId: ctx.tenantId, code: toVietnamMonthKey(), startsOn: { lte: day() } },
+    });
+    if (!period) return fail(409, 'Chủ trọ chưa mở kỳ tính phí tháng này.');
+
+    const existingInvoices = await db.invoice.findMany({
+      where: {
+        tenantId: ctx.tenantId,
+        billingPeriodId: period.id,
+        contract: { residentId: resident.id },
+        status: { notIn: ['draft', 'void'] },
+      },
+      include: invoiceInclude,
+      orderBy: { issuedAt: 'desc' },
+    });
+    if (!existingInvoices.length) {
+      return fail(409, 'Ban quản lý chưa phát hành hóa đơn kỳ này. Vui lòng chờ thông báo từ chủ trọ.');
+    }
+    const fileUrlMap = await collectInvoiceEvidenceUrls(existingInvoices);
+    res.status(200).json({
+      data: {
+        issued: existingInvoices.map((inv) => serializeInvoice(inv, { fileUrlMap })),
+        skippedPendingMeter: [],
+        skippedAlreadyIssued: existingInvoices.map((inv) => ({
+          contractId: inv.contractId,
+          roomCode: inv.room.code,
+          invoiceId: inv.id,
+          invoiceNumber: inv.invoiceNumber,
+        })),
+      },
+    });
   });
 
   router.get('/me/invoices', async (req, res) => {
@@ -1130,6 +1189,20 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           });
         }
       }
+
+      await tx.paymentRequest?.updateMany?.({
+        where: {
+          tenantId: ctx.tenantId,
+          invoiceId: inv.id,
+          status: { in: ['pending', 'awaiting_bank'] },
+        },
+        data: {
+          status: 'rejected',
+          decisionNote: 'Hóa đơn đã bị hủy.',
+          decidedAt: new Date(),
+          decidedById: ctx.user.id,
+        },
+      });
 
       await tx.notice.updateMany({
         where:{id:inv.id,tenantId:ctx.tenantId,publishedByName:'Hệ thống HKDN',status:'published'},

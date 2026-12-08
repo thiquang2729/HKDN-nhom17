@@ -182,10 +182,51 @@ async function executeOutboxJob(
       }
       const invoice = await db.invoice.findFirst({
         where: { id: invoiceId, tenantId },
-        select: { id: true, status: true },
+        include: {
+          room: { select: { code: true } },
+          billingPeriod: { select: { code: true, label: true, dueOn: true } },
+          resident: { include: { user: { select: { email: true, displayName: true } } } },
+        },
       });
       if (!invoice) {
         throw new Error(`Không tìm thấy hóa đơn ${invoiceId} để chuẩn bị bản in PDF.`);
+      }
+      const to = invoice.resident?.user?.email;
+      if (sendMail && to && invoice.status !== 'void' && invoice.status !== 'draft') {
+        const dueText = invoice.billingPeriod?.dueOn
+          ? invoice.billingPeriod.dueOn.toISOString().slice(0, 10)
+          : 'theo quy định';
+        await sendMail({
+          to,
+          subject: `[HKDN] Hóa đơn ${invoice.invoiceNumber} (${invoice.billingPeriod?.label ?? ''}) — Phòng ${invoice.room.code}`,
+          text: `Xin chào ${invoice.resident.user.displayName},\n\nHóa đơn kỳ ${invoice.billingPeriod?.label ?? ''} cho phòng ${invoice.room.code} đã được phát hành.\nTổng cần thanh toán: ${Number(invoice.outstandingVnd).toLocaleString('vi-VN')} đ.\nHạn thanh toán: ${dueText}.\n\nVui lòng đăng nhập Cổng cư dân để xem chi tiết và tải bản PDF.\nTrân trọng,\nBan quản lý tòa nhà`,
+        });
+      }
+      return;
+    }
+
+    case 'contract_expiry_reminder': {
+      const contractId = typeof payload.contractId === 'string' ? payload.contractId : null;
+      const daysRemaining = typeof payload.daysRemaining === 'number' ? payload.daysRemaining : null;
+      if (!contractId) {
+        throw new Error('Thiếu contractId trong payload của job contract_expiry_reminder.');
+      }
+      const contract = await db.contract.findFirst({
+        where: { id: contractId, tenantId },
+        include: {
+          room: { select: { code: true } },
+          resident: { include: { user: { select: { email: true, displayName: true } } } },
+        },
+      });
+      if (!contract || contract.status !== 'active') return;
+      const to = contract.resident?.user?.email;
+      if (sendMail && to) {
+        const endsOnStr = contract.endsOn.toISOString().slice(0, 10);
+        await sendMail({
+          to,
+          subject: `[HKDN] Nhắc sắp hết hạn hợp đồng phòng ${contract.room.code} (${endsOnStr})`,
+          text: `Xin chào ${contract.resident.user.displayName},\n\nHợp đồng thuê phòng ${contract.room.code} của bạn sẽ hết hạn vào ngày ${endsOnStr}${daysRemaining !== null ? ` (còn ${daysRemaining} ngày)` : ''}.\nVui lòng liên hệ Ban quản lý để làm thủ tục gia hạn hoặc quyết toán trả phòng.\n\nTrân trọng,\nBan quản lý tòa nhà`,
+        });
       }
       return;
     }
@@ -224,10 +265,31 @@ async function executeOutboxJob(
       }
       const notice = await db.notice.findFirst({
         where: { id: noticeId, tenantId },
-        select: { id: true, status: true },
+        select: {
+          id: true,
+          title: true,
+          body: true,
+          status: true,
+          recipients: {
+            select: {
+              resident: { select: { user: { select: { email: true, displayName: true } } } },
+            },
+          },
+        },
       });
       if (!notice) {
         throw new Error(`Không tìm thấy thông báo ${noticeId} để phân phối.`);
+      }
+      if (sendMail && notice.status === 'published') {
+        for (const rec of notice.recipients) {
+          const to = rec.resident?.user?.email;
+          if (!to) continue;
+          await sendMail({
+            to,
+            subject: `[HKDN] Thông báo: ${notice.title}`,
+            text: `Kính gửi ${rec.resident.user.displayName},\n\n${notice.body}\n\nTrân trọng,\nBan quản lý tòa nhà`,
+          });
+        }
       }
       return;
     }
@@ -239,10 +301,24 @@ async function executeOutboxJob(
       }
       const ticket = await db.ticket.findFirst({
         where: { id: ticketId, tenantId },
-        select: { id: true },
+        select: {
+          id: true,
+          ticketNumber: true,
+          title: true,
+          status: true,
+          resident: { select: { user: { select: { email: true, displayName: true } } } },
+        },
       });
       if (!ticket) {
         throw new Error(`Không tìm thấy sự cố ${ticketId} để gửi thông báo.`);
+      }
+      const to = ticket.resident?.user?.email;
+      if (sendMail && to) {
+        await sendMail({
+          to,
+          subject: `[HKDN] Cập nhật sự cố ${ticket.ticketNumber}: ${ticket.title}`,
+          text: `Kính gửi ${ticket.resident?.user?.displayName ?? 'Cư dân'},\n\nYêu cầu sửa chữa ${ticket.ticketNumber} (${ticket.title}) hiện đang ở trạng thái: ${ticket.status}.\n\nTrân trọng,\nBan quản lý tòa nhà`,
+        });
       }
       return;
     }

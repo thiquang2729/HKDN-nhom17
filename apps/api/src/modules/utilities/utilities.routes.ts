@@ -214,10 +214,10 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
     if(!resident)return res.json({data:[]});
     const now=new Date();
     const today=new Date(now.toISOString().slice(0,10)+'T00:00:00Z');
-    const contract=await db.contract.findFirst({where:{tenantId:ctx.tenantId,residentId:resident.id,status:'active',startsOn:{lte:today},endsOn:{gte:today}},orderBy:{startsOn:'desc'}});
+    const contract=await db.contract.findFirst({where:{tenantId:ctx.tenantId,residentId:resident.id,status:'active',startsOn:{lte:today}},orderBy:{startsOn:'desc'}});
     if(!contract)return res.json({data:[]});
     const readings=await db.meterReading.findMany({
-      where:{tenantId:ctx.tenantId,roomId:contract.roomId,purpose:'period_close',readAt:{gte:contract.startsOn,lte:now},billingPeriod:{endsOn:{gte:contract.startsOn},startsOn:{lte:contract.endsOn}}},
+      where:{tenantId:ctx.tenantId,roomId:contract.roomId,purpose:'period_close',lockedForBilling:true,readAt:{gte:contract.startsOn,lte:now},billingPeriod:{endsOn:{gte:contract.startsOn}}},
       include:{billingPeriod:true,room:{select:{code:true}},invoiceLines:{where:{invoice:{tenantId:ctx.tenantId,residentId:resident.id,contractId:contract.id,status:{notIn:['draft','void']}}},select:{invoice:{select:{id:true,lines:{select:{kind:true,amountVnd:true}}}}}}},
       orderBy:[{readAt:'desc'},{createdAt:'desc'}],take:24,
     });
@@ -532,6 +532,9 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
           where: { id: input.billingPeriodId, tenantId: ctx.tenantId },
         });
         if (!bp) return fail(404, 'Không tìm thấy kỳ hóa đơn.');
+        if (bp.status !== 'open') {
+          return fail(409, 'Kỳ hóa đơn đã đóng, không thể ghi thêm chỉ số.');
+        }
 
         const existingForPeriod = await tx.meterReading.findFirst({
           where: {

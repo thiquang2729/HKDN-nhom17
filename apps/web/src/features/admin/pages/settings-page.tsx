@@ -100,6 +100,13 @@ function formatSampleSchedulePreview(
   ) {
     return null;
   }
+  const now = new Date();
+  const sampleClose = new Date(Date.UTC(now.getFullYear(), now.getMonth(), closeDay));
+  const sampleDue = new Date(sampleClose.getTime() + dueDays * 86_400_000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const fmt = (d: Date) =>
+    `${pad(d.getUTCDate())}/${pad(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}`;
+  return `Ví dụ kỳ này: chốt ngày ${fmt(sampleClose)} · hạn thanh toán ${fmt(sampleDue)} (+${dueDays} ngày)`;
 }
 
 export function SettingsPage() {

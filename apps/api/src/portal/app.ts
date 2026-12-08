@@ -37,6 +37,7 @@ export interface PortalOptions {
   secureCookies: boolean;
   localMail: boolean;
   sendCode: (email:string,code:string)=>Promise<void>;
+  sendMail?: (params:{to:string;subject:string;text:string})=>Promise<void>;
 }
 const userInclude = {memberships:{include:{tenant:true}},avatarFile:true} as const;
 const publicUser=async (u:Prisma.UserGetPayload<{include:typeof userInclude}>)=>({id:u.id,email:u.email,displayName:u.displayName,phone:u.phone,avatarFileId:u.avatarFileId,avatarUrl:await signFileUrl(u.avatarFile),status:u.status,createdAt:u.createdAt,emailVerifiedAt:u.emailVerifiedAt,memberships:u.memberships.map(m=>({id:m.id,tenantId:m.tenantId,tenantName:m.tenant.name,role:m.role,status:m.status}))});
@@ -112,6 +113,9 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
     catch {await db.registration.update({where:{id},data:{delivery:'failed'}});}
   }
   router.post('/auth/registrations',async(req,res)=>{
+    if(process.env.NODE_ENV==='production'&&process.env.ALLOW_PUBLIC_REGISTRATION!=='true'&&(await db.organization.count())>0){
+      return fail(403,'Hệ thống đã có cơ sở đang hoạt động. Vui lòng liên hệ quản trị viên để được cấp tài khoản.');
+    }
     const input=z.object({displayName:name,organizationName:z.string().trim().min(2).max(160),facilityAddress:z.string().trim().min(5).max(500),email,password}).strict().parse(req.body);
     const contextToken=token();cookie(res,'hkdn_registration',contextToken,86400_000,'/api/v1/auth');
     const existing=await db.user.findUnique({where:{email:input.email}});
@@ -167,6 +171,9 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
   router.get(['/me','/me/profile'],async(req,res)=>res.json({data:await publicUser((await actor(req)).user)}));
   router.patch('/me/profile',async(req,res)=>{
     const {user}=await actor(req);const input=z.object({displayName:name.optional(),phone:phone.optional(),avatarFileId:uuid.nullable().optional()}).strict().refine(v=>Object.keys(v).length>0).parse(req.body);
+    if(input.phone!==undefined&&!user.memberships.some(m=>m.status==='active'&&isAdminRole(m.role))){
+      return fail(403,'Thay đổi số điện thoại yêu cầu xác thực OTP hoặc cập nhật qua quản trị viên.');
+    }
     if(input.avatarFileId){await assertAvailableFile(db,{fileId:input.avatarFileId,tenantId:null,allowedPurposes:['avatar'],uploadedById:user.id});}
     const updated=await db.user.update({where:{id:user.id},data:{...(input.displayName!==undefined?{displayName:input.displayName}:{}),...(input.avatarFileId!==undefined?{avatarFileId:input.avatarFileId}:{}),...(input.phone!==undefined?{phone:input.phone||null}:{})},include:userInclude});res.json({data:await publicUser(updated)});
   });
@@ -181,7 +188,7 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
     const {tenantId}=z.object({tenantId:uuid}).strict().parse(req.body);const {user}=await actor(req);const m=user.memberships.find(m=>m.tenantId===tenantId&&m.status==='active');if(!m)return fail(403,'Không có quyền truy cập tổ chức.');res.json({data:{tenantId,permissionCodes:permissions(m.role)}});
   });
   router.post('/me/tenant-memberships/accept',async(req,res)=>{const {tenantId}=z.object({tenantId:uuid}).strict().parse(req.body);const {user}=await actor(req);const result=await db.membership.updateMany({where:{tenantId,userId:user.id,status:'invited'},data:{status:'active'}});if(!result.count)return fail(404,'Không tìm thấy lời mời.');res.json({data:{status:'active'}});});
-  router.get('/me/tenant-memberships/roles',async(req,res)=>{const ctx=await context(req,'membership.read');res.json({data:['landlord',...roles].map(code=>({code,name:staffNames[code],assignable:code==='manager'})),canManage:isAdminRole(ctx.member.role)});});
+  router.get('/me/tenant-memberships/roles',async(req,res)=>{const ctx=await context(req,'membership.read');res.json({data:['landlord','manager'].map(code=>({code,name:staffNames[code],assignable:true})),canManage:isAdminRole(ctx.member.role)});});
   router.get('/me/tenant-memberships/facilities',async(req,res)=>{const ctx=await context(req,'membership.read');res.json({data:[{id:ctx.tenantId,name:ctx.member.tenant.name,code:'MAIN'}]});});
   router.get('/me/tenant-memberships/members',async(req,res)=>{const ctx=await context(req,'membership.read');const rows=await db.membership.findMany({where:{tenantId:ctx.tenantId,role:{in:[...staffRoles]}},include:{user:true},orderBy:{user:{displayName:'asc'}}});res.json({data:rows.map(m=>({id:m.id,displayName:m.user.displayName,email:m.user.email,role:m.role,status:m.status,facilityIds:m.status==='active'?[ctx.tenantId]:[]})),canManage:isAdminRole(ctx.member.role)});});
   router.post('/me/tenant-memberships/invitations',async(req,res)=>{
@@ -201,7 +208,8 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
   router.patch('/me/tenant-memberships/members/:id',async(req,res)=>{
     const id=uuid.parse(req.params.id);const input=z.object({displayName:name.optional(),roleCode:z.enum(roles).optional(),status:z.enum(['active','suspended','revoked']).optional(),facilityIds:z.array(uuid).min(1).max(1).optional()}).strict().refine(v=>Object.keys(v).length>0).parse(req.body);
     const data=await mutate(req,'membership.manage',async(tx,ctx)=>{
-      if(input.facilityIds&&input.facilityIds[0]!==ctx.tenantId)return fail(400,'Nhà/tòa nhà không hợp lệ.');const m=await tx.membership.findFirst({where:{id,tenantId:ctx.tenantId,role:'manager'}});if(!m)return fail(404,'Không tìm thấy nhân sự có thể quản lý.');
+      if(input.facilityIds&&input.facilityIds[0]!==ctx.tenantId)return fail(400,'Nhà/tòa nhà không hợp lệ.');const m=await tx.membership.findFirst({where:{id,tenantId:ctx.tenantId,role:{in:['manager','landlord']}}});if(!m)return fail(404,'Không tìm thấy nhân sự có thể quản lý.');
+      if(m.userId===ctx.user.id&&input.status&&input.status!=='active')return fail(409,'Không thể tự khóa tài khoản quản trị đang đăng nhập.');
       if(input.displayName)await tx.user.update({where:{id:m.userId},data:{displayName:input.displayName}});
       const updated=await tx.membership.update({where:{id},data:{...(input.roleCode?{role:input.roleCode}:{}),...(input.status?{status:input.status}:{})}});
       if(input.status&&input.status!=='active')await tx.session.deleteMany({where:{userId:m.userId}});await audit(tx,ctx,'staff.updated',id);return {id,status:updated.status};
@@ -214,7 +222,7 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
     return tx.resident.create({data:{tenantId,userId:user.id,...sealIdentity(input.nationalId,options.secret)},include:{user:true}});
   }
   router.get('/me/residents',async(req,res)=>{
-    const ctx=await context(req,'membership.manage');const rows=await db.resident.findMany({where:{tenantId:ctx.tenantId},include:{user:true,contracts:{where:currentLease(),include:{room:true},orderBy:{endsOn:'desc'},take:1}},orderBy:{user:{displayName:'asc'}}});
+    const ctx=await context(req,'resident.read');const rows=await db.resident.findMany({where:{tenantId:ctx.tenantId},include:{user:true,contracts:{where:currentLease(),include:{room:true},orderBy:{endsOn:'desc'},take:1}},orderBy:{user:{displayName:'asc'}}});
     res.json({data:rows.map(r=>({id:r.id,displayName:r.user.displayName,email:r.user.email,phone:r.user.phone,status:r.status,roomCode:r.contracts[0]?.room.code??null,startsOn:iso(r.contracts[0]?.startsOn),endsOn:iso(r.contracts[0]?.endsOn)}))});
   });
   router.get('/me/reservations',async(req,res)=>{const ctx=await context(req,'contract.manage');await db.roomReservation.updateMany({where:{tenantId:ctx.tenantId,status:'active',expiresAt:{lte:new Date()}},data:{status:'expired'}});const expired=await db.roomReservation.findMany({where:{tenantId:ctx.tenantId,status:'expired'},select:{roomId:true}});const activeHolds=await db.roomReservation.findMany({where:{tenantId:ctx.tenantId,status:'active',expiresAt:{gt:new Date()}},select:{roomId:true}});const activeRoomIds=new Set(activeHolds.map(x=>x.roomId));const releasable=expired.map(x=>x.roomId).filter(id=>!activeRoomIds.has(id));if(releasable.length)await db.room.updateMany({where:{tenantId:ctx.tenantId,id:{in:releasable},operationalStatus:'reserved'},data:{operationalStatus:'available'}});const rows=await db.roomReservation.findMany({where:{tenantId:ctx.tenantId},orderBy:{receivedAt:'desc'}});const rooms=await db.room.findMany({where:{tenantId:ctx.tenantId},select:{id:true,code:true}});const codes=new Map(rooms.map(r=>[r.id,r.code]));res.json({data:rows.map(r=>({id:r.id,roomId:r.roomId,roomCode:codes.get(r.roomId)??'—',fullName:r.fullName,phone:r.phone,amountVnd:r.amountVnd.toString(),receivedAt:iso(r.receivedAt),expiresAt:iso(r.expiresAt),status:r.status,residentId:r.residentId,contractId:r.contractId,refundVnd:r.refundVnd?.toString()??null,cancellationNote:r.cancellationNote}))});});
@@ -234,19 +242,119 @@ router.post('/me/reservations/:id/cancel',async(req,res)=>{
    });
    res.json({data});
   });
-  router.post('/me/reservations/:id/convert',async(req,res)=>{const startsOn=String(req.body?.startsOn??''),endsOn=String(req.body?.endsOn??''),residentId=String(req.body?.residentId??'');const validDate=(v:string)=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;if(!validDate(startsOn)||!validDate(endsOn))return fail(422,'Ngày hợp đồng không hợp lệ.');if(!/^\d{4}-\d{2}-\d{2}$/.test(startsOn)||!/^\d{4}-\d{2}-\d{2}$/.test(endsOn)||new Date(endsOn)<=new Date(startsOn))return fail(422,'Ngày hợp đồng không hợp lệ.');const newAccount=req.body?.newResident?residentInput.omit({displayName:true,phone:true}).parse(req.body.newResident):null;if(!newAccount&&!uuid.safeParse(residentId).success)return fail(422,'Vui lòng chọn cư dân.');const hashed=newAccount?await hashPassword(newAccount.password):null;const data=await mutate(req,'contract.manage',async(tx,ctx)=>{const hold=await tx.roomReservation.findFirst({where:{id:req.params.id,tenantId:ctx.tenantId,status:'active',expiresAt:{gt:new Date()}}});if(!hold)return fail(409,'Phiếu giữ chỗ đã hết hạn hoặc không còn hiệu lực.');const room=await tx.room.findFirst({where:{id:hold.roomId,tenantId:ctx.tenantId,operationalStatus:'reserved'},include:{contracts:{where:{status:'active',startsOn:{lt:new Date(endsOn+'T00:00:00Z')},endsOn:{gt:new Date(startsOn+'T00:00:00Z')}},select:{id:true}}}});if(!room)return fail(409,'Phòng không còn được giữ bởi phiếu này.');const resident=newAccount?await createResident(tx,ctx.tenantId,{...newAccount,displayName:hold.fullName,phone:hold.phone},hashed!):await tx.resident.findFirst({where:{id:residentId,tenantId:ctx.tenantId,status:'active',user:{memberships:{some:{tenantId:ctx.tenantId,status:'active',role:'resident'}}}},include:{user:true}});if(!resident)return fail(404,'Không tìm thấy cư dân đang hoạt động.');if(resident.user.phone!==hold.phone)return fail(422,'Số điện thoại cư dân được chọn không khớp phiếu đặt cọc.');if(room.contracts.length>=room.capacity)return fail(409,'Phòng đã đủ sức chứa trong thời hạn hợp đồng.');if(await tx.contract.count({where:{tenantId:ctx.tenantId,residentId:resident.id,status:'active',startsOn:{lt:new Date(endsOn+'T00:00:00Z')},endsOn:{gt:new Date(startsOn+'T00:00:00Z')}}}))return fail(409,'Cư dân đã có hợp đồng trùng thời gian.');const contract=await tx.contract.create({data:{tenantId:ctx.tenantId,roomId:room.id,residentId:resident.id,startsOn:new Date(startsOn+'T00:00:00Z'),endsOn:new Date(endsOn+'T00:00:00Z'),rentAmountVnd:room.rentAmountVnd,requiredDepositVnd:room.requiredDepositVnd,depositPaidVnd:hold.amountVnd,status:'active'}});await tx.roomReservation.update({where:{id:hold.id},data:{status:'converted',residentId:resident.id,contractId:contract.id}});await tx.room.update({where:{id:room.id},data:{operationalStatus:'available'}});await audit(tx,ctx,'room.reservation.converted',hold.id);return {reservationId:hold.id,contractId:contract.id,roomId:room.id};});res.json({data});});router.get('/me/contracts',async(req,res)=>{
+  router.post('/me/reservations/:id/convert',async(req,res)=>{const startsOn=String(req.body?.startsOn??''),endsOn=String(req.body?.endsOn??''),residentId=String(req.body?.residentId??'');const validDate=(v:string)=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;if(!validDate(startsOn)||!validDate(endsOn))return fail(422,'Ngày hợp đồng không hợp lệ.');if(!/^\d{4}-\d{2}-\d{2}$/.test(startsOn)||!/^\d{4}-\d{2}-\d{2}$/.test(endsOn)||new Date(endsOn)<=new Date(startsOn))return fail(422,'Ngày hợp đồng không hợp lệ.');const newAccount=req.body?.newResident?residentInput.omit({displayName:true,phone:true}).parse(req.body.newResident):null;if(!newAccount&&!uuid.safeParse(residentId).success)return fail(422,'Vui lòng chọn cư dân.');const hashed=newAccount?await hashPassword(newAccount.password):null;const data=await mutate(req,'contract.manage',async(tx,ctx)=>{const hold=await tx.roomReservation.findFirst({where:{id:req.params.id,tenantId:ctx.tenantId,status:'active',expiresAt:{gt:new Date()}}});if(!hold)return fail(409,'Phiếu giữ chỗ đã hết hạn hoặc không còn hiệu lực.');const room=await tx.room.findFirst({where:{id:hold.roomId,tenantId:ctx.tenantId,operationalStatus:'reserved'},include:{contracts:{where:{status:'active',startsOn:{lt:new Date(endsOn+'T00:00:00Z')},endsOn:{gt:new Date(startsOn+'T00:00:00Z')}},select:{id:true}}}});if(!room)return fail(409,'Phòng không còn được giữ bởi phiếu này.');const resident=newAccount?await createResident(tx,ctx.tenantId,{...newAccount,displayName:hold.fullName,phone:hold.phone},hashed!):await tx.resident.findFirst({where:{id:residentId,tenantId:ctx.tenantId,status:'active',user:{memberships:{some:{tenantId:ctx.tenantId,status:'active',role:'resident'}}}},include:{user:true}});if(!resident)return fail(404,'Không tìm thấy cư dân đang hoạt động.');if(resident.user.phone!==hold.phone)return fail(422,'Số điện thoại cư dân được chọn không khớp phiếu đặt cọc.');if(room.contracts.length>=room.capacity)return fail(409,'Phòng đã đủ sức chứa trong thời hạn hợp đồng.');if(await tx.contract.count({where:{tenantId:ctx.tenantId,residentId:resident.id,status:'active',startsOn:{lt:new Date(endsOn+'T00:00:00Z')},endsOn:{gt:new Date(startsOn+'T00:00:00Z')}}}))return fail(409,'Cư dân đã có hợp đồng trùng thời gian.');const contract=await tx.contract.create({data:{tenantId:ctx.tenantId,roomId:room.id,residentId:resident.id,startsOn:new Date(startsOn+'T00:00:00Z'),endsOn:new Date(endsOn+'T00:00:00Z'),rentAmountVnd:room.rentAmountVnd,requiredDepositVnd:room.requiredDepositVnd,depositPaidVnd:hold.amountVnd,status:'active'}});await tx.roomReservation.update({where:{id:hold.id},data:{status:'converted',residentId:resident.id,contractId:contract.id}});await tx.room.update({where:{id:room.id},data:{operationalStatus:'available'}});await audit(tx,ctx,'room.reservation.converted',hold.id);return {reservationId:hold.id,contractId:contract.id,roomId:room.id};});res.json({data});});
+  router.get('/me/contracts',async(req,res)=>{
     const ctx=await context(req,'contract.read');
-    const rows=await db.contract.findMany({where:{tenantId:ctx.tenantId},include:{room:true,resident:{include:{user:true}},services:{include:{service:true}}},orderBy:[{startsOn:'desc'},{endsOn:'desc'}]});
+    const rows=await db.contract.findMany({where:{tenantId:ctx.tenantId},include:{room:true,resident:{include:{user:true}},services:{include:{service:true}},participants:{where:{leftOn:null},include:{resident:{include:{user:true}}},orderBy:[{isPrimaryPayer:'desc'},{joinedOn:'asc'}]}},orderBy:[{startsOn:'desc'},{endsOn:'desc'}]});
     const settlements=await db.contractSettlement.findMany({where:{tenantId:ctx.tenantId},select:{contractId:true,finalChargesVnd:true,refundVnd:true,collectVnd:true,evidenceCode:true}});const byContract=new Map(settlements.map(x=>[x.contractId,x]));
-    res.json({data:rows.map(c=>({
-      id:c.id,contractNumber:'HD-'+c.id.slice(0,8).toUpperCase(),roomId:c.roomId,roomCode:c.room.code,
-      floor:c.room.floor,roomType:c.room.roomType,areaSqm:c.room.areaSqm?.toString()??'',capacity:c.room.capacity,
-      residentId:c.residentId,residentName:c.resident.user.displayName,residentEmail:c.resident.user.email,residentPhone:c.resident.user.phone,
-      roomTenants:rows.filter(other=>other.roomId===c.roomId&&other.status==='active'&&other.startsOn<c.endsOn&&other.endsOn>c.startsOn)
-        .map(other=>({name:other.resident.user.displayName,startsOn:iso(other.startsOn)!,endsOn:iso(other.endsOn)!})),
-      services:c.services.map(s=>({serviceId:s.serviceId,code:s.service.code,name:s.service.name,billingBasis:s.service.billingBasis,quantity:s.quantity})),
-      startsOn:iso(c.startsOn),endsOn:iso(c.endsOn),rentAmountVnd:c.rentAmountVnd.toString(),requiredDepositVnd:c.requiredDepositVnd.toString(),depositPaidVnd:c.depositPaidVnd?.toString()??null,status:c.status,settlement:byContract.get(c.id)??null,
-    }))});
+    const todayDate=day();
+    res.json({data:rows.map(c=>{
+      const daysRemaining=Math.ceil((c.endsOn.getTime()-todayDate.getTime())/86400_000);
+      const expiryReminderStage=c.status!=='active'?'normal':daysRemaining<=0?'overdue':daysRemaining<=15?'within_15_days':daysRemaining<=30?'within_30_days':'normal';
+      const participants=c.participants.length>0
+        ?c.participants.map(p=>({id:p.id,residentId:p.residentId,displayName:p.resident.user.displayName,email:p.resident.user.email,phone:p.resident.user.phone,isPrimaryPayer:p.isPrimaryPayer,joinedOn:iso(p.joinedOn)!}))
+        :[{id:'primary-'+c.id,residentId:c.residentId,displayName:c.resident.user.displayName,email:c.resident.user.email,phone:c.resident.user.phone,isPrimaryPayer:true,joinedOn:iso(c.startsOn)!}];
+      return {
+        id:c.id,contractNumber:'HD-'+c.id.slice(0,8).toUpperCase(),roomId:c.roomId,roomCode:c.room.code,
+        floor:c.room.floor,roomType:c.room.roomType,areaSqm:c.room.areaSqm?.toString()??'',capacity:c.room.capacity,
+        residentId:c.residentId,residentName:c.resident.user.displayName,residentEmail:c.resident.user.email,residentPhone:c.resident.user.phone,
+        participants,daysRemaining,expiryReminderStage,
+        roomTenants:rows.filter(other=>other.roomId===c.roomId&&other.status==='active'&&other.startsOn<c.endsOn&&other.endsOn>c.startsOn)
+          .map(other=>({name:other.resident.user.displayName,startsOn:iso(other.startsOn)!,endsOn:iso(other.endsOn)!})),
+        services:c.services.map(s=>({serviceId:s.serviceId,code:s.service.code,name:s.service.name,billingBasis:s.service.billingBasis,quantity:s.quantity})),
+        startsOn:iso(c.startsOn),endsOn:iso(c.endsOn),rentAmountVnd:c.rentAmountVnd.toString(),requiredDepositVnd:c.requiredDepositVnd.toString(),depositPaidVnd:c.depositPaidVnd?.toString()??null,status:c.status,settlement:byContract.get(c.id)??null,
+      };
+    })});
+  });
+  router.post('/me/contracts/:id/participants',async(req,res)=>{
+    const id=uuid.parse(req.params.id);
+    const input=z.object({residentId:uuid,isPrimaryPayer:z.boolean().optional(),joinedOn:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()}).strict().parse(req.body);
+    const data=await mutate(req,'contract.manage',async(tx,ctx)=>{
+      const c=await tx.contract.findFirst({where:{id,tenantId:ctx.tenantId,status:{in:['active','pending_activation']}},include:{room:true,participants:{where:{leftOn:null}}}});
+      if(!c)return fail(404,'Không tìm thấy hợp đồng đang hiệu lực.');
+      const resident=await tx.resident.findFirst({where:{id:input.residentId,tenantId:ctx.tenantId,status:'active'},include:{user:true}});
+      if(!resident)return fail(404,'Không tìm thấy cư dân đang hoạt động.');
+      const existingCount=Math.max(1,c.participants.length);
+      if(c.participants.some(p=>p.residentId===resident.id))return fail(409,'Cư dân này đã là thành viên trong hợp đồng.');
+      if(existingCount>=c.room.capacity)return fail(409,`Phòng đã đạt sức chứa tối đa (${c.room.capacity} người).`);
+      if(c.participants.length===0){
+        await tx.contractParticipant.create({data:{tenantId:ctx.tenantId,contractId:c.id,residentId:c.residentId,isPrimaryPayer:true,joinedOn:c.startsOn}});
+      }
+      const makePrimary=input.isPrimaryPayer===true;
+      if(makePrimary){
+        await tx.contractParticipant.updateMany({where:{tenantId:ctx.tenantId,contractId:c.id,isPrimaryPayer:true},data:{isPrimaryPayer:false}});
+        await tx.contract.update({where:{id:c.id},data:{residentId:resident.id}});
+      }
+      const joinedOn=input.joinedOn?new Date(input.joinedOn+'T00:00:00Z'):day();
+      const created=await tx.contractParticipant.upsert({
+        where:{contractId_residentId:{contractId:c.id,residentId:resident.id}},
+        create:{tenantId:ctx.tenantId,contractId:c.id,residentId:resident.id,isPrimaryPayer:makePrimary,joinedOn},
+        update:{leftOn:null,isPrimaryPayer:makePrimary,joinedOn},
+      });
+      await audit(tx,ctx,'contract.participant.added',`${c.id}:${resident.id}`);
+      return {id:created.id,residentId:resident.id,displayName:resident.user.displayName,email:resident.user.email,phone:resident.user.phone,isPrimaryPayer:created.isPrimaryPayer,joinedOn:iso(created.joinedOn)!};
+    });
+    res.status(201).json({data});
+  });
+  router.patch('/me/contracts/:id/participants/:participantId/primary-payer',async(req,res)=>{
+    const id=uuid.parse(req.params.id);
+    const participantId=uuid.parse(req.params.participantId);
+    const data=await mutate(req,'contract.manage',async(tx,ctx)=>{
+      const c=await tx.contract.findFirst({where:{id,tenantId:ctx.tenantId,status:{in:['active','pending_activation']}}});
+      if(!c)return fail(404,'Không tìm thấy hợp đồng đang hiệu lực.');
+      const target=await tx.contractParticipant.findFirst({where:{id:participantId,tenantId:ctx.tenantId,contractId:c.id,leftOn:null}});
+      if(!target)return fail(404,'Không tìm thấy thành viên trong hợp đồng.');
+      await tx.contractParticipant.updateMany({where:{tenantId:ctx.tenantId,contractId:c.id},data:{isPrimaryPayer:false}});
+      await tx.contractParticipant.update({where:{id:target.id},data:{isPrimaryPayer:true}});
+      await tx.contract.update({where:{id:c.id},data:{residentId:target.residentId}});
+      await audit(tx,ctx,'contract.primary_payer.changed',`${c.id}:${target.residentId}`);
+      return {contractId:c.id,residentId:target.residentId,participantId:target.id};
+    });
+    res.json({data});
+  });
+  router.delete('/me/contracts/:id/participants/:participantId',async(req,res)=>{
+    const id=uuid.parse(req.params.id);
+    const participantId=uuid.parse(req.params.participantId);
+    const data=await mutate(req,'contract.manage',async(tx,ctx)=>{
+      const target=await tx.contractParticipant.findFirst({where:{id:participantId,tenantId:ctx.tenantId,contractId:id,leftOn:null}});
+      if(!target)return fail(404,'Không tìm thấy thành viên trong hợp đồng.');
+      if(target.isPrimaryPayer)return fail(409,'Không thể gỡ người đại diện thanh toán. Hãy chuyển quyền đại diện thanh toán cho thành viên khác trước.');
+      await tx.contractParticipant.update({where:{id:target.id},data:{leftOn:day()}});
+      await audit(tx,ctx,'contract.participant.removed',`${id}:${target.residentId}`);
+      return {id:target.id,removed:true};
+    });
+    res.json({data});
+  });
+  router.post('/me/contracts/expiry-reminders',async(req,res)=>{
+    const data=await mutate(req,'contract.manage',async(tx,ctx)=>{
+      const todayDate=day();
+      const in30Days=new Date(todayDate.getTime()+30*86400_000);
+      const expiring=await tx.contract.findMany({
+        where:{tenantId:ctx.tenantId,status:'active',endsOn:{gt:todayDate,lte:in30Days}},
+        include:{room:true,resident:{include:{user:true}}},
+      });
+      let sentCount=0;
+      for(const c of expiring){
+        const daysRemaining=Math.ceil((c.endsOn.getTime()-todayDate.getTime())/86400_000);
+        const stage=daysRemaining<=15?'15d':'30d';
+        const key=`contract-expiry:${c.id}:${stage}:${iso(c.endsOn)}`;
+        const existingJob=await tx.outboxJob.findFirst({where:{tenantId:ctx.tenantId,idempotencyKey:key}});
+        if(existingJob)continue;
+        await tx.outboxJob.create({data:{tenantId:ctx.tenantId,jobType:'contract_expiry_reminder',idempotencyKey:key,payloadJson:JSON.stringify({contractId:c.id,daysRemaining,stage}),createdById:ctx.user.id}});
+        await tx.notice.create({data:{
+          tenantId:ctx.tenantId,title:`Nhắc sắp hết hạn hợp đồng · Phòng ${c.room.code}`,
+          body:`Hợp đồng thuê phòng ${c.room.code} sẽ hết hạn vào ngày ${iso(c.endsOn)} (còn ${daysRemaining} ngày). Vui lòng liên hệ Ban quản lý để gia hạn hoặc quyết toán trả phòng.`,
+          importance:daysRemaining<=15?'urgent':'important',targetScope:'selected_residents',recipientSnapshotted:true,
+          status:'published',publishedAt:new Date(),visibleFrom:new Date(),
+          publishedById:ctx.user.id,publishedByName:'Hệ thống HKDN',
+          recipients:{create:{residentId:c.residentId,userId:c.resident.userId,residentName:c.resident.user.displayName,roomCode:c.room.code,floor:c.room.floor}},
+        }});
+        sentCount+=1;
+      }
+      if(sentCount>0)await audit(tx,ctx,'contract.expiry_reminders.sent',String(sentCount));
+      return {checkedCount:expiring.length,sentCount};
+    });
+    res.json({data});
   });
   router.get('/me/contracts/options',async(req,res)=>{
     const ctx=await context(req,'contract.read');
@@ -281,9 +389,11 @@ router.post('/me/reservations/:id/cancel',async(req,res)=>{
       const overlap={status:'active',startsOn:{lt:endsOn},endsOn:{gt:startsOn}};
       if(await tx.contract.count({where:{roomId:room.id,...overlap}})>=room.capacity)return fail(409,'Phòng đã đủ sức chứa trong khoảng thời gian này.');
       if(await tx.contract.count({where:{residentId:resident.id,...overlap}}))return fail(409,'Cư dân đã có hợp đồng trùng thời gian.');
+      const initialStatus=isAdminRole(ctx.member.role)?'active':'pending_activation';
       const contract=await tx.contract.create({
         data:{
-          tenantId:ctx.tenantId,roomId:room.id,residentId:resident.id,startsOn,endsOn,rentAmountVnd:room.rentAmountVnd,requiredDepositVnd:room.requiredDepositVnd,
+          tenantId:ctx.tenantId,roomId:room.id,residentId:resident.id,startsOn,endsOn,rentAmountVnd:room.rentAmountVnd,requiredDepositVnd:room.requiredDepositVnd,status:initialStatus,
+          participants:{create:{residentId:resident.id,isPrimaryPayer:true,joinedOn:startsOn}},
           ...(serviceItems.length>0?{services:{create:serviceItems.map(s=>({tenantId:ctx.tenantId,serviceId:s.serviceId,quantity:s.quantity}))}}:{}),
         },
         include:{services:{include:{service:true}}},
@@ -292,6 +402,22 @@ router.post('/me/reservations/:id/cancel',async(req,res)=>{
       return {id:contract.id,contractNumber:'HD-'+contract.id.slice(0,8).toUpperCase(),roomId:room.id,roomCode:room.code,floor:room.floor,roomType:room.roomType,areaSqm:room.areaSqm?.toString()??'',capacity:room.capacity,residentId:resident.id,residentName:resident.user.displayName,residentEmail:resident.user.email,residentPhone:resident.user.phone,roomTenants:[{name:resident.user.displayName,startsOn:iso(contract.startsOn)!,endsOn:iso(contract.endsOn)!}],services:contract.services.map(s=>({serviceId:s.serviceId,code:s.service.code,name:s.service.name,billingBasis:s.service.billingBasis,quantity:s.quantity})),startsOn:iso(contract.startsOn),endsOn:iso(contract.endsOn),rentAmountVnd:contract.rentAmountVnd.toString(),requiredDepositVnd:contract.requiredDepositVnd.toString(),status:contract.status};
     });
     res.status(201).json({data});
+  });
+  router.post('/me/contracts/:id/activate',async(req,res)=>{
+    const id=uuid.parse(req.params.id);
+    const data=await mutate(req,'contract.manage',async(tx,ctx)=>{
+      const c=await tx.contract.findFirst({where:{id,tenantId:ctx.tenantId},include:{room:true}});
+      if(!c)return fail(404,'Không tìm thấy hợp đồng.');
+      if(c.status!=='pending_activation')return fail(409,'Hợp đồng không ở trạng thái chờ kích hoạt.');
+      if(c.room.operationalStatus!=='available')return fail(409,'Phòng đang bảo trì hoặc chưa sẵn sàng.');
+      const overlap={status:'active',startsOn:{lt:c.endsOn},endsOn:{gt:c.startsOn}};
+      if(await tx.contract.count({where:{roomId:c.roomId,...overlap}})>=c.room.capacity)return fail(409,'Phòng đã đủ sức chứa trong khoảng thời gian này.');
+      if(await tx.contract.count({where:{residentId:c.residentId,...overlap}}))return fail(409,'Cư dân đã có hợp đồng trùng thời gian.');
+      const updated=await tx.contract.update({where:{id:c.id},data:{status:'active'}});
+      await audit(tx,ctx,'contract.activated',c.id);
+      return {id:updated.id,status:updated.status};
+    });
+    res.json({data});
   });
   async function verifyAndLockContractTermination(
     tx: Tx,
@@ -422,6 +548,9 @@ router.post('/me/reservations/:id/cancel',async(req,res)=>{
       }
       const refundVnd=Math.max(0,input.depositPaidVnd-input.finalChargesVnd),collectVnd=Math.max(0,input.finalChargesVnd-input.depositPaidVnd);
       const settlement=await tx.contractSettlement.create({data:{tenantId:ctx.tenantId,contractId:id,depositPaidVnd:input.depositPaidVnd,finalChargesVnd:input.finalChargesVnd,refundVnd,collectVnd,evidenceCode:input.evidenceCode,note:input.note,actorId:ctx.user.id}});
+      if(c.depositPaidVnd===null&&input.depositPaidVnd>0){
+        await tx.cashLedgerEntry.create({data:{tenantId:ctx.tenantId,direction:'in',category:'Tiền cọc hợp đồng',description:'Ghi nhận cọc hợp đồng khi quyết toán '+id,amountVnd:input.depositPaidVnd,actorId:ctx.user.id,actorName:ctx.user.displayName,channelLabel:'Quyết toán trả phòng',evidenceCode:input.evidenceCode,idempotencyKey:'settlement-deposit:'+id}});
+      }
       if(refundVnd||collectVnd)await tx.cashLedgerEntry.create({data:{tenantId:ctx.tenantId,direction:refundVnd?'out':'in',category:refundVnd?'Hoàn cọc':'Thu quyết toán',description:'Quyết toán hợp đồng '+id,amountVnd:refundVnd||collectVnd,actorId:ctx.user.id,actorName:ctx.user.displayName,channelLabel:'Quyết toán trả phòng',evidenceCode:input.evidenceCode,idempotencyKey:'settlement:'+id}});
       await tx.contract.update({where:{id},data:{status:'terminated',depositPaidVnd:input.depositPaidVnd}});
       await audit(tx,ctx,'contract.settlement.confirmed',settlement.id);
@@ -432,15 +561,15 @@ router.post('/me/reservations/:id/cancel',async(req,res)=>{
   router.patch('/me/contracts/:id/terminate',async(req,_res)=>{await context(req,'contract.manage');return fail(409,'Vui lòng hoàn tất quyết toán trả phòng trước khi kết thúc hợp đồng.');});
   // Managers can choose existing residents for a lease without gaining account administration.
   router.get('/me/rooms/resident-options',async(req,res)=>{const ctx=await context(req,'room.manage');const rows=await db.resident.findMany({where:{tenantId:ctx.tenantId,status:'active',user:{memberships:{some:{tenantId:ctx.tenantId,status:'active',role:'resident'}}}},include:{user:true,contracts:{where:currentLease(),include:{room:true},take:1}}});res.json({data:rows.map(r=>({id:r.id,displayName:r.user.displayName,email:r.user.email,status:r.status,roomCode:r.contracts[0]?.room.code??null}))});});
-  router.post('/me/residents',async(req,res)=>{const input=residentInput.parse(req.body);const hashed=await hashPassword(input.password);const data=await mutate(req,'membership.manage',async(tx,ctx)=>{const r=await createResident(tx,ctx.tenantId,input,hashed);await audit(tx,ctx,'resident.created',r.id);return {id:r.id,displayName:r.user.displayName,email:r.user.email,phone:r.user.phone,status:r.status};});res.status(201).json({data});});
+  router.post('/me/residents',async(req,res)=>{const input=residentInput.parse(req.body);const hashed=await hashPassword(input.password);const data=await mutate(req,'resident.manage',async(tx,ctx)=>{const r=await createResident(tx,ctx.tenantId,input,hashed);await audit(tx,ctx,'resident.created',r.id);return {id:r.id,displayName:r.user.displayName,email:r.user.email,phone:r.user.phone,status:r.status};});res.status(201).json({data});});
   router.patch('/me/residents/:id',async(req,res)=>{
     const id=uuid.parse(req.params.id);const input=z.object({displayName:name.optional(),email:email.optional(),phone:phone.optional(),password:password.optional()}).strict().refine(v=>Object.keys(v).length>0).parse(req.body);const hashed=input.password?await hashPassword(input.password):undefined;
-    const data=await mutate(req,'membership.manage',async(tx,ctx)=>{const r=await tx.resident.findFirst({where:{id,tenantId:ctx.tenantId}});if(!r)return fail(404,'Không tìm thấy cư dân.');const user=await tx.user.update({where:{id:r.userId},data:{...(input.displayName?{displayName:input.displayName}:{}),...(input.email?{email:input.email}:{}),...(input.phone!==undefined?{phone:input.phone||null}:{}),...(hashed?{passwordHash:hashed}:{})}});if(hashed)await tx.session.deleteMany({where:{userId:r.userId}});await audit(tx,ctx,'resident.updated',id);return {id,displayName:user.displayName,email:user.email,phone:user.phone,status:r.status};});res.json({data});
+    const data=await mutate(req,'resident.manage',async(tx,ctx)=>{const r=await tx.resident.findFirst({where:{id,tenantId:ctx.tenantId}});if(!r)return fail(404,'Không tìm thấy cư dân.');const user=await tx.user.update({where:{id:r.userId},data:{...(input.displayName?{displayName:input.displayName}:{}),...(input.email?{email:input.email}:{}),...(input.phone!==undefined?{phone:input.phone||null}:{}),...(hashed?{passwordHash:hashed}:{})}});if(hashed)await tx.session.deleteMany({where:{userId:r.userId}});await audit(tx,ctx,'resident.updated',id);return {id,displayName:user.displayName,email:user.email,phone:user.phone,status:r.status};});res.json({data});
   });
-  router.delete('/me/residents/:id',async(req,res)=>{const id=uuid.parse(req.params.id);const data=await mutate(req,'membership.manage',async(tx,ctx)=>{const r=await tx.resident.findFirst({where:{id,tenantId:ctx.tenantId}});if(!r)return fail(404,'Không tìm thấy cư dân.');if(await tx.contract.count({where:{residentId:id,status:'active'}}))return fail(409,'Cư dân đang có hợp đồng. Hãy kết thúc hợp đồng trước khi lưu trữ.');await tx.resident.update({where:{id},data:{status:'archived'}});await tx.membership.updateMany({where:{tenantId:ctx.tenantId,userId:r.userId},data:{status:'revoked'}});await tx.session.deleteMany({where:{userId:r.userId}});await audit(tx,ctx,'resident.archived',id);return {id,status:'archived'};});res.json({data});});
-  router.get('/me/rooms',async(req,res)=>{const ctx=await context(req,'room.manage');await db.roomReservation.updateMany({where:{tenantId:ctx.tenantId,status:'active',expiresAt:{lte:new Date()}},data:{status:'expired'}});const expiredHolds=await db.roomReservation.findMany({where:{tenantId:ctx.tenantId,status:'expired'},select:{roomId:true}});const activeHolds=await db.roomReservation.findMany({where:{tenantId:ctx.tenantId,status:'active',expiresAt:{gt:new Date()}},select:{roomId:true}});const activeRoomIds=new Set(activeHolds.map(x=>x.roomId));const releasable=expiredHolds.map(x=>x.roomId).filter(id=>!activeRoomIds.has(id));if(releasable.length)await db.room.updateMany({where:{tenantId:ctx.tenantId,id:{in:releasable},operationalStatus:'reserved'},data:{operationalStatus:'available'}});if(ctx.member.role==='resident')return fail(403,'Không có quyền xem danh sách phòng.');const rows=await db.room.findMany({where:{tenantId:ctx.tenantId,operationalStatus:{not:'inactive'}},include:{contracts:{where:{status:'active'},include:{resident:{include:{user:true}}},orderBy:{startsOn:'asc'}}},orderBy:[{floor:'asc'},{code:'asc'}]});res.json({data:rows.map(r=>{const currentContracts=r.contracts.filter(x=>x.startsOn<=day());const c=currentContracts[0];return {id:r.id,code:r.code,displayName:r.code,floor:r.floor,roomType:r.roomType,areaSqm:r.areaSqm?.toString()??null,capacity:r.capacity,rentAmountVnd:r.rentAmountVnd.toString(),requiredDepositVnd:r.requiredDepositVnd.toString(),occupants:currentContracts.length,hasUpcomingContract:r.contracts.some(x=>x.startsOn>day()),operationalStatus:r.operationalStatus,createdAt:iso(r.createdAt),tenantName:c?.resident.user.displayName??null,tenantNames:currentContracts.map(contract=>contract.resident.user.displayName),currentTenants:currentContracts.map(contract=>({residentId:contract.resident.id,contractId:contract.id,displayName:contract.resident.user.displayName,startsOn:iso(contract.startsOn)!,endsOn:iso(contract.endsOn)!,rentAmountVnd:contract.rentAmountVnd.toString()})),contractId:c?.id??null,registeredAt:iso(c?.startsOn),expiresAt:iso(c?.endsOn),status:r.operationalStatus==='available'?(currentContracts.length>=r.capacity?'full':'available'):'maintenance'};})});});
-  router.post('/me/rooms',async(req,res)=>{const input=roomInput.parse(req.body);const data=await mutate(req,'room.manage',async(tx,ctx)=>{const r=await tx.room.create({data:{...input,areaSqm:input.areaSqm??null,tenantId:ctx.tenantId}});await audit(tx,ctx,'room.created',r.id);return r;});res.status(201).json({data});});
-  router.patch('/me/rooms/:id',async(req,res)=>{const id=uuid.parse(req.params.id);const input=roomInput.parse(req.body);const data=await mutate(req,'room.manage',async(tx,ctx)=>{const room=await tx.room.findFirst({where:{id,tenantId:ctx.tenantId,operationalStatus:{not:'inactive'}}});if(!room)return fail(404,'Không tìm thấy phòng.');const occupants=await tx.contract.count({where:{roomId:id,...currentLease()}});if(input.capacity<occupants)return fail(409,`Sức chứa không thể thấp hơn ${occupants} người đang ở.`);const updated=await tx.room.update({where:{id},data:{...input,areaSqm:input.areaSqm??null}});await audit(tx,ctx,'room.updated',id);return updated;});res.json({data});});
+  router.delete('/me/residents/:id',async(req,res)=>{const id=uuid.parse(req.params.id);const data=await mutate(req,'resident.manage',async(tx,ctx)=>{const r=await tx.resident.findFirst({where:{id,tenantId:ctx.tenantId}});if(!r)return fail(404,'Không tìm thấy cư dân.');if(await tx.contract.count({where:{residentId:id,status:'active'}}))return fail(409,'Cư dân đang có hợp đồng. Hãy kết thúc hợp đồng trước khi lưu trữ.');await tx.resident.update({where:{id},data:{status:'archived'}});await tx.membership.updateMany({where:{tenantId:ctx.tenantId,userId:r.userId},data:{status:'revoked'}});await tx.session.deleteMany({where:{userId:r.userId}});await audit(tx,ctx,'resident.archived',id);return {id,status:'archived'};});res.json({data});});
+  router.get('/me/rooms',async(req,res)=>{const ctx=await context(req,'room.manage');await db.roomReservation.updateMany({where:{tenantId:ctx.tenantId,status:'active',expiresAt:{lte:new Date()}},data:{status:'expired'}});const expiredHolds=await db.roomReservation.findMany({where:{tenantId:ctx.tenantId,status:'expired'},select:{roomId:true}});const activeHolds=await db.roomReservation.findMany({where:{tenantId:ctx.tenantId,status:'active',expiresAt:{gt:new Date()}},select:{roomId:true}});const activeRoomIds=new Set(activeHolds.map(x=>x.roomId));const releasable=expiredHolds.map(x=>x.roomId).filter(id=>!activeRoomIds.has(id));if(releasable.length)await db.room.updateMany({where:{tenantId:ctx.tenantId,id:{in:releasable},operationalStatus:'reserved'},data:{operationalStatus:'available'}});if(ctx.member.role==='resident')return fail(403,'Không có quyền xem danh sách phòng.');const rows=await db.room.findMany({where:{tenantId:ctx.tenantId,operationalStatus:{not:'inactive'}},include:{contracts:{where:{status:'active'},include:{resident:{include:{user:true}}},orderBy:{startsOn:'asc'}}},orderBy:[{floor:'asc'},{code:'asc'}]});const todayDate=day();const soonDate=new Date(todayDate.getTime()+30*86400_000);res.json({data:rows.map(r=>{const currentContracts=r.contracts.filter(x=>x.startsOn<=todayDate);const c=currentContracts[0];const isContractOverdue=currentContracts.some(x=>x.endsOn<=todayDate);const isExpiringSoon=!isContractOverdue&&currentContracts.some(x=>x.endsOn>todayDate&&x.endsOn<=soonDate);const derivedStatus=r.operationalStatus==='maintenance'?'maintenance':r.operationalStatus==='reserved'?'reserved':currentContracts.length>=r.capacity?'full':'available';return {id:r.id,code:r.code,displayName:r.code,floor:r.floor,roomType:r.roomType,areaSqm:r.areaSqm?.toString()??null,capacity:r.capacity,rentAmountVnd:r.rentAmountVnd.toString(),requiredDepositVnd:r.requiredDepositVnd.toString(),occupants:currentContracts.length,hasUpcomingContract:r.contracts.some(x=>x.startsOn>todayDate),isContractOverdue,isExpiringSoon,operationalStatus:r.operationalStatus,createdAt:iso(r.createdAt),tenantName:c?.resident.user.displayName??null,tenantNames:currentContracts.map(contract=>contract.resident.user.displayName),currentTenants:currentContracts.map(contract=>({residentId:contract.resident.id,contractId:contract.id,displayName:contract.resident.user.displayName,startsOn:iso(contract.startsOn)!,endsOn:iso(contract.endsOn)!,rentAmountVnd:contract.rentAmountVnd.toString()})),contractId:c?.id??null,registeredAt:iso(c?.startsOn),expiresAt:iso(c?.endsOn),status:derivedStatus};})});});
+  router.post('/me/rooms',async(req,res)=>{const input=roomInput.parse(req.body);const data=await mutate(req,'room.manage',async(tx,ctx)=>{const r=await tx.room.create({data:{...input,areaSqm:input.areaSqm??null,operationalStatus:input.operationalStatus??'available',tenantId:ctx.tenantId}});await audit(tx,ctx,'room.created',r.id);return r;});res.status(201).json({data});});
+  router.patch('/me/rooms/:id',async(req,res)=>{const id=uuid.parse(req.params.id);const {operationalStatus,...roomFields}=roomInput.parse(req.body);const data=await mutate(req,'room.manage',async(tx,ctx)=>{const room=await tx.room.findFirst({where:{id,tenantId:ctx.tenantId,operationalStatus:{not:'inactive'}}});if(!room)return fail(404,'Không tìm thấy phòng.');const occupants=await tx.contract.count({where:{roomId:id,...currentLease()}});if(roomFields.capacity<occupants)return fail(409,`Sức chứa không thể thấp hơn ${occupants} người đang ở.`);if(operationalStatus==='maintenance'&&(occupants>0||room.operationalStatus==='reserved'))return fail(409,'Không thể chuyển sang bảo trì khi phòng đang có khách ở hoặc đang giữ chỗ.');const updated=await tx.room.update({where:{id},data:{...roomFields,areaSqm:roomFields.areaSqm??null,...(operationalStatus?{operationalStatus}:{})}});await audit(tx,ctx,'room.updated',id);return updated;});res.json({data});});
   router.delete('/me/rooms/:id',async(req,res)=>{const id=uuid.parse(req.params.id);const data=await mutate(req,'room.manage',async(tx,ctx)=>{const room=await tx.room.findFirst({where:{id,tenantId:ctx.tenantId,operationalStatus:{not:'inactive'}}});if(!room)return fail(404,'Không tìm thấy phòng.');if(room.operationalStatus==='reserved')return fail(409,'Phòng đang được giữ chỗ.');if(await tx.contract.count({where:{roomId:id,status:'active'}}))return fail(409,'Phòng còn hợp đồng đang có hiệu lực hoặc sắp bắt đầu. Hãy kết thúc hợp đồng trước khi xóa phòng.');await tx.room.update({where:{id},data:{operationalStatus:'inactive'}});await audit(tx,ctx,'room.archived',id);return {id,status:'inactive'};});res.json({data});});
   for(const mode of ['residents','renters'] as const)router.post('/me/rooms/:id/'+mode,async(req,res)=>{
     const id=uuid.parse(req.params.id);const input=mode==='residents'?leaseInput.parse(req.body):newRenterInput.parse(req.body);const hashed='password'in input?await hashPassword(input.password):null;
@@ -452,7 +581,8 @@ router.post('/me/reservations/:id/cancel',async(req,res)=>{
       if(await tx.contract.count({where:{roomId:id,...overlap}})>=room.capacity)return fail(409,'Phòng đã đủ sức chứa trong khoảng thời gian này.');
       const resident='residentId'in input?await tx.resident.findFirst({where:{id:input.residentId,tenantId:ctx.tenantId,status:'active',user:{memberships:{some:{tenantId:ctx.tenantId,status:'active',role:'resident'}}}},include:{user:true}}):await createResident(tx,ctx.tenantId,input,hashed!);
       if(!resident)return fail(404,'Không tìm thấy cư dân đang hoạt động.');if(await tx.contract.count({where:{residentId:resident.id,...overlap}}))return fail(409,'Cư dân đã có hợp đồng trùng thời gian ở phòng khác.');
-      const c=await tx.contract.create({data:{tenantId:ctx.tenantId,roomId:id,residentId:resident.id,startsOn,endsOn,rentAmountVnd:room.rentAmountVnd,requiredDepositVnd:room.requiredDepositVnd}});await audit(tx,ctx,'room.resident.assigned',c.id);return {roomId:id,residentId:resident.id,contractId:c.id,tenantName:resident.user.displayName,rentAmountVnd:room.rentAmountVnd.toString(),requiredDepositVnd:room.requiredDepositVnd.toString()};
+      const initialStatus=isAdminRole(ctx.member.role)?'active':'pending_activation';
+      const c=await tx.contract.create({data:{tenantId:ctx.tenantId,roomId:id,residentId:resident.id,startsOn,endsOn,rentAmountVnd:room.rentAmountVnd,requiredDepositVnd:room.requiredDepositVnd,status:initialStatus}});await audit(tx,ctx,'room.resident.assigned',c.id);return {roomId:id,residentId:resident.id,contractId:c.id,status:c.status,tenantName:resident.user.displayName,rentAmountVnd:room.rentAmountVnd.toString(),requiredDepositVnd:room.requiredDepositVnd.toString()};
     });res.status(201).json({data});
   });
   router.post('/me/rooms/:id/terminate',async(req,_res)=>{await context(req,'contract.manage');return fail(409,'Vui lòng quyết toán hợp đồng tại trang Hợp đồng.');});
@@ -460,13 +590,15 @@ router.post('/me/reservations/:id/cancel',async(req,res)=>{
     const ctx=await context(req);
     const r=await db.resident.findFirst({
       where:{tenantId:ctx.tenantId,userId:ctx.user.id},
-      include:{contracts:{where:{status:'active',endsOn:{gt:day()}},include:{room:{include:{contracts:{where:{status:'active',endsOn:{gt:day()}},include:{resident:{include:{user:true}}},orderBy:{startsOn:'asc'}}}}},orderBy:{startsOn:'desc'}}},
+      include:{contracts:{where:{status:'active'},include:{room:{include:{contracts:{where:{status:'active'},include:{resident:{include:{user:true}}},orderBy:{startsOn:'asc'}}}}},orderBy:{startsOn:'desc'}}},
     });
     if(!r)return fail(404,'Chưa có hồ sơ cư dân.');
-    const c=r.contracts.find(contract=>contract.startsOn<=day())??r.contracts[0];
+    const todayDate=day();
+    const c=r.contracts.find(contract=>contract.startsOn<=todayDate)??r.contracts[0];
     res.json({data:{
       residentName:ctx.user.displayName,residentStatus:r.status,hasCurrentContract:!!c,
       ...(c?{
+        isContractOverdue:c.endsOn<=todayDate,
         facilityName:ctx.member.tenant.name,facilityAddress:ctx.member.tenant.address,
         billingCloseDay:ctx.member.tenant.billingCloseDay,dueDays:ctx.member.tenant.dueDays,
         roomCode:c.room.code,floorName:'Tầng '+c.room.floor,
@@ -491,7 +623,7 @@ router.post('/me/reservations/:id/cancel',async(req,res)=>{
   router.use(createTicketsRouter(portalCtx));
   router.use(createCommunicationsRouter(portalCtx));
   router.use(createSettingsRouter(portalCtx));
-  router.use(createOutboxRouter(portalCtx));
+  router.use(createOutboxRouter(portalCtx, options.sendMail));
 
   app.use((_req,res)=>res.status(404).json({detail:'Không tìm thấy tài nguyên.'}));
   const errorHandler:ErrorRequestHandler=(error,_req,res,_next)=>{

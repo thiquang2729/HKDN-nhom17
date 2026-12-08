@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 import type { FileObject } from '@prisma/client';
 import { currentLease, fail, type PortalContextHelpers, type Tx } from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
@@ -254,7 +254,10 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
 
     const [notices, directory] = await Promise.all([
       db.notice.findMany({
-        where: { tenantId: ctx.tenantId },
+        where: {
+          tenantId: ctx.tenantId,
+          publishedByName: { not: 'Hệ thống HKDN' },
+        },
         include: noticeInclude,
         orderBy: [{ updatedAt: 'desc' }],
       }),
@@ -1133,22 +1136,33 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
   });
 
     // Room chat: one private conversation per currently rented room.
-  const roomChatStreams = new Map<string, Set<any>>();
-  const getChatAccess = async (req: any, roomId?: string) => {
-    if (!req.get('X-Tenant-Id') && req.query?.tenantId) req.headers['x-tenant-id'] = String(req.query.tenantId);
-    const ctx = await context(req as any);
+  const roomChatStreams = new Map<string, Set<Response>>();
+  const getChatAccess = async (req: Request, roomId?: string) => {
+    if (!req.get('X-Tenant-Id') && typeof req.query?.tenantId === 'string') {
+      req.headers['x-tenant-id'] = req.query.tenantId;
+    }
+    const ctx = await context(req);
     const member = await db.membership.findFirst({ where: { tenantId: ctx.tenantId, userId: ctx.user.id }, select: { role: true } });
     const isManager = ['manager', 'owner', 'admin', 'landlord'].includes(member?.role ?? '');
     if (roomId) {
       const room = await db.room.findFirst({ where: { id: roomId, tenantId: ctx.tenantId }, select: { id: true, code: true, floor: true } });
-      if (!room) return { ctx, room: null, isManager, allowed: false };
+      if (!room) return { ctx, room: null, isManager, allowed: false, residentSince: null as Date | null };
       const resident = isManager ? null : await db.resident.findFirst({
         where: { tenantId: ctx.tenantId, userId: ctx.user.id, status: 'active', contracts: { some: { ...currentLease(), roomId } } },
-        select: { id: true },
+        select: {
+          id: true,
+          contracts: {
+            where: { ...currentLease(), roomId },
+            select: { startsOn: true },
+            orderBy: { startsOn: 'asc' },
+            take: 1,
+          },
+        },
       });
-      return { ctx, room, isManager, allowed: isManager || !!resident };
+      const residentSince = resident?.contracts[0]?.startsOn ?? null;
+      return { ctx, room, isManager, allowed: isManager || !!resident, residentSince };
     }
-    return { ctx, room: null, isManager, allowed: true };
+    return { ctx, room: null, isManager, allowed: true, residentSince: null as Date | null };
   };
 
   router.get('/mc/chat/rooms', async (req, res, next) => {
@@ -1156,17 +1170,29 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
       const access = await getChatAccess(req);
       const resident = access.isManager ? null : await db.resident.findFirst({
         where: { tenantId: access.ctx.tenantId, userId: access.ctx.user.id, status: 'active', contracts: { some: currentLease() } },
-        include: { contracts: { where: currentLease(), select: { roomId: true } } },
+        include: { contracts: { where: currentLease(), select: { roomId: true, startsOn: true } } },
       });
       const roomIds = resident?.contracts.map((contract) => contract.roomId) ?? [];
+      const roomSinceMap = new Map<string, Date>();
+      for (const contract of resident?.contracts ?? []) {
+        const existing = roomSinceMap.get(contract.roomId);
+        if (!existing || contract.startsOn < existing) roomSinceMap.set(contract.roomId, contract.startsOn);
+      }
       const rooms = await db.room.findMany({
         where: { tenantId: access.ctx.tenantId, ...(access.isManager ? {} : { id: { in: roomIds } }) },
         select: { id: true, code: true, floor: true }, orderBy: [{ floor: 'asc' }, { code: 'asc' }],
       });
-      const items = await Promise.all(rooms.map(async (room) => ({
-        ...room,
-        lastMessage: await db.roomChatMessage.findFirst({ where: { tenantId: access.ctx.tenantId, roomId: room.id }, orderBy: { createdAt: 'desc' }, select: { text: true, mediaKind: true, createdAt: true } }),
-      })));
+      const items = await Promise.all(rooms.map(async (room) => {
+        const since = !access.isManager ? roomSinceMap.get(room.id) : undefined;
+        return {
+          ...room,
+          lastMessage: await db.roomChatMessage.findFirst({
+            where: { tenantId: access.ctx.tenantId, roomId: room.id, ...(since ? { createdAt: { gte: since } } : {}) },
+            orderBy: { createdAt: 'desc' },
+            select: { text: true, mediaKind: true, createdAt: true },
+          }),
+        };
+      }));
             res.json({ rooms: items, tenantId: access.ctx.tenantId, userId: access.ctx.user.id });
     } catch (error) { next(error); }
   });
@@ -1179,9 +1205,11 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
       const raw=typeof req.query.after==='string'?req.query.after:'';
       const after=raw?new Date(raw):null;
       if(after&&!Number.isFinite(after.getTime()))return res.status(400).json({error:'Mốc đọc không hợp lệ.'});
+      const sinceFilter = !access.isManager && access.residentSince ? { createdAt: { gte: access.residentSince } } : {};
       const unreadCount=await db.roomChatMessage.count({where:{
         tenantId:access.ctx.tenantId,roomId:access.room!.id,senderUserId:{not:access.ctx.user.id},
-        ...(after?{createdAt:{gt:after}}:{}),
+        ...sinceFilter,
+        ...(after?{createdAt:{gt:(!access.isManager && access.residentSince && access.residentSince > after) ? access.residentSince : after}}:{}),
       }});
       res.json({unreadCount});
     }catch(error){next(error);}
@@ -1191,8 +1219,9 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
     try {
       const access = await getChatAccess(req, String(req.params.roomId));
       if (!access.allowed) return res.status(403).json({ error: 'Bạn không có quyền xem cuộc trò chuyện phòng này.' });
+      const sinceFilter = !access.isManager && access.residentSince ? { createdAt: { gte: access.residentSince } } : {};
       const messages = await db.roomChatMessage.findMany({
-        where: { tenantId: access.ctx.tenantId, roomId: access.room!.id }, orderBy: { createdAt: 'desc' }, take: 60,
+        where: { tenantId: access.ctx.tenantId, roomId: access.room!.id, ...sinceFilter }, orderBy: { createdAt: 'desc' }, take: 60,
       });
       const senderIds = [...new Set(messages.map((message) => message.senderUserId))]; const senders = senderIds.length ? await db.user.findMany({ where: { id: { in: senderIds } }, select: { id: true, displayName: true } }) : []; const senderNames = new Map(senders.map((sender) => [sender.id, sender.displayName])); res.json({ messages: messages.reverse().map((message) => ({ ...message, senderName: senderNames.get(message.senderUserId) ?? 'Người dùng' })) });
     } catch (error) { next(error); }
@@ -1206,7 +1235,7 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
       const fileId = typeof req.body?.fileId === 'string' ? req.body.fileId : null;
       const mediaKind = req.body?.mediaKind === 'image' || req.body?.mediaKind === 'video' ? req.body.mediaKind : null;
       if (!text && !fileId) return res.status(400).json({ error: 'Nhập tin nhắn hoặc chọn ảnh/video.' });
-      let file: any = null;
+      let file: FileObject | null = null;
       if (fileId) {
         file = await db.fileObject.findFirst({ where: { id: fileId, tenantId: access.ctx.tenantId, uploadedById: access.ctx.user.id, status: 'available' } });
         if (!file || !mediaKind || !String(file.mimeType).startsWith(mediaKind === 'image' ? 'image/' : 'video/')) return res.status(400).json({ error: 'Tệp không hợp lệ hoặc không được hỗ trợ.' });
@@ -1230,7 +1259,7 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
       res.setHeader('Connection', 'keep-alive');
       res.flushHeaders?.();
       const roomId = access.room!.id;
-      const listeners = roomChatStreams.get(roomId) ?? new Set<any>();
+      const listeners = roomChatStreams.get(roomId) ?? new Set<Response>();
       listeners.add(res); roomChatStreams.set(roomId, listeners);
       res.write('event: ready\ndata: {}\n\n');
       const heartbeat = setInterval(() => res.write(': ping\n\n'), 25000);

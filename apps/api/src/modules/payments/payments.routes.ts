@@ -446,7 +446,7 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
   });
 
   router.get('/me/apipay-webhooks', async (req, res) => {
-    const ctx = await context(req, 'payments.manage');
+    const ctx = await context(req, 'reports.read');
     const rawStatus = typeof req.query.status === 'string' ? req.query.status.trim() : 'all';
     const statusFilter = ['matched', 'unmatched', 'duplicate', 'ignored_sandbox', 'ignored_event', 'invoice_void'].includes(
       rawStatus,
@@ -456,7 +456,7 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
 
     const events = await db.bankWebhookEvent.findMany({
       where: {
-        OR: [{ tenantId: ctx.tenantId }, { tenantId: null }],
+        tenantId: ctx.tenantId,
         ...(statusFilter ? { status: statusFilter } : {}),
       },
       orderBy: { receivedAt: 'desc' },
