@@ -5,6 +5,7 @@ export const recordPaymentSchema = z
   .object({
     idempotencyKey: z.string().trim().min(6).max(128),
     expectedVersion: z.number().int().min(1),
+    paymentRequestId: uuid.optional(),
     channel: z.enum(['cash', 'bank_manual']),
     amountVnd: z.number().int().positive().max(1_000_000_000_000),
     receivedAt: z.string().datetime().optional(),

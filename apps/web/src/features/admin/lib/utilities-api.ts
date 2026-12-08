@@ -241,3 +241,10 @@ export async function updateMeterReadingApi(
     body: JSON.stringify(payload),
   });
 }
+
+export interface UtilityEstimate {amountVnd:number;pricingMethod:string;unitPriceVnd:number|null}
+export function fetchUtilityEstimate(utility:'electricity'|'water',consumption:number,billingPeriodId:string|undefined,readAt:string){
+  const query=new URLSearchParams({utility,consumption:String(consumption),readAt});
+  if(billingPeriodId)query.set('billingPeriodId',billingPeriodId);
+  return apiRequest<UtilityEstimate|null>('/me/meter-readings/estimate?'+query.toString());
+}

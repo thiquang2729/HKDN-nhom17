@@ -37,6 +37,8 @@ import {
 import {
   createMeterReadingApi,
   fetchLatestMeterReading,
+  fetchUtilityEstimate,
+  type UtilityEstimate,
   fetchMeterReadingByIdApi,
   updateMeterReadingApi,
   type ApiMeterReadingItem,
@@ -89,7 +91,12 @@ export function ManualReadingDialog({
   const [previousReadingId, setPreviousReadingId] = React.useState<string | undefined>(
     undefined,
   );
-  const [previousValueText, setPreviousValueText] = React.useState('0');
+  const [previousValueText, setPreviousValueText] = React.useState('');
+  const [estimate,setEstimate]=React.useState<UtilityEstimate|null>(null);
+  const [estimateError,setEstimateError]=React.useState('');
+  const [estimateLoading,setEstimateLoading]=React.useState(false);
+  const suggestionSeq=React.useRef(0);
+  const [priceRefresh,setPriceRefresh]=React.useState(0);
   const [currentValueText, setCurrentValueText] = React.useState('');
   const [readAt, setReadAt] = React.useState(getCurrentDateTimeLocalValue());
   const [evidence, setEvidence] = React.useState<EvidenceAttachmentValue | null>(null);
@@ -105,16 +112,20 @@ export function ManualReadingDialog({
   const loadLatestApiSuggestion = React.useCallback(
     async (targetRoomId: string, targetUtility: UtilityKind) => {
       if (!targetRoomId) return;
+      const seq=++suggestionSeq.current;
       setLoadingSuggestion(true);
       try {
         const suggestion = await fetchLatestMeterReading(targetRoomId, targetUtility);
+        if(seq!==suggestionSeq.current)return;
         setPreviousReadingId(suggestion.previousReadingId ?? undefined);
-        setPreviousValueText(String(suggestion.previousValue));
+        setPreviousValueText(suggestion.previousReadingId?String(suggestion.previousValue):"");
       } catch {
+        if(seq!==suggestionSeq.current)return;
         setPreviousReadingId(undefined);
-        setPreviousValueText('0');
+        setPreviousValueText('');
+        setFormError('Không tải được chỉ số cũ. Vui lòng kiểm tra lại.');
       } finally {
-        setLoadingSuggestion(false);
+        if(seq===suggestionSeq.current)setLoadingSuggestion(false);
       }
     },
     [],
@@ -192,7 +203,7 @@ export function ManualReadingDialog({
     setBillingPeriodId(nextPeriod);
     setContractId(matchedContract?.id ?? '');
     setPreviousReadingId(undefined);
-    setPreviousValueText('0');
+    setPreviousValueText('');
     setCurrentValueText('');
     setReadAt(getCurrentDateTimeLocalValue());
     setEvidence(null);
@@ -227,11 +238,22 @@ export function ManualReadingDialog({
   const isNegativeConsumption = previewConsumption !== null && previewConsumption < 0;
   const unitLabel = utility === 'electricity' ? 'kWh' : 'm³';
 
+  React.useEffect(()=>{const onFocus=()=>setPriceRefresh(n=>n+1);window.addEventListener('focus',onFocus);return()=>window.removeEventListener('focus',onFocus);},[]);
+  React.useEffect(()=>{
+    setEstimate(null);setEstimateError('');
+    if(!open||previewConsumption===null||previewConsumption<0||(purpose==='period_close'&&!billingPeriodId)){setEstimateLoading(false);return;}
+    let active=true;setEstimateLoading(true);
+    const timer=window.setTimeout(()=>{
+      void fetchUtilityEstimate(utility,previewConsumption,purpose==='period_close'?billingPeriodId:undefined,localDateTimeInputToIso(readAt)).then(value=>{if(active)setEstimate(value);}).catch((e:unknown)=>{if(active)setEstimateError(e instanceof Error?e.message:'Không tính được giá.');}).finally(()=>{if(active)setEstimateLoading(false);});
+    },250);
+    return()=>{active=false;window.clearTimeout(timer);};
+  },[open,previewConsumption,purpose,billingPeriodId,utility,readAt,priceRefresh]);
+
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setFormError(null);
 
-    if (!hasValidNumbers) {
+    if (loadingSuggestion || !hasValidNumbers || isNegativeConsumption || prevNumber<0) {
       setFormError('Vui lòng nhập đầy đủ chỉ số cũ và chỉ số mới hợp lệ.');
       return;
     }
@@ -509,6 +531,12 @@ export function ManualReadingDialog({
               </div>
             </div>
 
+            <div className="rounded-md border border-border bg-slate-50 px-3 py-2 text-sm">
+              <div className="flex justify-between gap-2"><span>Tiền điện/nước dự kiến của phòng</span><strong>{estimateLoading?"Đang tính...":estimate?formatNumber(estimate.amountVnd)+" đ":previewConsumption===null||previewConsumption<0?"Nhập đủ chỉ số":"Chưa có đơn giá"}</strong></div>
+              {estimate?.unitPriceVnd!=null&&<p className="text-xs text-muted-foreground mt-1">Đơn giá: {formatNumber(estimate.unitPriceVnd)} đ/{unitLabel}</p>}
+              {estimateError&&<p className="text-xs text-destructive">{estimateError}</p>}
+              {!estimate&&previewConsumption!==null&&previewConsumption>=0&&!estimateLoading&&!estimateError&&<p className="text-xs text-muted-foreground">Chưa có biểu giá phù hợp. <a href="/admin/settings?tab=pricing" target="_blank" rel="noreferrer" className="underline text-blue-700">Thiết lập đơn giá</a> rồi quay lại form.</p>}
+            </div>
             <EvidenceUploadField
               id="mr-evidence-file"
               label="Ảnh chụp mặt đồng hồ"
@@ -553,7 +581,7 @@ export function ManualReadingDialog({
           >
             Hủy
           </Button>
-          <Button type="submit" isDisabled={saving}>
+          <Button type="submit" isDisabled={saving||loadingSuggestion||isNegativeConsumption||!hasValidNumbers}>
             {saving && <Spinner data-icon="inline-start" aria-hidden="true" />}
             {isEditMode ? 'Lưu điều chỉnh chỉ số' : 'Lưu chỉ số thủ công'}
           </Button>

@@ -38,6 +38,7 @@ import type { AdminOutletContext } from '@/features/admin/components/admin-layou
 import { BillingReconciliationChart } from '@/features/admin/components/billing-reconciliation-chart';
 import { InvoiceBatchDialog } from '@/features/admin/components/invoice-batch-dialog';
 import { InvoiceDetailSheet } from '@/features/admin/components/invoice-detail-sheet';
+import { PaymentRequestsPanel } from '@/features/admin/components/payment-requests-panel';
 import { ManualPaymentDialog } from '@/features/admin/components/manual-payment-dialog';
 import {
   formatMonthRangeLabel,
@@ -338,6 +339,7 @@ export function InvoicesPage() {
         </div>
       </div>
 
+      <PaymentRequestsPanel role={role} onUpdated={()=>void loadLiveData()}/>
       {loadError && (
         <Alert variant="destructive">
           <AlertCircle aria-hidden="true" />

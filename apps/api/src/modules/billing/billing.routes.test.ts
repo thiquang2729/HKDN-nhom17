@@ -1,6 +1,6 @@
 import express, { type ErrorRequestHandler } from 'express';
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ZodError } from 'zod';
 import { Prisma } from '@prisma/client';
 import { permissions, Problem, type PortalContextHelpers } from '../../portal/context.js';
@@ -181,10 +181,18 @@ function createBillingTestHarness() {
     payments: payments.filter((p) => p.invoiceId === inv.id),
   });
 
+  const paymentRequests: Array<Record<string, unknown>> = [];
+  const generatedNotices: Array<Record<string,unknown>> = [];
   const fakeDb = {
+    notice: {create: async ({data}:{data:Record<string,unknown>})=>{generatedNotices.push(data);return data;},updateMany:async()=>({count:1})},
+    paymentRequest: {
+      findFirst: async ({where}:{where:Record<string,unknown>}) => paymentRequests.find(item=>Object.entries(where).every(([key,value])=>item[key]===value))??null,
+      create: async ({data}:{data:Record<string,unknown>}) => {const item={id:"88888888-8888-4888-8888-888888888888",status:"pending",createdAt:new Date(),...data};paymentRequests.push(item);return item;},
+      update: async ({where,data}:{where:{id:string};data:Record<string,unknown>})=>{const item=paymentRequests.find(x=>x.id===where.id)!;Object.assign(item,data);return item;},
+    },
     billingPeriod: {
-      findFirst: async ({ where }: { where: { id: string; tenantId: string } }) =>
-        where.id === period.id && where.tenantId === period.tenantId ? period : null,
+      findFirst: async ({ where }: { where: { id?: string; code?: string; tenantId: string } }) =>
+        (where.id === period.id || where.code === period.code) && where.tenantId === period.tenantId ? period : null,
     },
     contract: {
       findMany: async ({ where }: { where?: { id?: { in: string[] } } }) =>
@@ -286,6 +294,7 @@ function createBillingTestHarness() {
           .map(hydrateInvoice),
       findFirst: async ({ where }: { where: Record<string, unknown> }) => {
         const found = invoices.find((inv) => {
+          if (where.residentId && inv.residentId !== where.residentId) return false;
           if (where.id && inv.id !== where.id) return false;
           if (where.invoiceNumber && inv.invoiceNumber !== where.invoiceNumber) return false;
           if (where.contractId && inv.contractId !== where.contractId) return false;
@@ -418,7 +427,7 @@ function createBillingTestHarness() {
   };
   app.use(errorHandler);
 
-  return { app, contracts, contractServices, tariffs, tickets, readings, invoices, payments, cashLedger, auditLogs };
+  return { app, contracts, contractServices, tariffs, tickets, readings, invoices, payments, cashLedger, auditLogs, paymentRequests, generatedNotices };
 }
 
 describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
@@ -831,6 +840,10 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
       { position: 2, fromQuantity: new Prisma.Decimal(50), toQuantity: null, unitPriceVnd: new Prisma.Decimal(3500) },
     ];
 
+    const preflight = await request(app).get('/api/v1/me/invoices/preflight?billingPeriodId=' + PERIOD_ID).set('x-test-role', 'landlord');
+    expect(preflight.status).toBe(200);
+    expect(preflight.body.data.ready[0].estimatedTotalVnd).toBe(4_412_500);
+
     const batch = await request(app)
       .post('/api/v1/me/invoices/batch')
       .set('x-test-role', 'landlord')
@@ -838,11 +851,12 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
     expect(batch.status).toBe(201);
     const inv = batch.body.data.issued[0];
 
-    // Prorated rent: 4,000,000 * 15 / 30 = 2,000,000
+    // Rent is always the full contractual monthly amount, even on mid-month move-in.
     // Tiered prorated elec: 50,000 + 262,500 = 312,500 (2 separate lines!)
     // Water: 5 * 20,000 = 100,000
     // Service: 0 (not subscribed in ContractService)
-    expect(inv.currentTotalVnd).toBe(2_412_500);
+    expect(inv.currentTotalVnd).toBe(4_412_500);
+    expect(inv.lines.find((l: {kind:string})=>l.kind==='rent')).toMatchObject({amountVnd:4_000_000,unitLabel:'tháng'});
     const elecLines = inv.lines.filter((l: { kind: string }) => l.kind === 'electricity');
     expect(elecLines).toHaveLength(2);
     expect(inv.lines.some((l: { kind: string }) => l.kind === 'service')).toBe(false);
@@ -877,5 +891,69 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
       '77777777-7777-4777-8777-777777777701',
     );
     expect(detailRes.body.data.lines[1].meterEvidence.evidencePreviewUrl).toMatch(/^https:\/\//);
+  });
+});
+
+describe('resident monthly payment requests',()=>{
+ it('submits once, forbids resident self-approval, then settles exactly once on owner confirmation',async()=>{
+  const {app,cashLedger,paymentRequests}=createBillingTestHarness();
+  const batch=await request(app).post('/api/v1/me/invoices/batch').set('x-test-role','landlord').send({billingPeriodId:PERIOD_ID,contractIds:[CONTRACT_1_ID]});
+  expect(batch.status).toBe(201);
+  const invoice=batch.body.data.issued[0];
+  const url='/api/v1/me/resident/invoices/'+invoice.id+'/payment-requests';
+  const submitted=await request(app).post(url).set('x-test-role','resident').send({channel:'cash',amountVnd:invoice.currentTotalVnd});
+  expect(submitted.status).toBe(201);
+  expect(cashLedger).toHaveLength(0);
+  const dup=await request(app).post(url).set('x-test-role','resident').send({channel:'cash',amountVnd:invoice.currentTotalVnd});
+  expect(dup.status).toBe(409);
+  const id=submitted.body.data.id;
+  const paymentUrl='/api/v1/me/invoices/'+invoice.id+'/payments';
+  const payload={idempotencyKey:'payment-request:'+id,paymentRequestId:id,expectedVersion:1,channel:'cash',amountVnd:invoice.currentTotalVnd,reason:'confirmed',evidenceCode:'REQ-'+id};
+  const etag='W/"inv-'+invoice.id+'-v1"';
+  const unauthorized=await request(app).post(paymentUrl).set('x-test-role','resident').set('If-Match',etag).send(payload);
+  expect(unauthorized.status).toBe(403);
+  const received=await request(app).post(paymentUrl).set('x-test-role','landlord').set('If-Match',etag).send(payload);
+  expect(received.status).toBe(201);
+  expect(received.body.data.invoice.outstandingVnd).toBe(0);
+  expect(paymentRequests[0]?.status).toBe('approved');
+  const paidAgain=await request(app).post(url).set('x-test-role','resident').send({channel:'cash',amountVnd:invoice.currentTotalVnd});
+  expect(paidAgain.status).toBe(409);
+  const replay=await request(app).post(paymentUrl).set('x-test-role','landlord').set('If-Match',etag).send(payload);
+  expect(replay.status).toBe(200);
+  expect(cashLedger).toHaveLength(1);
+ });
+});
+
+describe('current month self-service billing', () => {
+  it('does not issue an invoice until both meter readings exist', async () => {
+    const {app, readings, invoices}=createBillingTestHarness();
+    readings.splice(readings.findIndex(r=>r.utility==='water'),1);
+    vi.setSystemTime(new Date('2026-11-30T12:00:00Z'));
+    try {
+      const result=await request(app).post('/api/v1/me/resident/invoices/current').set('x-test-role','resident');
+      expect(result.status).toBe(409);
+      expect(invoices).toHaveLength(0);
+    } finally { vi.useRealTimers(); }
+  });
+  it('issues only the residents own invoice, reuses it on retry, and rejects future-period payment', async () => {
+    const { app, invoices, generatedNotices } = createBillingTestHarness();
+    vi.setSystemTime(new Date('2026-11-30T12:00:00Z'));
+    try {
+      const url = '/api/v1/me/resident/invoices/current';
+      const first = await request(app).post(url).set('x-test-role','resident');
+      expect(first.status).toBe(200);
+      expect(first.body.data.issued).toHaveLength(1);
+      expect(first.body.data.issued[0].contractId).toBe(CONTRACT_1_ID);
+      const again = await request(app).post(url).set('x-test-role','resident');
+      expect(again.status).toBe(200);
+      expect(again.body.data.issued).toHaveLength(0);
+      expect(invoices).toHaveLength(1);
+      expect(generatedNotices).toHaveLength(1);
+      expect(generatedNotices[0]).toMatchObject({id:first.body.data.issued[0].id,targetScope:'selected_residents',status:'published'});
+      expect(String(generatedNotices[0]?.body)).toContain('Tiền điện:');
+      vi.setSystemTime(new Date('2026-10-30T12:00:00Z'));
+      const premature = await request(app).post('/api/v1/me/resident/invoices/'+first.body.data.issued[0].id+'/payment-requests').set('x-test-role','resident').send({channel:'cash',amountVnd:1});
+      expect(premature.status).toBe(409);
+    } finally { vi.useRealTimers(); }
   });
 });

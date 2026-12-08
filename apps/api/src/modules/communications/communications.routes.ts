@@ -1132,5 +1132,111 @@ export function createCommunicationsRouter(portal: PortalContextHelpers): Router
     });
   });
 
-  return router;
+    // Room chat: one private conversation per currently rented room.
+  const roomChatStreams = new Map<string, Set<any>>();
+  const getChatAccess = async (req: any, roomId?: string) => {
+    if (!req.get('X-Tenant-Id') && req.query?.tenantId) req.headers['x-tenant-id'] = String(req.query.tenantId);
+    const ctx = await context(req as any);
+    const member = await db.membership.findFirst({ where: { tenantId: ctx.tenantId, userId: ctx.user.id }, select: { role: true } });
+    const isManager = ['manager', 'owner', 'admin', 'landlord'].includes(member?.role ?? '');
+    if (roomId) {
+      const room = await db.room.findFirst({ where: { id: roomId, tenantId: ctx.tenantId }, select: { id: true, code: true, floor: true } });
+      if (!room) return { ctx, room: null, isManager, allowed: false };
+      const resident = isManager ? null : await db.resident.findFirst({
+        where: { tenantId: ctx.tenantId, userId: ctx.user.id, status: 'active', contracts: { some: { ...currentLease(), roomId } } },
+        select: { id: true },
+      });
+      return { ctx, room, isManager, allowed: isManager || !!resident };
+    }
+    return { ctx, room: null, isManager, allowed: true };
+  };
+
+  router.get('/mc/chat/rooms', async (req, res, next) => {
+    try {
+      const access = await getChatAccess(req);
+      const resident = access.isManager ? null : await db.resident.findFirst({
+        where: { tenantId: access.ctx.tenantId, userId: access.ctx.user.id, status: 'active', contracts: { some: currentLease() } },
+        include: { contracts: { where: currentLease(), select: { roomId: true } } },
+      });
+      const roomIds = resident?.contracts.map((contract) => contract.roomId) ?? [];
+      const rooms = await db.room.findMany({
+        where: { tenantId: access.ctx.tenantId, ...(access.isManager ? {} : { id: { in: roomIds } }) },
+        select: { id: true, code: true, floor: true }, orderBy: [{ floor: 'asc' }, { code: 'asc' }],
+      });
+      const items = await Promise.all(rooms.map(async (room) => ({
+        ...room,
+        lastMessage: await db.roomChatMessage.findFirst({ where: { tenantId: access.ctx.tenantId, roomId: room.id }, orderBy: { createdAt: 'desc' }, select: { text: true, mediaKind: true, createdAt: true } }),
+      })));
+            res.json({ rooms: items, tenantId: access.ctx.tenantId, userId: access.ctx.user.id });
+    } catch (error) { next(error); }
+  });
+
+  // Count incoming messages from the stored read timestamp (browser/account/room scoped).
+  router.get('/mc/chat/rooms/:roomId/unread', async (req,res,next)=>{
+    try {
+      const access=await getChatAccess(req,String(req.params.roomId));
+      if(!access.allowed)return res.status(403).json({error:'Bạn không có quyền xem cuộc trò chuyện phòng này.'});
+      const raw=typeof req.query.after==='string'?req.query.after:'';
+      const after=raw?new Date(raw):null;
+      if(after&&!Number.isFinite(after.getTime()))return res.status(400).json({error:'Mốc đọc không hợp lệ.'});
+      const unreadCount=await db.roomChatMessage.count({where:{
+        tenantId:access.ctx.tenantId,roomId:access.room!.id,senderUserId:{not:access.ctx.user.id},
+        ...(after?{createdAt:{gt:after}}:{}),
+      }});
+      res.json({unreadCount});
+    }catch(error){next(error);}
+  });
+
+  router.get('/mc/chat/rooms/:roomId/messages', async (req, res, next) => {
+    try {
+      const access = await getChatAccess(req, String(req.params.roomId));
+      if (!access.allowed) return res.status(403).json({ error: 'Bạn không có quyền xem cuộc trò chuyện phòng này.' });
+      const messages = await db.roomChatMessage.findMany({
+        where: { tenantId: access.ctx.tenantId, roomId: access.room!.id }, orderBy: { createdAt: 'desc' }, take: 60,
+      });
+      const senderIds = [...new Set(messages.map((message) => message.senderUserId))]; const senders = senderIds.length ? await db.user.findMany({ where: { id: { in: senderIds } }, select: { id: true, displayName: true } }) : []; const senderNames = new Map(senders.map((sender) => [sender.id, sender.displayName])); res.json({ messages: messages.reverse().map((message) => ({ ...message, senderName: senderNames.get(message.senderUserId) ?? 'Người dùng' })) });
+    } catch (error) { next(error); }
+  });
+
+  router.post('/mc/chat/rooms/:roomId/messages', async (req, res, next) => {
+    try {
+      const access = await getChatAccess(req, String(req.params.roomId));
+      if (!access.allowed) return res.status(403).json({ error: 'Bạn không có quyền gửi tin trong phòng này.' });
+      const text = typeof req.body?.text === 'string' ? req.body.text.trim().slice(0, 4000) : '';
+      const fileId = typeof req.body?.fileId === 'string' ? req.body.fileId : null;
+      const mediaKind = req.body?.mediaKind === 'image' || req.body?.mediaKind === 'video' ? req.body.mediaKind : null;
+      if (!text && !fileId) return res.status(400).json({ error: 'Nhập tin nhắn hoặc chọn ảnh/video.' });
+      let file: any = null;
+      if (fileId) {
+        file = await db.fileObject.findFirst({ where: { id: fileId, tenantId: access.ctx.tenantId, uploadedById: access.ctx.user.id, status: 'available' } });
+        if (!file || !mediaKind || !String(file.mimeType).startsWith(mediaKind === 'image' ? 'image/' : 'video/')) return res.status(400).json({ error: 'Tệp không hợp lệ hoặc không được hỗ trợ.' });
+      }
+      const message = await db.roomChatMessage.create({ data: {
+        tenantId: access.ctx.tenantId, roomId: access.room!.id, senderUserId: access.ctx.user.id, text: text || null,
+        mediaKind, fileId: file?.id ?? null, fileName: file?.fileName ?? null, mimeType: file?.mimeType ?? null,
+      } });
+      const sender = await db.user.findFirst({ where: { id: message.senderUserId }, select: { displayName: true } }); const messageWithSender = { ...message, senderName: sender?.displayName ?? 'Người dùng' }; const listeners = roomChatStreams.get(access.room!.id);
+      if (listeners) for (const client of listeners) client.write(`data: ${JSON.stringify(messageWithSender)}\n\n`);
+      res.status(201).json({ message: messageWithSender });
+    } catch (error) { next(error); }
+  });
+
+  router.get('/mc/chat/rooms/:roomId/events', async (req, res, next) => {
+    try {
+      const access = await getChatAccess(req, String(req.params.roomId));
+      if (!access.allowed) return res.status(403).end();
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
+      const roomId = access.room!.id;
+      const listeners = roomChatStreams.get(roomId) ?? new Set<any>();
+      listeners.add(res); roomChatStreams.set(roomId, listeners);
+      res.write('event: ready\ndata: {}\n\n');
+      const heartbeat = setInterval(() => res.write(': ping\n\n'), 25000);
+      req.on('close', () => { clearInterval(heartbeat); listeners.delete(res); if (!listeners.size) roomChatStreams.delete(roomId); });
+    } catch (error) { next(error); }
+  });
+
+return router;
 }

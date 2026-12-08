@@ -1,7 +1,12 @@
+import { useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
+import { ReservationsManager } from './reservations-manager';
 import type { AdminOutletContext } from '@/features/admin/components/admin-layout';
 
 export function AdminModulePlaceholderPage() {
+  const [isReservations, setIsReservations] = useState(false);
+  useEffect(() => { setIsReservations(window.location.pathname.endsWith('/admin/reservations')); }, []);
+  if (isReservations) return <ReservationsManager />;
   const { role, activeItem } = useOutletContext<AdminOutletContext>();
 
   return (

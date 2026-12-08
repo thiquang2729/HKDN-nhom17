@@ -2,6 +2,8 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import multer from 'multer';
 import {
   getDefaultObjectStorage,
+  getLocalStorageAdapter,
+  storageForKey,
   type ObjectStorageAdapter,
 } from '../../infrastructure/storage/r2-storage.js';
 import {
@@ -49,7 +51,7 @@ function requiredPermissionsForUpload(purpose: FilePurpose): string[] {
     case 'meter_evidence':
       return ['utilities.write'];
     case 'payment_evidence':
-      return ['payments.manage'];
+      return ['payments.manage', 'resident.invoices.read'];
     case 'ledger_evidence':
       return ['ledger.manage'];
     case 'ticket_cost_evidence':
@@ -72,6 +74,16 @@ export function createFilesRouter(
     (req: Request, res: Response, next: NextFunction) => {
       fn(req, res).catch(next);
     };
+
+  router.get('/me/files/local-content',wrap(async(req,res)=>{
+    if(typeof req.query.key!=='string'||typeof req.query.sig!=='string'||typeof req.query.expires!=='string')return fail(400,'Thiếu thông tin liên kết tệp.');
+    const key=req.query.key;
+    const record=await db.fileObject.findFirst({where:{objectKey:key,storageProvider:'local',status:'available'},select:{mimeType:true}});
+    if(!record)return fail(404,'Không tìm thấy tệp.');
+    const body=await getLocalStorageAdapter().readSigned(key,Number(req.query.expires),req.query.sig);
+    res.setHeader('Cache-Control','private, no-store');res.setHeader('X-Content-Type-Options','nosniff');
+    res.type(record.mimeType).send(body);
+  }));
 
   // POST /api/v1/me/files/upload (multipart/form-data: file + purpose)
   router.post(
@@ -119,15 +131,19 @@ export function createFilesRouter(
         tenantId,
       });
 
-      await storage.putObject({
-        key: prepared.objectKey,
+      const objectKey=storage.provider==="local"?"local/"+prepared.objectKey:prepared.objectKey;
+      try { await storage.putObject({
+        key: objectKey,
         body: uploaded.buffer,
         contentType: prepared.mimeType,
         metadata: {
           purpose: rawPurpose,
           sha256: prepared.checksumSha256,
         },
-      });
+      }); } catch(error) {
+        console.error("File upload failed:",error instanceof Error?error.name:"unknown");
+        return fail(503,"Không thể lưu ảnh chứng từ. Kiểm tra cấu hình lưu trữ ảnh và quyền truy cập.");
+      }
 
       const created = await db.$transaction(async (tx) => {
         const record = await tx.fileObject.create({
@@ -137,7 +153,7 @@ export function createFilesRouter(
             purpose: rawPurpose,
             storageProvider: storage.provider,
             bucket: storage.bucket,
-            objectKey: prepared.objectKey,
+            objectKey,
             fileName: prepared.fileName,
             mimeType: prepared.mimeType,
             mediaKind: prepared.mediaKind,
@@ -284,7 +300,7 @@ export function createFilesRouter(
         return fail(403, 'Bạn không có quyền xem tệp này.');
       }
 
-      const url = await storage.getPresignedGetUrl(file.objectKey);
+      const url = await storageForKey(file.objectKey,storage).getPresignedGetUrl(file.objectKey);
       res.json({
         id: file.id,
         purpose: file.purpose,

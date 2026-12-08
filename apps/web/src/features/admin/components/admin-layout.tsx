@@ -21,6 +21,7 @@ import {
   selectAdminMembership,
 } from '@/features/admin/lib/tenant-context';
 import { useOptionalPortalSession } from '@/ported/admin/components/auth/PortalSessionGate';
+import RoomChatWidget from '@/ported/RoomChatWidget';
 
 export interface AdminOutletContext {
   role: AdminPortalRole;
@@ -151,6 +152,7 @@ export function AdminLayout() {
           </div>
         </div>
       </SidebarInset>
+          <RoomChatWidget initialTenantId={resolvedMembership?.tenantId ?? ''} />
     </SidebarProvider>
   );
 }

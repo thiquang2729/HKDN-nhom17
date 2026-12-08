@@ -159,6 +159,7 @@ export interface ApiInvoicePdfPayload {
 export interface RecordPaymentPayload {
   idempotencyKey: string;
   expectedVersion: number;
+  paymentRequestId?: string | undefined;
   channel: PaymentChannel;
   amountVnd: number;
   receivedAt?: string | undefined;

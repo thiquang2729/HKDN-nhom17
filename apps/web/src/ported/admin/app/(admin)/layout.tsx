@@ -4,6 +4,7 @@ import Link from '@/ported/compat/link';
 import { usePathname } from '@/ported/compat/navigation';
 import { Grid3X3, Zap, Bell, Search, ShieldCheck, LayoutDashboard, Users } from 'lucide-react';
 import { PortalSessionGate, LogoutLink, usePortalSession } from '@/ported/admin/components/auth/PortalSessionGate';
+import RoomChatWidget from '@/ported/RoomChatWidget';
 
 export default function AdminPortalLayout({
   children,
@@ -113,6 +114,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
           {children}
         </main>
       </div>
-    </div>
+              <RoomChatWidget initialTenantId={user?.memberships?.[0]?.tenantId ?? ''} />
+</div>
   );
 }

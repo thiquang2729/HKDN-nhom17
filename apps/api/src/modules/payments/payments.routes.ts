@@ -1,7 +1,10 @@
 import { Router } from 'express';
+import { createHmac } from 'node:crypto';
+import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import {
   fail,
+  toVietnamMonthKey,
   iso,
   permissions,
   type PortalContextHelpers,
@@ -57,15 +60,173 @@ export async function getContractOutstandingDebt(
   };
 }
 
+// Sandbox is opt-in and never uses production endpoints or writes real receipts.
+export function sandboxConfig(env: NodeJS.ProcessEnv = process.env) {
+  const appId = Number(env.ZALOPAY_SANDBOX_APP_ID);
+  const key = env.ZALOPAY_SANDBOX_KEY1?.trim();
+  if (env.NODE_ENV !== 'development' || env.ZALOPAY_SANDBOX_ENABLED !== 'true' ||
+      !Number.isSafeInteger(appId) || appId <= 0 || !key) return null;
+  try {
+    const origin = new URL(env.WEB_ORIGIN || 'http://localhost:5173');
+    if (!['http:', 'https:'].includes(origin.protocol)) return null;
+    return { appId, key, redirectUrl: new URL('/resident', origin).href };
+  } catch { return null; }
+}
+export const sandboxMac = (key: string, fields: (string | number)[]) =>
+  createHmac('sha256', key).update(fields.join('|')).digest('hex');
+export function sandboxCheckoutUrl(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 500) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
+      ['sbgateway.zalopay.vn','sandbox.zalopay.com.vn','sandbox.zalopay.vn'].includes(url.hostname) ? url.href : null;
+  } catch { return null; }
+}
+export function sandboxResult(result: { return_code?: number; sub_return_code?: number; amount?: number }, expected: number) {
+  if (result.return_code === 1) return result.amount === expected ? 'sandbox_paid' : 'amount_mismatch';
+  if (result.return_code === 2 && result.sub_return_code === -54) return 'sandbox_failed';
+  return 'sandbox_pending';
+}
+async function sandboxCall(endpoint: 'create' | 'query', body: Record<string, unknown>) {
+  try {
+    const response = await fetch('https://sb-openapi.zalopay.vn/v2/' + endpoint, {
+      method: 'POST', redirect: 'error', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify(body), signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) throw new Error('Sandbox HTTP error');
+    return await response.json() as {return_code?:number;sub_return_code?:number;amount?:number;order_url?:string};
+  } catch { return fail(503, 'Không kết nối được ZaloPay Sandbox. Hãy thử lại sau.'); }
+}
+const sandboxChannel = 'zalopay_sandbox';
+const testChannels = [sandboxChannel,'bank_test','zalopay_test','vnpay_test'];
+export const localTestEnabled = () => false;
+
 export function createPaymentsRouter(portal: PortalContextHelpers): Router {
   const router = Router();
-  const { mutate, audit } = portal;
+  const { db, context, mutate, audit } = portal;
+
+
+  // Separate test states prevent these records from entering the real payment queue.
+  router.get('/me/resident/sandbox-payments', async (req,res)=>{
+    const ctx=await context(req,'resident.invoices.read');
+    const resident=await db.resident.findFirst({where:{tenantId:ctx.tenantId,userId:ctx.user.id}});
+    if(!resident)return fail(404,'Chưa có hồ sơ cư dân.');
+    const rows=await db.paymentRequest.findMany({where:{tenantId:ctx.tenantId,channel:{in:testChannels},invoice:{residentId:resident.id}},orderBy:{createdAt:'desc'}});
+    res.json({data:{enabled:false,localTestEnabled:localTestEnabled(),rows:rows.map(x=>({id:x.id,channel:x.channel,invoiceId:x.invoiceId,amountVnd:Number(x.amountVnd),status:x.status,orderUrl:null,createdAt:x.createdAt.toISOString()}))}});
+  });
+  // Online payment creation is retired; retain historical records for audit.
+  router.post('/me/resident/invoices/:id/test-payment',()=>fail(403,'Chỉ hỗ trợ thanh toán bằng tiền mặt.'));
+  router.post('/me/resident/invoices/:id/sandbox-payment',()=>fail(403,'Chỉ hỗ trợ thanh toán bằng tiền mặt.'));
+  router.post('/me/resident/sandbox-payments/:id/query',async(req,res)=>{
+    const id=uuid.parse(req.params.id), config=sandboxConfig();
+    if(!config)return fail(503,'ZaloPay Sandbox chưa được cấu hình.');
+    const data=await mutate(req,'resident.invoices.read',async(tx,ctx)=>{
+      const resident=await tx.resident.findFirst({where:{tenantId:ctx.tenantId,userId:ctx.user.id}});
+      if(!resident)return fail(404,'Chưa có hồ sơ cư dân.');
+      const record=await tx.paymentRequest.findFirst({where:{id,tenantId:ctx.tenantId,channel:sandboxChannel,invoice:{residentId:resident.id}}});
+      if(!record?.externalReference)return fail(404,'Không tìm thấy giao dịch kiểm thử.');
+      if(record.status!=='sandbox_pending')return {status:record.status};
+      const app_id=config.appId, app_trans_id=record.externalReference;
+      const result=await sandboxCall('query',{app_id,app_trans_id,mac:sandboxMac(config.key,[app_id,app_trans_id,config.key])});
+      const status=sandboxResult(result,Number(record.amountVnd));
+      if(status==='amount_mismatch')return fail(502,'Số tiền Sandbox không khớp với giao dịch.');
+      if(status!=='sandbox_pending'){
+        await tx.paymentRequest.update({where:{id},data:{status,decisionNote:null,decidedAt:new Date()}});
+        await audit(tx,ctx,'payment.'+status,id);
+      }
+      return {status};
+    });
+    res.json({data});
+  });
+  router.get('/me/sandbox-payments',async(req,res)=>{
+    const ctx=await context(req,'payments.manage');
+    const rows=await db.paymentRequest.findMany({where:{tenantId:ctx.tenantId,channel:{in:testChannels}},include:{invoice:{include:{room:true}}},orderBy:{createdAt:'desc'},take:100});
+    res.json({data:rows.map(x=>({id:x.id,channel:x.channel,invoiceId:x.invoiceId,invoiceNumber:x.invoice.invoiceNumber,roomCode:x.invoice.room.code,amountVnd:Number(x.amountVnd),status:x.status,createdAt:x.createdAt.toISOString()}))});
+  });
+
+  const submissionSchema = z.object({
+    channel: z.enum(['cash','bank_manual']),
+    amountVnd: z.number().int().positive().max(1_000_000_000_000),
+    externalReference: z.string().trim().min(2).max(120).optional(),
+    evidenceFileId: uuid.optional(),
+  }).strict().superRefine((v,ctx)=>{
+    if(v.channel==='bank_manual'&&(!v.externalReference||!v.evidenceFileId))ctx.addIssue({code:'custom',path:['evidenceFileId'],message:'Chuyển khoản cần mã giao dịch và chứng từ.'});
+    if(v.channel==='cash'&&(v.externalReference||v.evidenceFileId))ctx.addIssue({code:'custom',message:'Tiền mặt không dùng mã giao dịch ngân hàng.'});
+  });
+  const bankSchema=z.object({bankName:z.string().trim().min(2).max(120),accountNumber:z.string().trim().regex(/^[0-9A-Za-z-]{2,40}$/),accountName:z.string().trim().min(2).max(160)}).strict();
+  router.get('/me/payment-instructions',async(req,res)=>{
+    const ctx=await context(req);
+    const org=await db.organization.findUnique({where:{id:ctx.tenantId},select:{paymentBankName:true,paymentAccountNumber:true,paymentAccountName:true}});
+    res.json({data:{bankName:org?.paymentBankName??'',accountNumber:org?.paymentAccountNumber??'',accountName:org?.paymentAccountName??''}});
+  });
+  router.patch('/me/payment-instructions',async(req,res)=>{
+    const input=bankSchema.parse(req.body);
+    const data=await mutate(req,'settings.manage',async(tx,ctx)=>{
+      await tx.organization.update({where:{id:ctx.tenantId},data:{paymentBankName:input.bankName,paymentAccountNumber:input.accountNumber,paymentAccountName:input.accountName}});
+      await audit(tx,ctx,'payment.instructions.updated',ctx.tenantId);
+      return input;
+    });
+    res.json({data});
+  });
+  router.get('/me/resident/payment-requests',async(req,res)=>{
+    const ctx=await context(req,'resident.invoices.read');
+    const resident=await db.resident.findFirst({where:{tenantId:ctx.tenantId,userId:ctx.user.id}});
+    if(!resident)return fail(404,'Chưa có hồ sơ cư dân.');
+    const requests=await db.paymentRequest.findMany({where:{tenantId:ctx.tenantId,channel:{in:['cash','bank_manual']},invoice:{residentId:resident.id}},orderBy:{createdAt:'desc'}});
+    res.json({data:requests.map(x=>({id:x.id,invoiceId:x.invoiceId,amountVnd:Number(x.amountVnd),channel:x.channel,status:x.status,decisionNote:x.decisionNote,createdAt:x.createdAt.toISOString()}))});
+  });
+  router.post('/me/resident/invoices/:id/payment-requests',async(req,res)=>{
+    if(req.body?.channel !== 'cash') return fail(403,'Chỉ hỗ trợ thanh toán bằng tiền mặt.');
+    const invoiceId=uuid.parse(req.params.id),input=submissionSchema.parse(req.body);
+    const item=await mutate(req,'resident.invoices.read',async(tx,ctx)=>{
+      const resident=await tx.resident.findFirst({where:{tenantId:ctx.tenantId,userId:ctx.user.id}});
+      if(!resident)return fail(404,'Chưa có hồ sơ cư dân.');
+      const invoice=await tx.invoice.findFirst({where:{id:invoiceId,tenantId:ctx.tenantId,residentId:resident.id,status:{notIn:['draft','void']}},include:{billingPeriod:true}});
+      if(!invoice)return fail(404,'Không tìm thấy hóa đơn của bạn.');
+      const invoiceMonth = /^\d{4}-\d{2}$/.test(invoice.billingPeriod.code) ? invoice.billingPeriod.code : invoice.billingPeriod.endsOn.toISOString().slice(0, 7);
+      if (invoiceMonth > toVietnamMonthKey()) return fail(409, 'Chưa đến tháng thanh toán hóa đơn này.');
+      if(input.amountVnd>Number(invoice.outstandingVnd)||Number(invoice.outstandingVnd)<=0)return fail(409,'Số tiền không còn phù hợp với công nợ hiện tại. Hãy tải lại.');
+      if(await tx.paymentRequest.findFirst({where:{invoiceId,tenantId:ctx.tenantId,status:'pending'}}))return fail(409,'Hóa đơn này đã có một yêu cầu đang chờ xác nhận.');
+      if(input.channel==='bank_manual'){
+        const org=await tx.organization.findUnique({where:{id:ctx.tenantId}});
+        if(!org?.paymentBankName||!org.paymentAccountNumber||!org.paymentAccountName)return fail(409,'Chủ trọ chưa cấu hình tài khoản chuyển khoản.');
+      }
+      if(input.externalReference){
+        if(await tx.payment.findFirst({where:{tenantId:ctx.tenantId,externalReference:input.externalReference}})||await tx.paymentRequest.findFirst({where:{tenantId:ctx.tenantId,externalReference:input.externalReference,status:{in:['pending','approved']}}}))return fail(409,'Mã giao dịch này đã được sử dụng.');
+      }
+      if(input.evidenceFileId){
+        await assertAvailableFile(tx,{fileId:input.evidenceFileId,tenantId:ctx.tenantId,uploadedById:ctx.user.id,allowedPurposes:['payment_evidence']});
+        if(await tx.paymentRequest.findFirst({where:{tenantId:ctx.tenantId,evidenceFileId:input.evidenceFileId,status:{in:['pending','approved']}}}))return fail(409,'Chứng từ đã được dùng.');
+      }
+      const request=await tx.paymentRequest.create({data:{tenantId:ctx.tenantId,invoiceId,amountVnd:input.amountVnd,channel:input.channel,externalReference:input.externalReference??null,evidenceFileId:input.evidenceFileId??null}});
+      await audit(tx,ctx,'payment.request.submitted',request.id);
+      return {id:request.id,status:request.status};
+    });
+    res.status(201).json({data:item});
+  });
+  router.get('/me/payment-requests',async(req,res)=>{
+    const ctx=await context(req,'payments.manage');
+    const rows=await db.paymentRequest.findMany({where:{tenantId:ctx.tenantId,status:'pending'},include:{invoice:{include:{room:true}}},orderBy:{createdAt:'asc'}});
+    res.json({data:rows.map(x=>({id:x.id,invoiceId:x.invoiceId,invoiceNumber:x.invoice.invoiceNumber,roomCode:x.invoice.room.code,residentName:x.invoice.primaryPayerName,amountVnd:Number(x.amountVnd),outstandingVnd:Number(x.invoice.outstandingVnd),version:x.invoice.version,invoiceStatus:x.invoice.status,channel:x.channel,externalReference:x.externalReference,evidenceFileId:x.evidenceFileId,createdAt:x.createdAt.toISOString()}))});
+  });
+  router.post('/me/payment-requests/:id/reject',async(req,res)=>{
+    const id=uuid.parse(req.params.id),input=z.object({note:z.string().trim().min(3).max(500)}).strict().parse(req.body);
+    const data=await mutate(req,'payments.manage',async(tx,ctx)=>{
+      const item=await tx.paymentRequest.findFirst({where:{id,tenantId:ctx.tenantId,status:'pending'}});
+      if(!item)return fail(409,'Yêu cầu không còn chờ xác nhận.');
+      await tx.paymentRequest.update({where:{id},data:{status:'rejected',decisionNote:input.note,decidedAt:new Date(),decidedById:ctx.user.id}});
+      await audit(tx,ctx,'payment.request.rejected',id);
+      return {id,status:'rejected'};
+    });
+    res.json({data});
+  });
 
   router.post('/me/invoices/:id/payments', async (req, res) => {
     const invoiceId = uuid.parse(req.params.id);
     const input = recordPaymentSchema.parse(req.body);
     const normalizedExternalRef = input.externalReference?.trim() || null;
     const ifMatch = req.get('if-match')?.trim();
+    if((!input.paymentRequestId&&input.idempotencyKey.startsWith('payment-request:'))||(input.paymentRequestId&&input.idempotencyKey!=='payment-request:'+input.paymentRequestId))return fail(422,'Khóa xác nhận không hợp lệ.');
 
     const data = await mutate(req, 'payments.manage', async (tx, ctx) => {
       // Idempotency check (H10 & FR.02.4.1: compare full payload; same key + different payload -> 409)
@@ -155,6 +316,14 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
         return fail(409, 'Hóa đơn này đã thanh toán đủ.');
       }
 
+      const pending=await tx.paymentRequest.findFirst({where:{tenantId:ctx.tenantId,invoiceId,status:'pending'}});
+      if(input.paymentRequestId){
+        if(!pending||pending.id!==input.paymentRequestId)return fail(409,'Yêu cầu thanh toán đã được xử lý hoặc không thuộc hóa đơn này.');
+        if(Number(pending.amountVnd)!==input.amountVnd||pending.channel!==input.channel||pending.externalReference!==normalizedExternalRef||pending.evidenceFileId!==(input.evidenceFileId??null))return fail(422,'Thông tin thu tiền không khớp yêu cầu cư dân.');
+        if(input.amountVnd>currentOutstanding)return fail(409,'Công nợ đã thay đổi. Hãy kiểm tra lại yêu cầu.');
+      }else if(pending){
+        return fail(409,'Hóa đơn đã có yêu cầu thanh toán của cư dân. Hãy xác nhận hoặc từ chối yêu cầu đó trước.');
+      }
       const allocation = allocatePayment(currentOutstanding, input.amountVnd);
       const receivedAt = input.receivedAt ? new Date(input.receivedAt) : new Date();
       const verifiedEvidence = input.evidenceFileId
@@ -217,6 +386,10 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
         },
       });
 
+      if(input.paymentRequestId){
+        await tx.paymentRequest.update({where:{id:input.paymentRequestId},data:{status:'approved',paymentId:payment.id,decidedAt:new Date(),decidedById:ctx.user.id}});
+        await audit(tx,ctx,'payment.request.approved',input.paymentRequestId);
+      }
       await audit(tx, ctx, 'payments.recorded', payment.id);
       return {
         idempotentReplay: false,

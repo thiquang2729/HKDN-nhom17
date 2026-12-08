@@ -1044,3 +1044,28 @@ describe('communications.routes (FR.06.1.1 + FR.06.2.1)', () => {
     ).toEqual(['P101', 'P201']);
   });
 });
+
+describe('resident chat unread count', () => {
+  it('counts only incoming messages after the read timestamp and denies other rooms', async () => {
+    const {app,dbMock}=createCommunicationsTestHarness();
+    const roomId='chat-room-1';
+    const messages=[{senderUserId:USER_RES_2,createdAt:new Date('2026-12-05T10:00:00Z')},{senderUserId:USER_RES_2,createdAt:new Date('2026-12-05T11:00:00Z')},{senderUserId:USER_RES_1,createdAt:new Date('2026-12-05T11:30:00Z')}];
+    Object.assign(dbMock,{
+      membership:{findFirst:async()=>({role:'resident'})},
+      room:{findFirst:async({where}:{where:{id:string;tenantId:string}})=>where.id===roomId&&where.tenantId===TENANT_ID?{id:roomId,code:'P101',floor:1}:null},
+      roomChatMessage:{count:async({where}:{where:{roomId:string;tenantId:string;senderUserId:{not:string};createdAt?:{gt:Date}}})=>{
+        expect(where.roomId).toBe(roomId);expect(where.tenantId).toBe(TENANT_ID);expect(where.senderUserId.not).toBe(USER_RES_1);
+        return messages.filter(m=>m.senderUserId!==where.senderUserId.not&&(!where.createdAt||m.createdAt>where.createdAt.gt)).length;
+      }},
+    });
+    const url='/api/v1/mc/chat/rooms/'+roomId+'/unread';
+    const all=await request(app).get(url).set('X-Test-Role','resident');
+    expect(all.status).toBe(200);expect(all.body.unreadCount).toBe(2);
+    const unread=await request(app).get(url).query({after:'2026-12-05T10:00:00Z'}).set('X-Test-Role','resident');
+    expect(unread.body.unreadCount).toBe(1);
+    const read=await request(app).get(url).query({after:'2026-12-05T11:30:00Z'}).set('X-Test-Role','resident');
+    expect(read.body.unreadCount).toBe(0);
+    const denied=await request(app).get('/api/v1/mc/chat/rooms/other-room/unread').set('X-Test-Role','resident');
+    expect(denied.status).toBe(403);
+  });
+});
