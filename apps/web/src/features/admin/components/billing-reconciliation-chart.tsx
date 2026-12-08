@@ -17,12 +17,14 @@ interface BillingReconciliationChartProps {
   data: readonly BillingReconciliationPoint[];
   showToolbar?: boolean;
   heightClassName?: string;
+  variant?: 'bar' | 'line';
 }
 
 export function BillingReconciliationChart({
   data,
   showToolbar = true,
   heightClassName = 'h-[260px]',
+  variant = 'bar',
 }: BillingReconciliationChartProps) {
   return (
     <MonthlyDualBarChart
@@ -32,6 +34,7 @@ export function BillingReconciliationChart({
       config={reconciliationChartConfig}
       showToolbar={showToolbar}
       heightClassName={heightClassName}
+      variant={variant}
     />
   );
 }

@@ -1,11 +1,14 @@
 import * as React from 'react';
 import {
   AlertCircle,
+  BarChart3,
   Download,
   Eye,
   HandCoins,
   Layers,
+  LineChart as LineChartIcon,
   MoreHorizontal,
+  PieChart,
   RefreshCw,
   Search,
 } from 'lucide-react';
@@ -28,12 +31,14 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableFooter,
   TableHead,
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from '@/components/ui/toast';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { ActiveDonutChart, type DonutSliceItem } from '@/features/admin/components/active-donut-chart';
 import type { AdminOutletContext } from '@/features/admin/components/admin-layout';
 import { ApiPayWebhooksPanel } from '@/features/admin/components/apipay-webhooks-panel';
@@ -111,6 +116,7 @@ export function InvoicesPage() {
 
   const [statusFilter, setStatusFilter] = React.useState<StatusFilterValue>('all');
   const [searchQuery, setSearchQuery] = React.useState('');
+  const [chartView, setChartView] = React.useState<'bar' | 'line' | 'donut'>('bar');
 
   const [batchDialogOpen, setBatchDialogOpen] = React.useState(false);
   const [detailInvoice, setDetailInvoice] = React.useState<InvoiceSampleItem | null>(null);
@@ -191,6 +197,29 @@ export function InvoicesPage() {
       })),
     [apiSummary],
   );
+
+  const filteredTotals = React.useMemo(() => {
+    let validCount = 0;
+    let totalCurrentVnd = 0;
+    let totalPriorDebtVnd = 0;
+    let totalPaidVnd = 0;
+    let totalOutstandingVnd = 0;
+    for (const inv of filteredInvoices) {
+      if (inv.status === 'void') continue;
+      validCount += 1;
+      totalCurrentVnd += inv.currentTotalVnd;
+      totalPriorDebtVnd += inv.priorDebtDisplayVnd;
+      totalPaidVnd += inv.paidVnd;
+      totalOutstandingVnd += inv.outstandingVnd;
+    }
+    return {
+      validCount,
+      totalCurrentVnd,
+      totalPriorDebtVnd,
+      totalPaidVnd,
+      totalOutstandingVnd,
+    };
+  }, [filteredInvoices]);
 
   const {
     currentPage,
@@ -355,33 +384,73 @@ export function InvoicesPage() {
       )}
 
       {(!loadError || apiSummary !== null) && (role === 'admin' ? (
-        <div className="grid gap-6 xl:grid-cols-12">
-          <Card className="flex flex-col shadow-none xl:col-span-5">
-            <CardHeader className="border-b border-border pb-4">
-              <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
-                <CardTitle className="text-base">
-                  Tiến độ thu ngân (Kỳ {selectedPeriod.month})
-                </CardTitle>
-                {reconciliationSeries.length > 1 && (
-                  <MonthWindowNav
-                    rangeLabel={`Kỳ ${selectedPeriod.month}`}
-                    canPrev={canPrevPeriod}
-                    canNext={canNextPeriod}
-                    onPrev={goPrevPeriod}
-                    onNext={goNextPeriod}
-                  />
-                )}
+        <Card className="flex flex-col shadow-none">
+          <CardHeader className="border-b border-border pb-4">
+            <div className="flex min-h-7 flex-wrap items-center justify-between gap-3">
+              <CardTitle className="text-base">
+                {chartView === 'donut'
+                  ? `Tiến độ thu ngân (Kỳ ${selectedPeriod.month})`
+                  : 'Đối soát Phát hành vs Thực thu'}
+              </CardTitle>
+              <div className="flex flex-wrap items-center gap-2">
+                {chartView === 'donut'
+                  ? reconciliationSeries.length > 1 && (
+                      <MonthWindowNav
+                        rangeLabel={`Kỳ ${selectedPeriod.month}`}
+                        canPrev={canPrevPeriod}
+                        canNext={canNextPeriod}
+                        onPrev={goPrevPeriod}
+                        onNext={goNextPeriod}
+                      />
+                    )
+                  : reconciliationSeries.length > 1 && (
+                      <MonthWindowNav
+                        rangeLabel={reconRangeLabel}
+                        canPrev={canPrevRecon}
+                        canNext={canNextRecon}
+                        onPrev={goPrevRecon}
+                        onNext={goNextRecon}
+                      />
+                    )}
+                <ToggleGroup
+                  variant="outline"
+                  size="sm"
+                  spacing={0}
+                  aria-label="Chọn loại biểu đồ"
+                  value={[chartView]}
+                  onValueChange={(values) => {
+                    const next = values[0];
+                    if (next === 'bar' || next === 'line' || next === 'donut') {
+                      setChartView(next);
+                    }
+                  }}
+                >
+                  <ToggleGroupItem value="bar" aria-label="Biểu đồ cột">
+                    <BarChart3 className="size-3.5" aria-hidden="true" />
+                    Cột
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="line" aria-label="Biểu đồ đường">
+                    <LineChartIcon className="size-3.5" aria-hidden="true" />
+                    Đường
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="donut" aria-label="Biểu đồ tròn">
+                    <PieChart className="size-3.5" aria-hidden="true" />
+                    Tròn
+                  </ToggleGroupItem>
+                </ToggleGroup>
               </div>
-            </CardHeader>
-            <CardContent className="flex flex-1 flex-col justify-between gap-4 pt-0">
-              {loading ? (
-                <Skeleton className="mt-4 h-52 w-full rounded-lg" />
-              ) : selectedPeriod.issuedVnd === 0 ? (
+            </div>
+          </CardHeader>
+          <CardContent className="pt-4">
+            {loading ? (
+              <Skeleton className="h-60 w-full rounded-lg" />
+            ) : chartView === 'donut' ? (
+              selectedPeriod.issuedVnd === 0 ? (
                 <div className="py-12 text-center text-xs text-muted-foreground">
                   Chưa có hóa đơn phát hành trong kỳ.
                 </div>
               ) : (
-                <>
+                <div className="mx-auto max-w-xl space-y-4">
                   <ActiveDonutChart
                     items={adminCollectionSlices}
                     config={adminCollectionChartConfig}
@@ -391,51 +460,42 @@ export function InvoicesPage() {
                       total > 0 ? `${((item.value / total) * 100).toFixed(1)}%` : '0%'
                     }
                   />
-                  <div className="flex items-center justify-between border-t border-border pt-3 text-sm">
-                    <span className="text-muted-foreground">Tổng lập hóa đơn</span>
-                    <span className="font-semibold text-foreground tabular-nums">
-                      {formatVnd(selectedPeriod.issuedVnd)}
-                    </span>
+                  <div className="grid grid-cols-3 divide-x divide-border rounded-lg border border-border bg-muted/20 text-center text-xs">
+                    <div className="px-3 py-2">
+                      <p className="text-muted-foreground">Tổng lập hóa đơn</p>
+                      <p className="mt-0.5 font-semibold text-foreground tabular-nums">
+                        {formatVnd(selectedPeriod.issuedVnd)}
+                      </p>
+                    </div>
+                    <div className="px-3 py-2">
+                      <p className="text-muted-foreground">Thực thu</p>
+                      <p className="mt-0.5 font-semibold text-[var(--status-occupied)] tabular-nums">
+                        {formatVnd(selectedPeriod.collectedVnd)}
+                      </p>
+                    </div>
+                    <div className="px-3 py-2">
+                      <p className="text-muted-foreground">Còn phải thu</p>
+                      <p className="mt-0.5 font-semibold text-[var(--status-overdue)] tabular-nums">
+                        {formatVnd(selectedOutstandingVnd)}
+                      </p>
+                    </div>
                   </div>
-                </>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card className="flex flex-col shadow-none xl:col-span-7">
-            <CardHeader className="border-b border-border pb-4">
-              <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
-                <CardTitle className="text-base">
-                  Đối soát Phát hành vs Thực thu
-                </CardTitle>
-                {reconciliationSeries.length > 1 && (
-                  <MonthWindowNav
-                    rangeLabel={reconRangeLabel}
-                    canPrev={canPrevRecon}
-                    canNext={canNextRecon}
-                    onPrev={goPrevRecon}
-                    onNext={goNextRecon}
-                  />
-                )}
-              </div>
-            </CardHeader>
-            <CardContent className="pt-0">
-              {loading ? (
-                <Skeleton className="mt-4 h-60 w-full rounded-lg" />
-              ) : visibleReconciliationSeries.length === 0 ? (
-                <div className="py-12 text-center text-xs text-muted-foreground">
-                  Chưa có dữ liệu đối soát theo kỳ.
                 </div>
-              ) : (
-                <BillingReconciliationChart
-                  data={visibleReconciliationSeries}
-                  showToolbar={false}
-                  heightClassName="h-[265px]"
-                />
-              )}
-            </CardContent>
-          </Card>
-        </div>
+              )
+            ) : visibleReconciliationSeries.length === 0 ? (
+              <div className="py-12 text-center text-xs text-muted-foreground">
+                Chưa có dữ liệu đối soát theo kỳ.
+              </div>
+            ) : (
+              <BillingReconciliationChart
+                data={visibleReconciliationSeries}
+                variant={chartView}
+                showToolbar={false}
+                heightClassName="h-[265px]"
+              />
+            )}
+          </CardContent>
+        </Card>
       ) : (
         <Card className="shadow-none">
           <CardHeader className="border-b border-border pb-4">
@@ -681,6 +741,30 @@ export function InvoicesPage() {
                     );
                   })}
                 </TableBody>
+                {role === 'admin' && (
+                  <TableFooter>
+                    <TableRow>
+                      <TableCell colSpan={3} className="font-semibold text-foreground">
+                        Tổng cộng ({filteredTotals.validCount} hóa đơn hợp lệ)
+                      </TableCell>
+                      <TableCell className="text-right font-semibold text-foreground tabular-nums">
+                        {formatVnd(filteredTotals.totalCurrentVnd)}
+                      </TableCell>
+                      <TableCell className="text-right text-muted-foreground tabular-nums">
+                        {filteredTotals.totalPriorDebtVnd > 0
+                          ? formatVnd(filteredTotals.totalPriorDebtVnd)
+                          : '—'}
+                      </TableCell>
+                      <TableCell className="text-right font-semibold text-[var(--status-occupied)] tabular-nums">
+                        {formatVnd(filteredTotals.totalPaidVnd)}
+                      </TableCell>
+                      <TableCell className="text-right font-semibold text-[var(--status-overdue)] tabular-nums">
+                        {formatVnd(filteredTotals.totalOutstandingVnd)}
+                      </TableCell>
+                      <TableCell colSpan={2} />
+                    </TableRow>
+                  </TableFooter>
+                )}
               </Table>
               <TablePagination
                 currentPage={currentPage}
