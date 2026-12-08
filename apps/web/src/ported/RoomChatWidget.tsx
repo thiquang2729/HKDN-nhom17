@@ -1,61 +1,845 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MessageCircle } from 'lucide-react';
+import {
+  ChevronLeft,
+  Maximize2,
+  MessageCircle,
+  Minimize2,
+  Paperclip,
+  Search,
+  Send,
+  X,
+} from 'lucide-react';
+import {
+  Bubble,
+  BubbleContent,
+  BubbleGroup,
+} from '@/components/ui/bubble';
+import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
 
-type ChatRoom = { id: string; code: string; floor?: number | null; lastMessage?: { text?: string | null | undefined; createdAt?: string | undefined } | null };
-type ChatMessage = { id: string; roomId: string; senderUserId: string; senderName?: string; text?: string | null; mediaKind?: string | null; fileId?: string | null; fileName?: string | null; mimeType?: string | null; createdAt: string };
+type ChatRoom = {
+  id: string;
+  code: string;
+  floor?: number | null;
+  lastMessage?: {
+    text?: string | null | undefined;
+    createdAt?: string | undefined;
+  } | null;
+};
 
-export default function RoomChatWidget({ resident = false, initialTenantId = '', onUnreadChange }: { resident?: boolean; initialTenantId?: string; onUnreadChange?: (count:number)=>void }) {
- const [open,setOpen]=useState(false); const [expanded,setExpanded]=useState(false); const [showConversation,setShowConversation]=useState(false); const [query,setQuery]=useState(''); const [rooms,setRooms]=useState<ChatRoom[]>([]); const [tenantId,setTenantId]=useState(initialTenantId); const [userId,setUserId]=useState(''); const [roomId,setRoomId]=useState(''); const [messages,setMessages]=useState<ChatMessage[]>([]); const [text,setText]=useState(''); const [busy,setBusy]=useState(false); const [error,setError]=useState(''); const [mediaUrls,setMediaUrls]=useState<Record<string,string>>({}); const bottomRef=useRef<HTMLDivElement>(null);
- const readKey = tenantId && userId && roomId ? 'hkdn:chat-read:'+tenantId+':'+userId+':'+roomId : '';
- const activeRoom=useMemo(()=>rooms.find((r)=>r.id===roomId),[rooms,roomId]); const headers=useMemo(()=>tenantId?{'X-Tenant-Id':tenantId}:{},[tenantId]);
- const loadRooms=useCallback(async()=>{try{const r=await fetch('/api/v1/mc/chat/rooms',{credentials:'include',headers:initialTenantId?{'X-Tenant-Id':initialTenantId}:{}});const d=await r.json();if(!r.ok)throw new Error(d.error||'Không tải được danh sách phòng chat.');setRooms(d.rooms??[]);if(d.tenantId)setTenantId(d.tenantId);if(d.userId)setUserId(d.userId);setRoomId((cur)=>cur&&d.rooms?.some((x:ChatRoom)=>x.id===cur)?cur:(resident?d.rooms?.[0]?.id??'':cur||d.rooms?.[0]?.id||''));setError('');}catch(e){setError(e instanceof Error?e.message:'Không tải được danh sách phòng chat.');}},[initialTenantId,resident]);
- const loadMessages=useCallback(async(id:string)=>{if(!id){setMessages([]);return;}try{const r=await fetch(`/api/v1/mc/chat/rooms/${encodeURIComponent(id)}/messages`,{credentials:'include',headers});const d=await r.json();if(!r.ok)throw new Error(d.error||'Không tải được tin nhắn.');setMessages(d.messages??[]);}catch(e){setError(e instanceof Error?e.message:'Không tải được tin nhắn.');}},[headers]);
- useEffect(()=>{void loadRooms();},[loadRooms]); useEffect(()=>{const openChat=()=>{setOpen(true);void loadRooms();};window.addEventListener('hkdn:open-room-chat',openChat);return()=>window.removeEventListener('hkdn:open-room-chat',openChat);},[loadRooms]); useEffect(()=>{if(roomId&&tenantId)void loadMessages(roomId);},[roomId,tenantId,loadMessages]);
- const roomStreamKey=resident?roomId:rooms.map((room)=>room.id).join(","); useEffect(()=>{if(!tenantId||!roomStreamKey)return;const streams=roomStreamKey.split(",").filter(Boolean).map((id)=>{const es=new EventSource(`/api/v1/mc/chat/rooms/${encodeURIComponent(id)}/events?tenantId=${encodeURIComponent(tenantId)}`,{withCredentials:true});es.onmessage=(event)=>{try{const payload=JSON.parse(event.data) as ChatMessage|{message:ChatMessage};const m="message" in payload?payload.message:payload;if(!m?.id)return;if(m.roomId===roomId)setMessages((cur)=>cur.some((x)=>x.id===m.id)?cur:[...cur,m]);setRooms((cur)=>cur.map((room)=>room.id===m.roomId?{...room,lastMessage:{text:m.text??null,createdAt:m.createdAt}}:room));}catch{}};return es;});return()=>streams.forEach((es)=>es.close());},[roomId,roomStreamKey,tenantId]); useEffect(()=>{bottomRef.current?.scrollIntoView({behavior:'smooth'});},[messages,open]);
- useEffect(()=>{let cancelled=false;const run=async()=>{for(const id of [...new Set(messages.filter((m)=>m.fileId&&!mediaUrls[m.fileId]).map((m)=>m.fileId!))]){try{const r=await fetch(`/api/v1/me/files/${encodeURIComponent(id)}/url`,{credentials:'include',headers});const d=await r.json();if(r.ok&&d.url&&!cancelled)setMediaUrls((cur)=>({...cur,[id]:d.url}));}catch{}}};void run();return()=>{cancelled=true;};},[messages,headers,mediaUrls]);
- // Read only incoming messages actually loaded in the visible conversation.
- const [readRevision,setReadRevision]=useState(0);
- useEffect(()=>{
-   if(!resident||!open||!readKey)return;
-   const mark=()=>{
-     if(document.hidden)return;
-     const latest=messages.filter(m=>m.roomId===roomId).reduce((a,m)=>m.createdAt>a?m.createdAt:a,'');
-     if(latest&&latest>(localStorage.getItem(readKey)??'')){localStorage.setItem(readKey,latest);setReadRevision(n=>n+1);}
-   };
-   mark();document.addEventListener('visibilitychange',mark);
-   return()=>document.removeEventListener('visibilitychange',mark);
- },[resident,open,readKey,messages,roomId]);
- useEffect(()=>{
-   if(!resident||!onUnreadChange)return;
-   if(!readKey){onUnreadChange(0);return;}
-   let active=true,running=false;
-   const controller=new AbortController();
-   const refresh=async()=>{
-     if(running)return;running=true;
-     try{
-       const query=new URLSearchParams();const after=localStorage.getItem(readKey);if(after)query.set('after',after);
-       const res=await fetch('/api/v1/mc/chat/rooms/'+encodeURIComponent(roomId)+'/unread?'+query,{credentials:'include',headers,signal:controller.signal});
-       if(res.ok){const result=await res.json();if(active)onUnreadChange(Number(result.unreadCount)||0);}
-     }catch{}finally{running=false;}
-   };
-   void refresh();const timer=window.setInterval(()=>void refresh(),5000);
-   window.addEventListener('focus',refresh);window.addEventListener('storage',refresh);
-   return()=>{active=false;controller.abort();window.clearInterval(timer);window.removeEventListener('focus',refresh);window.removeEventListener('storage',refresh);};
- },[resident,readKey,roomId,headers,onUnreadChange,readRevision,messages]);
- useEffect(()=>{
-   if(!resident||!open||!roomId||!tenantId)return;
-   const timer=window.setInterval(()=>{if(!document.hidden)void loadMessages(roomId);},5000);
-   return()=>window.clearInterval(timer);
- },[resident,open,roomId,tenantId,loadMessages]);
- const send=async(file?:File)=>{if((!text.trim()&&!file)||!roomId||busy)return;setBusy(true);setError('');try{let fileId:string|undefined;let mediaKind:string|undefined;if(file){if(!file.type.startsWith('image/')&&!file.type.startsWith('video/'))throw new Error('Chỉ hỗ trợ gửi ảnh hoặc video.');if(file.size>15*1024*1024)throw new Error('Ảnh/video phải nhỏ hơn 15 MB.');const form=new FormData();form.append('file',file);form.append('purpose','ticket_attachment');if(tenantId)form.append('tenantId',tenantId);const up=await fetch('/api/v1/me/files/upload',{method:'POST',body:form,credentials:'include',headers});const ud=await up.json();if(!up.ok)throw new Error(ud.error||'Tải tệp lên thất bại.');fileId=ud.id;mediaKind=file.type.startsWith('image/')?'image':'video';}const r=await fetch(`/api/v1/mc/chat/rooms/${encodeURIComponent(roomId)}/messages`,{method:'POST',credentials:'include',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({text:text.trim(),fileId,mediaKind})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Gửi tin nhắn thất bại.');if(d.message)setMessages((cur)=>cur.some((m)=>m.id===d.message.id)?cur:[...cur,d.message]);setText('');void loadRooms();}catch(e){setError(e instanceof Error?e.message:'Gửi tin nhắn thất bại.');}finally{setBusy(false);}};
- const roomList = (compact: boolean) => rooms.filter((room) => ('Phòng ' + room.code + ' ' + (room.lastMessage?.text || '')).toLowerCase().includes(query.toLowerCase())).map((room) => <button key={room.id} onClick={() => { setRoomId(room.id); setShowConversation(true); }} className={roomId === room.id ? 'w-full border-b bg-sky-100 p-3 text-left' : 'w-full border-b p-3 text-left hover:bg-slate-50'}><span className="block text-base font-semibold">Phòng {room.code}</span><span className="mt-1 block truncate text-xs text-slate-600">{room.lastMessage?.text || 'Bắt đầu cuộc trò chuyện'}</span><span className="mt-1 block text-[11px] text-slate-400">{room.lastMessage?.createdAt ? new Date(room.lastMessage.createdAt).toLocaleString('vi-VN') : 'Chưa có tin nhắn'}</span></button>);
-const messageList = <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50 p-3">{!roomId ? <p className="pt-10 text-center text-slate-500">Chọn một phòng để xem tin nhắn.</p> : messages.map((m) => { const mine = m.senderUserId === userId; const url = m.fileId ? mediaUrls[m.fileId] : undefined; return <div key={m.id} className={mine ? 'flex justify-end' : 'flex justify-start'}><div className={mine ? 'max-w-[85%] rounded-2xl rounded-br-sm bg-sky-700 px-3 py-2 text-sm text-white shadow-sm' : 'max-w-[85%] rounded-2xl rounded-bl-sm border bg-white px-3 py-2 text-sm text-slate-800 shadow-sm'}><div className="mb-1 text-[10px] opacity-70">{m.senderName || (resident ? 'Chủ nhà' : 'Cư dân')}{mine ? ' (Bạn)' : ''}</div>{m.text && <p className="whitespace-pre-wrap break-words">{m.text}</p>}{url && m.mediaKind === 'image' && <a href={url} target="_blank" rel="noreferrer"><img src={url} alt={m.fileName || 'Ảnh'} className="mt-2 max-h-52 rounded-lg object-cover" /></a>}{url && m.mediaKind === 'video' && <video src={url} controls className="mt-2 max-h-56 max-w-full rounded-lg" />}{!url && m.fileId && <span className="mt-1 block text-xs opacity-70">Đang tải tệp…</span>}<time className="mt-1 block text-right text-[10px] opacity-60">{new Date(m.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</time></div></div>; })}<div ref={bottomRef} /></div>;
-const composer = roomId ? <>{error && <p className="border-t px-3 py-1 text-xs text-red-600">{error}</p>}<form className="flex items-center gap-2 border-t bg-white p-2" onSubmit={(e) => { e.preventDefault(); void send(); }}><label className="cursor-pointer rounded-lg px-2 py-2 text-lg text-slate-500" title="Gửi ảnh hoặc video">＋<input className="hidden" type="file" accept="image/*,video/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) void send(f); e.currentTarget.value = ''; }} /></label><input value={text} onChange={(e) => setText(e.target.value)} placeholder="Nhập tin nhắn…" className="min-w-0 flex-1 rounded-full border px-3 py-2 text-sm" /><button disabled={busy || !text.trim()} className="rounded-full bg-sky-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">Gửi</button></form></> : null;
-return <div className={resident && open ? 'fixed inset-y-0 left-1/2 z-50 flex w-[min(450px,100vw)] -translate-x-1/2 items-center justify-center bg-slate-900/30 p-4' : 'fixed bottom-5 right-5 z-50 flex flex-col items-end'}>
-{open && resident && <section className="flex h-[min(760px,85vh)] w-[min(420px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border bg-white shadow-2xl"><header className="flex items-center justify-between bg-slate-900 px-4 py-3 text-white"><div><strong>Chat với chủ nhà</strong><div className="text-xs text-slate-300">{activeRoom ? 'Phòng ' + activeRoom.code : 'Chọn phòng chat'}</div></div><button onClick={() => setOpen(false)} className="px-2 text-xl">×</button></header>{!roomId && <p className="p-6 text-center text-slate-500">Chưa có phòng đang thuê để chat.</p>}{messageList}{composer}</section>}
-{open && !resident && !expanded && !showConversation && <section className="mb-3 flex h-[min(600px,80vh)] w-[min(450px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border bg-white shadow-2xl"><header className="flex items-center justify-between px-5 py-3"><strong className="text-xl">Đoạn chat</strong><div className="flex items-center gap-2"><button title="Xem toàn màn hình" onClick={() => setExpanded(true)} className="rounded-full bg-slate-100 px-3 py-2 text-base hover:bg-slate-200">⛶</button><button title="Đóng" onClick={() => setOpen(false)} className="rounded-full px-3 py-2 text-lg hover:bg-slate-100">×</button></div></header><div className="px-4 pb-3"><div className="rounded-full bg-slate-100 px-3 py-2 text-sm text-slate-500">⌕ <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Tìm kiếm đoạn chat" className="w-[85%] bg-transparent text-sm outline-none" /></div></div><div className="min-h-0 flex-1 overflow-y-auto">{rooms.length ? roomList(true) : <p className="p-8 text-center text-sm text-slate-500">Chưa có phòng đang thuê để chat.</p>}{error && <p className="px-4 py-2 text-xs text-red-600">{error}</p>}</div></section>}
-{open && !resident && !expanded && showConversation && <section className="mb-3 flex h-[min(600px,80vh)] w-[min(420px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border bg-white shadow-2xl"><header className="flex items-center gap-3 border-b px-3 py-3"><button title="Danh sách chat" onClick={() => setShowConversation(false)} className="rounded-full px-2 text-2xl text-slate-500 hover:bg-slate-100">‹</button><div className="min-w-[min(450px,100vw)] flex-1"><strong className="block truncate">Phòng {activeRoom?.code || ''}</strong><span className="text-xs text-slate-500">Chat với cư dân</span></div><button title="Xem toàn màn hình" onClick={() => setExpanded(true)} className="rounded-full px-2 py-2 text-lg hover:bg-slate-100">⛶</button><button title="Đóng" onClick={() => setOpen(false)} className="px-2 text-xl text-slate-500">×</button></header>{messageList}{composer}</section>}
-{open && !resident && expanded && <section className="fixed inset-0 z-[60] flex flex-col bg-white"><header className="flex items-center justify-between border-b px-6 py-4"><strong className="text-2xl">Đoạn chat</strong><div className="flex gap-2"><button onClick={() => setExpanded(false)} className="rounded-lg border px-4 py-2">Thu nhỏ</button><button onClick={() => { setOpen(false); setExpanded(false); }} className="rounded-lg border px-4 py-2 text-xl">×</button></div></header><div className="flex min-h-0 flex-1"><aside className="flex w-[min(380px,35vw)] flex-col border-r"><div className="p-4"><div className="rounded-full bg-slate-100 px-4 py-2 text-slate-500">⌕ <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Tìm kiếm đoạn chat" className="w-[85%] bg-transparent outline-none" /></div><div className="mt-3 text-sm font-semibold text-sky-700">Tất cả</div></div><div className="min-h-0 flex-1 overflow-y-auto">{rooms.length ? roomList(false) : <p className="p-6 text-center text-slate-500">Chưa có phòng chat.</p>}</div></aside><div className="flex min-w-[min(450px,100vw)] flex-1 flex-col"><header className="border-b px-6 py-4"><strong>Phòng {activeRoom?.code || 'chat'}</strong><div className="text-sm text-slate-500">Chat với cư dân</div></header>{messageList}{composer}</div></div></section>}
-<button onClick={() => { if (!open) { setExpanded(false); setShowConversation(false); setQuery(''); void loadRooms(); } setOpen((v) => !v); }} type="button" aria-label="Chat cư dân" title="Chat cư dân" aria-expanded={open} className={resident ? 'hidden' : 'flex h-13 w-13 items-center justify-center rounded-full border border-sky-200 bg-white text-sky-700 shadow-md transition-colors hover:bg-sky-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700'}><MessageCircle aria-hidden="true" className="h-7 w-7" strokeWidth={2}/></button></div>; }
+type ChatMessage = {
+  id: string;
+  roomId: string;
+  senderUserId: string;
+  senderName?: string;
+  text?: string | null;
+  mediaKind?: string | null;
+  fileId?: string | null;
+  fileName?: string | null;
+  mimeType?: string | null;
+  createdAt: string;
+};
+
+type MessageCluster = {
+  key: string;
+  senderUserId: string;
+  senderName: string;
+  mine: boolean;
+  items: ChatMessage[];
+};
+
+function groupMessages(
+  messages: ChatMessage[],
+  userId: string,
+  resident: boolean,
+): MessageCluster[] {
+  const clusters: MessageCluster[] = [];
+  for (const m of messages) {
+    const mine = m.senderUserId === userId;
+    const prev = clusters[clusters.length - 1];
+    const prevLast = prev?.items[prev.items.length - 1];
+    const sameSender =
+      prev &&
+      prev.senderUserId === m.senderUserId &&
+      prevLast &&
+      Math.abs(Date.parse(m.createdAt) - Date.parse(prevLast.createdAt)) <=
+        5 * 60 * 1000;
+
+    if (sameSender && prev) {
+      prev.items.push(m);
+    } else {
+      clusters.push({
+        key: m.id,
+        senderUserId: m.senderUserId,
+        senderName:
+          m.senderName || (mine ? 'Bạn' : resident ? 'Chủ nhà' : 'Cư dân'),
+        mine,
+        items: [m],
+      });
+    }
+  }
+  return clusters;
+}
+
+export default function RoomChatWidget({
+  resident = false,
+  initialTenantId = '',
+  onUnreadChange,
+}: {
+  resident?: boolean;
+  initialTenantId?: string;
+  onUnreadChange?: (count: number) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [showConversation, setShowConversation] = useState(false);
+  const [query, setQuery] = useState('');
+  const [rooms, setRooms] = useState<ChatRoom[]>([]);
+  const [tenantId, setTenantId] = useState(initialTenantId);
+  const [userId, setUserId] = useState('');
+  const [roomId, setRoomId] = useState('');
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [mediaUrls, setMediaUrls] = useState<Record<string, string>>({});
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  const readKey =
+    tenantId && userId && roomId
+      ? `hkdn:chat-read:${tenantId}:${userId}:${roomId}`
+      : '';
+  const activeRoom = useMemo(
+    () => rooms.find((r) => r.id === roomId),
+    [rooms, roomId],
+  );
+  const headers = useMemo<Record<string, string>>(
+    () => (tenantId ? { 'X-Tenant-Id': tenantId } : {}),
+    [tenantId],
+  );
+
+  const loadRooms = useCallback(async () => {
+    try {
+      const r = await fetch('/api/v1/mc/chat/rooms', {
+        credentials: 'include',
+        headers: initialTenantId ? { 'X-Tenant-Id': initialTenantId } : {},
+      });
+      const d = (await r.json()) as {
+        rooms?: ChatRoom[];
+        tenantId?: string;
+        userId?: string;
+        error?: string;
+      };
+      if (!r.ok) {
+        throw new Error(d.error || 'Không tải được danh sách phòng chat.');
+      }
+      setRooms(d.rooms ?? []);
+      if (d.tenantId) setTenantId(d.tenantId);
+      if (d.userId) setUserId(d.userId);
+      setRoomId((cur) =>
+        cur && d.rooms?.some((x) => x.id === cur)
+          ? cur
+          : resident
+            ? (d.rooms?.[0]?.id ?? '')
+            : cur || d.rooms?.[0]?.id || '',
+      );
+      setError('');
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? e.message
+          : 'Không tải được danh sách phòng chat.',
+      );
+    }
+  }, [initialTenantId, resident]);
+
+  const loadMessages = useCallback(
+    async (id: string) => {
+      if (!id) {
+        setMessages([]);
+        return;
+      }
+      try {
+        const r = await fetch(
+          `/api/v1/mc/chat/rooms/${encodeURIComponent(id)}/messages`,
+          { credentials: 'include', headers },
+        );
+        const d = (await r.json()) as {
+          messages?: ChatMessage[];
+          error?: string;
+        };
+        if (!r.ok) throw new Error(d.error || 'Không tải được tin nhắn.');
+        setMessages(d.messages ?? []);
+      } catch (e) {
+        setError(
+          e instanceof Error ? e.message : 'Không tải được tin nhắn.',
+        );
+      }
+    },
+    [headers],
+  );
+
+  useEffect(() => {
+    void loadRooms();
+  }, [loadRooms]);
+
+  useEffect(() => {
+    const openChat = () => {
+      setOpen(true);
+      void loadRooms();
+    };
+    window.addEventListener('hkdn:open-room-chat', openChat);
+    return () => window.removeEventListener('hkdn:open-room-chat', openChat);
+  }, [loadRooms]);
+
+  useEffect(() => {
+    if (roomId && tenantId) void loadMessages(roomId);
+  }, [roomId, tenantId, loadMessages]);
+
+  const roomStreamKey = resident
+    ? roomId
+    : rooms.map((room) => room.id).join(',');
+
+  useEffect(() => {
+    if (!tenantId || !roomStreamKey) return;
+    const streams = roomStreamKey
+      .split(',')
+      .filter(Boolean)
+      .map((id) => {
+        const es = new EventSource(
+          `/api/v1/mc/chat/rooms/${encodeURIComponent(id)}/events?tenantId=${encodeURIComponent(tenantId)}`,
+          { withCredentials: true },
+        );
+        es.onmessage = (event) => {
+          try {
+            const payload = JSON.parse(event.data) as
+              | ChatMessage
+              | { message: ChatMessage };
+            const m = 'message' in payload ? payload.message : payload;
+            if (!m?.id) return;
+            if (m.roomId === roomId) {
+              setMessages((cur) =>
+                cur.some((x) => x.id === m.id) ? cur : [...cur, m],
+              );
+            }
+            setRooms((cur) =>
+              cur.map((room) =>
+                room.id === m.roomId
+                  ? {
+                      ...room,
+                      lastMessage: {
+                        text: m.text ?? null,
+                        createdAt: m.createdAt,
+                      },
+                    }
+                  : room,
+              ),
+            );
+          } catch {
+            // ignore malformed SSE event
+          }
+        };
+        return es;
+      });
+    return () => streams.forEach((es) => es.close());
+  }, [roomId, roomStreamKey, tenantId]);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, open]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const run = async () => {
+      const missingIds = [
+        ...new Set(
+          messages
+            .filter((m) => m.fileId && !mediaUrls[m.fileId])
+            .map((m) => m.fileId!),
+        ),
+      ];
+      for (const id of missingIds) {
+        try {
+          const r = await fetch(
+            `/api/v1/me/files/${encodeURIComponent(id)}/url`,
+            { credentials: 'include', headers },
+          );
+          const d = (await r.json()) as { url?: string };
+          if (r.ok && d.url && !cancelled) {
+            setMediaUrls((cur) => ({ ...cur, [id]: d.url! }));
+          }
+        } catch {
+          // ignore media fetch error
+        }
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [messages, headers, mediaUrls]);
+
+  // Read only incoming messages actually loaded in the visible conversation.
+  const [readRevision, setReadRevision] = useState(0);
+  useEffect(() => {
+    if (!resident || !open || !readKey) return;
+    const mark = () => {
+      if (document.hidden) return;
+      const latest = messages
+        .filter((m) => m.roomId === roomId)
+        .reduce((a, m) => (m.createdAt > a ? m.createdAt : a), '');
+      if (latest && latest > (localStorage.getItem(readKey) ?? '')) {
+        localStorage.setItem(readKey, latest);
+        setReadRevision((n) => n + 1);
+      }
+    };
+    mark();
+    document.addEventListener('visibilitychange', mark);
+    return () => document.removeEventListener('visibilitychange', mark);
+  }, [resident, open, readKey, messages, roomId]);
+
+  useEffect(() => {
+    if (!resident || !onUnreadChange) return;
+    if (!readKey) {
+      onUnreadChange(0);
+      return;
+    }
+    let active = true;
+    let running = false;
+    const controller = new AbortController();
+    const refresh = async () => {
+      if (running) return;
+      running = true;
+      try {
+        const params = new URLSearchParams();
+        const after = localStorage.getItem(readKey);
+        if (after) params.set('after', after);
+        const res = await fetch(
+          `/api/v1/mc/chat/rooms/${encodeURIComponent(roomId)}/unread?${params}`,
+          { credentials: 'include', headers, signal: controller.signal },
+        );
+        if (res.ok) {
+          const result = (await res.json()) as { unreadCount?: number };
+          if (active) onUnreadChange(Number(result.unreadCount) || 0);
+        }
+      } catch {
+        // ignore transient error
+      } finally {
+        running = false;
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 5000);
+    window.addEventListener('focus', refresh);
+    window.addEventListener('storage', refresh);
+    return () => {
+      active = false;
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('storage', refresh);
+    };
+  }, [resident, readKey, roomId, headers, onUnreadChange, readRevision, messages]);
+
+  useEffect(() => {
+    if (!resident || !open || !roomId || !tenantId) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void loadMessages(roomId);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [resident, open, roomId, tenantId, loadMessages]);
+
+  const send = async (file?: File) => {
+    if ((!text.trim() && !file) || !roomId || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      let fileId: string | undefined;
+      let mediaKind: string | undefined;
+      if (file) {
+        if (
+          !file.type.startsWith('image/') &&
+          !file.type.startsWith('video/')
+        ) {
+          throw new Error('Chỉ hỗ trợ gửi ảnh hoặc video.');
+        }
+        if (file.size > 15 * 1024 * 1024) {
+          throw new Error('Ảnh/video phải nhỏ hơn 15 MB.');
+        }
+        const form = new FormData();
+        form.append('file', file);
+        form.append('purpose', 'ticket_attachment');
+        if (tenantId) form.append('tenantId', tenantId);
+        const up = await fetch('/api/v1/me/files/upload', {
+          method: 'POST',
+          body: form,
+          credentials: 'include',
+          headers,
+        });
+        const ud = (await up.json()) as { id?: string; error?: string };
+        if (!up.ok) throw new Error(ud.error || 'Tải tệp lên thất bại.');
+        fileId = ud.id;
+        mediaKind = file.type.startsWith('image/') ? 'image' : 'video';
+      }
+      const r = await fetch(
+        `/api/v1/mc/chat/rooms/${encodeURIComponent(roomId)}/messages`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: text.trim(), fileId, mediaKind }),
+        },
+      );
+      const d = (await r.json()) as { message?: ChatMessage; error?: string };
+      if (!r.ok) throw new Error(d.error || 'Gửi tin nhắn thất bại.');
+      if (d.message) {
+        setMessages((cur) =>
+          cur.some((m) => m.id === d.message!.id) ? cur : [...cur, d.message!],
+        );
+      }
+      setText('');
+      void loadRooms();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Gửi tin nhắn thất bại.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clusters = useMemo(
+    () => groupMessages(messages, userId, resident),
+    [messages, userId, resident],
+  );
+
+  const filteredRooms = useMemo(
+    () =>
+      rooms.filter((room) =>
+        `Phòng ${room.code} ${room.lastMessage?.text || ''}`
+          .toLowerCase()
+          .includes(query.toLowerCase()),
+      ),
+    [rooms, query],
+  );
+
+  const roomList = filteredRooms.map((room) => (
+    <button
+      key={room.id}
+      type="button"
+      onClick={() => {
+        setRoomId(room.id);
+        setShowConversation(true);
+      }}
+      className={`w-full border-b border-border px-4 py-3 text-left transition-colors ${
+        roomId === room.id
+          ? 'bg-accent text-accent-foreground'
+          : 'bg-card hover:bg-muted/60'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm font-semibold text-foreground">
+          Phòng {room.code}
+        </span>
+        <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+          {room.lastMessage?.createdAt
+            ? new Date(room.lastMessage.createdAt).toLocaleTimeString('vi-VN', {
+                hour: '2-digit',
+                minute: '2-digit',
+              })
+            : ''}
+        </span>
+      </div>
+      <span className="mt-1 block truncate text-xs text-muted-foreground">
+        {room.lastMessage?.text || 'Bắt đầu cuộc trò chuyện'}
+      </span>
+    </button>
+  ));
+
+  const messageList = (
+    <div className="flex-1 space-y-4 overflow-y-auto bg-background px-3 py-3.5">
+      {!roomId ? (
+        <p className="pt-10 text-center text-sm text-muted-foreground">
+          Chọn một phòng để xem tin nhắn.
+        </p>
+      ) : clusters.length === 0 ? (
+        <p className="pt-10 text-center text-sm text-muted-foreground">
+          Chưa có tin nhắn nào. Hãy bắt đầu cuộc trò chuyện.
+        </p>
+      ) : (
+        clusters.map((cluster) => {
+          const lastItem = cluster.items[cluster.items.length - 1]!;
+          return (
+            <div
+              key={cluster.key}
+              className={`flex flex-col gap-1 ${
+                cluster.mine ? 'items-end' : 'items-start'
+              }`}
+            >
+              <span className="px-1 text-[11px] font-medium text-muted-foreground">
+                {cluster.senderName}
+                {cluster.mine ? ' (Bạn)' : ''}
+              </span>
+
+              <BubbleGroup className="w-full gap-1.5">
+                {cluster.items.map((m) => {
+                  const url = m.fileId ? mediaUrls[m.fileId] : undefined;
+                  const hasMedia = Boolean(m.fileId);
+                  return (
+                    <Bubble
+                      key={m.id}
+                      variant={cluster.mine ? 'default' : 'outline'}
+                      align={cluster.mine ? 'end' : 'start'}
+                    >
+                      <BubbleContent
+                        className={
+                          cluster.mine
+                            ? 'rounded-2xl rounded-br-sm'
+                            : 'rounded-2xl rounded-bl-sm bg-card text-foreground shadow-2xs'
+                        }
+                      >
+                        {m.text && (
+                          <p className="whitespace-pre-wrap break-words">
+                            {m.text}
+                          </p>
+                        )}
+                        {url && m.mediaKind === 'image' && (
+                          <a
+                            href={url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="mt-1.5 block overflow-hidden rounded-lg"
+                          >
+                            <img
+                              src={url}
+                              alt={m.fileName || 'Ảnh'}
+                              className="max-h-56 max-w-full rounded-lg object-cover"
+                            />
+                          </a>
+                        )}
+                        {url && m.mediaKind === 'video' && (
+                          <video
+                            src={url}
+                            controls
+                            className="mt-1.5 max-h-56 max-w-full rounded-lg"
+                          />
+                        )}
+                        {!url && hasMedia && (
+                          <span className="mt-1 block text-xs opacity-75">
+                            Đang tải tệp…
+                          </span>
+                        )}
+                      </BubbleContent>
+                    </Bubble>
+                  );
+                })}
+              </BubbleGroup>
+
+              <time
+                dateTime={lastItem.createdAt}
+                className="px-1 text-[10px] text-muted-foreground tabular-nums"
+              >
+                {new Date(lastItem.createdAt).toLocaleTimeString('vi-VN', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </time>
+            </div>
+          );
+        })
+      )}
+      <div ref={bottomRef} />
+    </div>
+  );
+
+  const composer = roomId ? (
+    <>
+      {error && (
+        <p className="border-t border-border bg-red-50 px-3 py-1.5 text-xs text-destructive">
+          {error}
+        </p>
+      )}
+      <form
+        className="flex items-center gap-2 border-t border-border bg-card p-2.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send();
+        }}
+      >
+        <label
+          className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+          title="Gửi ảnh hoặc video"
+          aria-label="Gửi ảnh hoặc video"
+        >
+          <Paperclip className="h-4 w-4" />
+          <input
+            className="hidden"
+            type="file"
+            accept="image/*,video/*"
+            disabled={busy}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void send(f);
+              e.currentTarget.value = '';
+            }}
+          />
+        </label>
+        <input
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="Nhập tin nhắn…"
+          disabled={busy}
+          className="h-9 min-w-0 flex-1 rounded-full border border-input bg-background px-3.5 text-sm text-foreground outline-none focus:border-ring"
+        />
+        <Button
+          type="submit"
+          size="icon-sm"
+          className="h-9 w-9 shrink-0 rounded-full"
+          isDisabled={busy || !text.trim()}
+          aria-label="Gửi tin nhắn"
+        >
+          {busy ? <Spinner /> : <Send className="h-4 w-4" />}
+        </Button>
+      </form>
+    </>
+  ) : null;
+
+  return (
+    <div
+      className={
+        resident && open
+          ? 'fixed inset-y-0 left-1/2 z-50 flex w-[min(450px,100vw)] -translate-x-1/2 items-center justify-center bg-slate-900/35 p-3'
+          : 'fixed right-5 bottom-5 z-50 flex flex-col items-end'
+      }
+    >
+      {/* Mobile / Resident chat dialog */}
+      {open && resident && (
+        <section className="flex h-[min(760px,86dvh)] w-[min(420px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl">
+          <header className="flex items-center justify-between bg-primary px-4 py-3 text-primary-foreground">
+            <div className="min-w-0">
+              <strong className="block truncate text-sm font-semibold">
+                Chat với chủ nhà
+              </strong>
+              <div className="truncate text-xs opacity-80">
+                {activeRoom ? `Phòng ${activeRoom.code}` : 'Chọn phòng chat'}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              aria-label="Đóng chat"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-primary-foreground/90 transition-colors hover:bg-white/15"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </header>
+          {!roomId && (
+            <p className="p-6 text-center text-sm text-muted-foreground">
+              Chưa có phòng đang thuê để chat.
+            </p>
+          )}
+          {messageList}
+          {composer}
+        </section>
+      )}
+
+      {/* Admin compact room list */}
+      {open && !resident && !expanded && !showConversation && (
+        <section className="mb-3 flex h-[min(600px,80vh)] w-[min(420px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl">
+          <header className="flex items-center justify-between border-b border-border px-4 py-3">
+            <strong className="text-base font-semibold text-foreground">
+              Đoạn chat
+            </strong>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                title="Xem toàn màn hình"
+                aria-label="Xem toàn màn hình"
+                onClick={() => setExpanded(true)}
+              >
+                <Maximize2 className="h-4 w-4" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                title="Đóng"
+                aria-label="Đóng"
+                onClick={() => setOpen(false)}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+          </header>
+          <div className="border-b border-border px-3 py-2.5">
+            <div className="flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1.5 text-sm text-muted-foreground">
+              <Search className="h-4 w-4 shrink-0" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Tìm kiếm đoạn chat..."
+                className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
+              />
+            </div>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {rooms.length ? (
+              roomList
+            ) : (
+              <p className="p-8 text-center text-sm text-muted-foreground">
+                Chưa có phòng đang thuê để chat.
+              </p>
+            )}
+            {error && (
+              <p className="px-4 py-2 text-xs text-destructive">{error}</p>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Admin compact conversation */}
+      {open && !resident && !expanded && showConversation && (
+        <section className="mb-3 flex h-[min(600px,80vh)] w-[min(420px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl">
+          <header className="flex items-center gap-2 border-b border-border px-3 py-2.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              title="Danh sách chat"
+              aria-label="Quay lại danh sách chat"
+              onClick={() => setShowConversation(false)}
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <div className="min-w-0 flex-1">
+              <strong className="block truncate text-sm font-semibold text-foreground">
+                Phòng {activeRoom?.code || ''}
+              </strong>
+              <span className="block text-xs text-muted-foreground">
+                Chat với cư dân
+              </span>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              title="Xem toàn màn hình"
+              aria-label="Xem toàn màn hình"
+              onClick={() => setExpanded(true)}
+            >
+              <Maximize2 className="h-4 w-4" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              title="Đóng"
+              aria-label="Đóng"
+              onClick={() => setOpen(false)}
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </header>
+          {messageList}
+          {composer}
+        </section>
+      )}
+
+      {/* Admin expanded full-screen chat */}
+      {open && !resident && expanded && (
+        <section className="fixed inset-0 z-[60] flex flex-col bg-card">
+          <header className="flex items-center justify-between border-b border-border px-6 py-3.5">
+            <strong className="text-lg font-semibold text-foreground">
+              Đoạn chat cư dân
+            </strong>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setExpanded(false)}
+              >
+                <Minimize2 className="h-4 w-4" data-icon="inline-start" />
+                Thu nhỏ
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                aria-label="Đóng"
+                onClick={() => {
+                  setOpen(false);
+                  setExpanded(false);
+                }}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+          </header>
+          <div className="flex min-h-0 flex-1">
+            <aside className="flex w-[min(340px,35vw)] flex-col border-r border-border">
+              <div className="border-b border-border p-3">
+                <div className="flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1.5 text-sm text-muted-foreground">
+                  <Search className="h-4 w-4 shrink-0" />
+                  <input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Tìm kiếm đoạn chat..."
+                    className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
+                  />
+                </div>
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {rooms.length ? (
+                  roomList
+                ) : (
+                  <p className="p-6 text-center text-sm text-muted-foreground">
+                    Chưa có phòng chat.
+                  </p>
+                )}
+              </div>
+            </aside>
+            <div className="flex min-w-0 flex-1 flex-col">
+              <header className="border-b border-border px-5 py-3">
+                <strong className="text-sm font-semibold text-foreground">
+                  Phòng {activeRoom?.code || 'chat'}
+                </strong>
+                <div className="text-xs text-muted-foreground">
+                  Chat với cư dân
+                </div>
+              </header>
+              {messageList}
+              {composer}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Floating launcher for Admin */}
+      <button
+        onClick={() => {
+          if (!open) {
+            setExpanded(false);
+            setShowConversation(false);
+            setQuery('');
+            void loadRooms();
+          }
+          setOpen((v) => !v);
+        }}
+        type="button"
+        aria-label="Chat cư dân"
+        title="Chat cư dân"
+        aria-expanded={open}
+        className={
+          resident
+            ? 'hidden'
+            : 'flex h-13 w-13 items-center justify-center rounded-full border border-primary/20 bg-primary text-primary-foreground shadow-lg transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary'
+        }
+      >
+        <MessageCircle aria-hidden="true" className="h-6 w-6" strokeWidth={2} />
+      </button>
+    </div>
+  );
+}

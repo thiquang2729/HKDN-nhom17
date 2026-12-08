@@ -217,17 +217,29 @@ export function ResidentUsageCard({ kind }: { kind: 'electricity' | 'water' }) {
   const label = kind === 'electricity' ? 'Điện' : 'Nước';
   const unit = kind === 'electricity' ? 'kWh' : 'm³';
 
+  const isElec = kind === 'electricity';
+
   return (
-    <section className="space-y-3 rounded-sm border border-border bg-white p-4 shadow-sm">
+    <section className="space-y-3 rounded-xl border border-border bg-white p-4 shadow-xs">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <h3 className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Icon className="h-4 w-4 text-navy" />
-            {label}
-            {reading ? ` · ${reading.periodLabel}` : ''}
+          <h3 className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+            <span
+              className={`flex h-7 w-7 items-center justify-center rounded-lg ${
+                isElec
+                  ? 'bg-amber-50 text-amber-600'
+                  : 'bg-sky-50 text-sky-600'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+            </span>
+            <span>
+              {label}
+              {reading ? ` · ${reading.periodLabel}` : ''}
+            </span>
           </h3>
           {reading && (
-            <p className="mt-1 text-2xl font-semibold text-charcoal tabular-nums">
+            <p className="mt-1.5 text-2xl font-semibold text-charcoal tabular-nums">
               {format(reading.consumption)}{' '}
               <span className="text-sm font-normal text-muted-foreground">
                 {unit} · cả phòng
@@ -238,7 +250,7 @@ export function ResidentUsageCard({ kind }: { kind: 'electricity' | 'water' }) {
         {rows.length > 0 && (
           <select
             aria-label={`Chọn kỳ ${label}`}
-            className="rounded-sm border border-border bg-white p-2 text-xs text-charcoal"
+            className="rounded-lg border border-border bg-white p-2 text-xs text-charcoal"
             value={reading?.id ?? ''}
             onChange={(e) => setSelectedId(e.target.value)}
           >
@@ -274,7 +286,13 @@ export function ResidentUsageCard({ kind }: { kind: 'electricity' | 'water' }) {
               so với kỳ trước
             </p>
           )}
-          <div className="space-y-2 rounded-sm bg-slate-50 p-3 text-xs">
+          <div
+            className={`space-y-2 rounded-lg border p-3 text-xs ${
+              isElec
+                ? 'border-amber-100 bg-amber-50/40'
+                : 'border-sky-100 bg-sky-50/40'
+            }`}
+          >
             <div className="flex justify-between">
               <span className="text-muted-foreground">Chỉ số cũ / mới</span>
               <strong className="tabular-nums text-charcoal">
@@ -315,10 +333,12 @@ export function ResidentUsageCard({ kind }: { kind: 'electricity' | 'water' }) {
                   </span>
                   <span
                     style={{ height: Math.max(2, (r.consumption / max) * 70) }}
-                    className={`w-full max-w-12 rounded-t-sm ${
+                    className={`w-full max-w-12 rounded-t-md ${
                       r.id === reading.id
-                        ? 'bg-navy'
-                        : kind === 'electricity'
+                        ? isElec
+                          ? 'bg-amber-500'
+                          : 'bg-sky-600'
+                        : isElec
                           ? 'bg-amber-200'
                           : 'bg-sky-200'
                     }`}

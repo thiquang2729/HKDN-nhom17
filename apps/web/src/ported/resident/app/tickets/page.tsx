@@ -43,12 +43,7 @@ import {
   type StatusTone,
 } from '@/features/admin/components/status-indicator';
 import { uploadFileApi } from '@/lib/files-api';
-import {
-  PortalSessionGate,
-  usePortalSession,
-} from '@/ported/resident/components/auth/PortalSessionGate';
-import { ResidentPortalShell } from '@/ported/resident/components/portal/ResidentPortalShell';
-import { ResidentLiveProvider } from '@/ported/resident/components/portal/resident-live-data';
+import { usePortalSession } from '@/ported/resident/components/auth/PortalSessionGate';
 import {
   createResidentTicket,
   fetchResidentTickets,
@@ -211,9 +206,30 @@ function TicketPhotoGrid({
   );
 }
 
+function useIsDesktop(): boolean {
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(min-width: 1024px)').matches
+      : false,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  return isDesktop;
+}
+
 function ResidentTicketsContent() {
   const user = usePortalSession();
   const tenantId = resolveResidentTenantId(user);
+  const isDesktop = useIsDesktop();
+  const sheetSide = isDesktop ? 'right' : 'bottom';
+  const sheetClassName = isDesktop
+    ? 'flex h-dvh w-full max-w-lg flex-col gap-0 p-0 sm:max-w-lg'
+    : 'mx-auto flex max-h-[90dvh] max-w-md flex-col gap-0 rounded-t-2xl p-0';
 
   const [tickets, setTickets] = useState<ResidentTicketItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -479,12 +495,14 @@ function ResidentTicketsContent() {
   }
 
   return (
-    <div className="mx-auto max-w-lg space-y-3 pb-4">
+    <div className="mx-auto max-w-3xl space-y-3 pb-4">
       {/* Thanh đầu trang mobile gọn gàng */}
       <Card className="gap-3 rounded-xl border px-4 py-3.5 shadow-xs">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Wrench className="h-4 w-4 text-primary" />
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-50 text-amber-700">
+              <Wrench className="h-4 w-4" />
+            </span>
             <h2 className="text-sm font-semibold text-foreground">
               Báo cáo sự cố
             </h2>
@@ -775,14 +793,13 @@ function ResidentTicketsContent() {
           }
         }}
       >
-        <SheetContent
-          side="bottom"
-          className="mx-auto flex max-h-[92dvh] max-w-md flex-col gap-0 rounded-t-2xl p-0"
-        >
-          <div className="flex justify-center pt-2.5 pb-1">
-            <span className="h-1 w-10 rounded-full bg-border" />
-          </div>
-          <SheetHeader className="px-5 pt-2 pb-3 text-left">
+        <SheetContent side={sheetSide} className={sheetClassName}>
+          {!isDesktop && (
+            <div className="flex justify-center pt-2.5 pb-1">
+              <span className="h-1 w-10 rounded-full bg-border" />
+            </div>
+          )}
+          <SheetHeader className="px-5 pt-4 pb-3 text-left lg:pt-5">
             <SheetTitle className="text-base">Báo cáo sự cố mới</SheetTitle>
             <SheetDescription className="text-xs">
               Gửi mô tả và ảnh hiện trạng để ban quản lý tiếp nhận xử lý.
@@ -977,15 +994,14 @@ function ResidentTicketsContent() {
           if (!open && !acceptBusy) setSelectedId(null);
         }}
       >
-        <SheetContent
-          side="bottom"
-          className="mx-auto flex max-h-[90dvh] max-w-md flex-col gap-0 rounded-t-2xl p-0"
-        >
-          <div className="flex justify-center pt-2.5 pb-1">
-            <span className="h-1 w-10 rounded-full bg-border" />
-          </div>
+        <SheetContent side={sheetSide} className={sheetClassName}>
+          {!isDesktop && (
+            <div className="flex justify-center pt-2.5 pb-1">
+              <span className="h-1 w-10 rounded-full bg-border" />
+            </div>
+          )}
 
-          <SheetHeader className="gap-2 px-5 pt-2 pb-3 text-left">
+          <SheetHeader className="gap-2 px-5 pt-4 pb-3 text-left lg:pt-5">
             <div className="flex flex-wrap items-center gap-1.5 pr-6">
               {selectedTicket && (
                 <StatusIndicator
@@ -1225,13 +1241,5 @@ function ResidentTicketsContent() {
 }
 
 export default function ResidentTicketsPage() {
-  return (
-    <PortalSessionGate>
-      <ResidentLiveProvider>
-        <ResidentPortalShell>
-          <ResidentTicketsContent />
-        </ResidentPortalShell>
-      </ResidentLiveProvider>
-    </PortalSessionGate>
-  );
+  return <ResidentTicketsContent />;
 }

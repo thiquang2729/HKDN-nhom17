@@ -5,6 +5,9 @@ export type ResidentDashboard = {
   residentStatus: string;
   hasCurrentContract: boolean;
   facilityName?: string;
+  facilityAddress?: string;
+  billingCloseDay?: number;
+  dueDays?: number;
   roomCode?: string;
   floorName?: string;
   roomType?: string;
@@ -17,6 +20,7 @@ export type ResidentDashboard = {
   endsOn?: string;
   rentAmountVnd?: string;
   requiredDepositVnd?: string;
+  depositPaidVnd?: string | null;
   contractStatus?: string;
   invoiceNumber?: string | null;
   invoiceOutstandingVnd?: string | null;

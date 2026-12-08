@@ -28,12 +28,9 @@ import {
   EvidencePreviewDialog,
   type PreviewEvidenceItem,
 } from '@/features/admin/components/evidence-preview-dialog';
-import { PortalSessionGate } from '@/ported/resident/components/auth/PortalSessionGate';
-import { ResidentPortalShell } from '@/ported/resident/components/portal/ResidentPortalShell';
 import {
   isImageAttachment,
   noticeImportanceLabel,
-  ResidentLiveProvider,
   useResidentLive,
   type ResidentNotice,
   type ResidentNoticeAttachment,
@@ -494,12 +491,14 @@ function ResidentNoticesFeed() {
   }
 
   return (
-    <div className="mx-auto max-w-lg space-y-3 pb-4">
+    <div className="mx-auto max-w-2xl space-y-3 pb-4">
       {/* Thanh điều khiển gọn trên đầu bảng tin mobile */}
       <Card className="gap-3 rounded-xl border px-4 py-3.5 shadow-xs">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Megaphone className="h-4 w-4 text-primary" />
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-50 text-sky-700">
+              <Megaphone className="h-4 w-4" />
+            </span>
             <h2 className="text-sm font-semibold text-foreground">
               Bảng tin nhà trọ
             </h2>
@@ -671,13 +670,5 @@ function ResidentNoticesFeed() {
 }
 
 export default function ResidentNoticesPage() {
-  return (
-    <PortalSessionGate>
-      <ResidentLiveProvider>
-        <ResidentPortalShell>
-          <ResidentNoticesFeed />
-        </ResidentPortalShell>
-      </ResidentLiveProvider>
-    </PortalSessionGate>
-  );
+  return <ResidentNoticesFeed />;
 }

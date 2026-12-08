@@ -12,6 +12,11 @@ const Entry = lazy(() => import('./web/app/truy-cap/page'));
 const Logout = lazy(() => import('./web/app/dang-xuat/page'));
 const Rooms = lazy(() => import('./admin/app/(admin)/rooms/page'));
 const Residents = lazy(() => import('./admin/app/(admin)/residents/page'));
+const ResidentLayout = lazy(() =>
+  import('./resident/components/portal/ResidentLayout').then((m) => ({
+    default: m.ResidentLayout,
+  })),
+);
 const ResidentHome = lazy(() => import('./resident/app/page'));
 const ResidentNotices = lazy(() => import('./resident/app/notices/page'));
 const ResidentTickets = lazy(() => import('./resident/app/tickets/page'));
@@ -88,38 +93,12 @@ export function PortalRoutes() {
         <Route path="/truy-cap" element={<Entry />} />
         <Route path="/dang-xuat" element={<Logout />} />
 
-        <Route
-          path="/resident"
-          element={
-            <div className="ported-portal">
-              <ResidentHome />
-            </div>
-          }
-        />
-        <Route
-          path="/resident/notices"
-          element={
-            <div className="ported-portal">
-              <ResidentNotices />
-            </div>
-          }
-        />
-        <Route
-          path="/resident/tickets"
-          element={
-            <div className="ported-portal">
-              <ResidentTickets />
-            </div>
-          }
-        />
-        <Route
-          path="/resident/account"
-          element={
-            <div className="ported-portal">
-              <ResidentAccount />
-            </div>
-          }
-        />
+        <Route path="/resident" element={<ResidentLayout />}>
+          <Route index element={<ResidentHome />} />
+          <Route path="notices" element={<ResidentNotices />} />
+          <Route path="tickets" element={<ResidentTickets />} />
+          <Route path="account" element={<ResidentAccount />} />
+        </Route>
 
         <Route path="/admin" element={<LegacyLayout />}>
           <Route index element={<Navigate to="/admin/rooms" replace />} />

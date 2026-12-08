@@ -16,15 +16,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { StatusIndicator } from '@/features/admin/components/status-indicator';
-import {
-  PortalSessionGate,
-  usePortalSession,
-} from '@/ported/resident/components/auth/PortalSessionGate';
-import { ResidentPortalShell } from '@/ported/resident/components/portal/ResidentPortalShell';
-import {
-  ResidentLiveProvider,
-  ResidentUsageCard,
-} from '@/ported/resident/components/portal/resident-live-data';
+import { usePortalSession } from '@/ported/resident/components/auth/PortalSessionGate';
+import { ResidentUsageCard } from '@/ported/resident/components/portal/resident-live-data';
 import { ResidentInvoiceCard } from '@/ported/resident/components/portal/resident-invoice-card';
 import {
   fetchResidentDashboard,
@@ -164,10 +157,28 @@ function ResidentDebtCard({ tenantId }: { tenantId: string }) {
   }
 
   return (
-    <section className="space-y-3 rounded-sm border border-border bg-white p-4 shadow-sm">
+    <section
+      className={`space-y-3 rounded-xl border p-4 shadow-xs ${
+        debts && debts.summary.overdueCount > 0
+          ? 'border-rose-200 bg-rose-50/40'
+          : debts && debts.summary.totalOutstandingVnd > 0
+            ? 'border-amber-200 bg-amber-50/40'
+            : 'border-border bg-white'
+      }`}
+    >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <AlertCircle className="h-4 w-4 text-navy" />
+          <span
+            className={`flex h-7 w-7 items-center justify-center rounded-lg ${
+              debts && debts.summary.overdueCount > 0
+                ? 'bg-rose-100 text-rose-700'
+                : debts && debts.summary.totalOutstandingVnd > 0
+                  ? 'bg-amber-100 text-amber-700'
+                  : 'bg-emerald-50 text-emerald-700'
+            }`}
+          >
+            <AlertCircle className="h-4 w-4" />
+          </span>
           <h3 className="text-sm font-semibold text-charcoal">
             Công nợ hiện tại
           </h3>
@@ -186,18 +197,24 @@ function ResidentDebtCard({ tenantId }: { tenantId: string }) {
           {error}
         </p>
       ) : !debts || debts.summary.totalOutstandingVnd <= 0 ? (
-        <div className="flex items-center gap-2 rounded-md bg-emerald-50/70 px-3 py-2.5 text-xs text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
+        <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/80 px-3 py-2.5 text-xs font-medium text-emerald-800">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
           <span>Bạn không có khoản công nợ tồn đọng.</span>
         </div>
       ) : (
         <>
-          <div className="flex items-baseline justify-between gap-2 rounded-md bg-slate-50 px-3 py-2.5">
+          <div className="flex items-baseline justify-between gap-2 rounded-lg border border-white/80 bg-white/90 px-3 py-2.5">
             <div>
               <p className="text-xs text-muted-foreground">
                 Tổng dư nợ ({debts.summary.unpaidCount} hóa đơn)
               </p>
-              <p className="mt-0.5 text-xl font-semibold tabular-nums text-charcoal">
+              <p
+                className={`mt-0.5 text-xl font-semibold tabular-nums ${
+                  debts.summary.overdueCount > 0
+                    ? 'text-rose-700'
+                    : 'text-amber-800'
+                }`}
+              >
                 {formatMoney(String(debts.summary.totalOutstandingVnd))}
               </p>
             </div>
@@ -308,90 +325,104 @@ function ResidentDashboard() {
       : 'Đang thuê';
 
   return (
-    <div className="mx-auto max-w-lg space-y-4 pb-3">
-      <section className="rounded-sm border border-border bg-white p-4 shadow-sm">
+    <div className="mx-auto max-w-lg space-y-4 pb-3 lg:grid lg:max-w-none lg:grid-cols-12 lg:items-start lg:gap-6 lg:space-y-0">
+      <div className="space-y-4 lg:col-span-5">
+      <section className="overflow-hidden rounded-xl border border-border bg-white shadow-xs">
         {residentLoading ? (
-          <div className="space-y-3">
+          <div className="space-y-3 p-4">
             <Skeleton className="h-5 w-2/3" />
             <Skeleton className="h-8 w-1/3" />
             <Skeleton className="h-4 w-full" />
           </div>
         ) : (
           <>
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-sm bg-blue-50 text-navy">
-                  <Home className="h-5 w-5" />
-                </span>
-                <div>
-                  <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                    Căn hộ của bạn
-                  </p>
-                  <h3 className="mt-0.5 text-2xl font-semibold text-navy">
-                    {residentData?.roomCode ?? 'Chưa được xếp phòng'}
-                  </h3>
+            <div className="bg-gradient-to-br from-primary to-[#244f6e] p-4 text-white">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/15 text-white ring-1 ring-white/25">
+                    <Home className="h-5 w-5" />
+                  </span>
+                  <div>
+                    <p className="text-[11px] font-medium uppercase tracking-wide text-sky-200">
+                      Căn hộ của bạn
+                    </p>
+                    <h3 className="mt-0.5 text-2xl font-semibold text-white">
+                      {residentData?.roomCode ?? 'Chưa được xếp phòng'}
+                    </h3>
+                  </div>
                 </div>
+                <span className="rounded-full bg-white/95 px-2.5 py-1 shadow-2xs">
+                  <StatusIndicator
+                    label={roomStatus}
+                    tone={
+                      roomStatus === 'Đang thuê'
+                        ? 'occupied'
+                        : roomStatus === 'Sắp thuê'
+                          ? 'reserved'
+                          : 'neutral'
+                    }
+                  />
+                </span>
               </div>
-              <StatusIndicator
-                label={roomStatus}
-                tone={
-                  roomStatus === 'Đang thuê'
-                    ? 'occupied'
-                    : roomStatus === 'Sắp thuê'
-                      ? 'reserved'
-                      : 'neutral'
-                }
-              />
-            </div>
-            {residentData?.hasCurrentContract ? (
-              <>
-                <div className="mt-3 flex items-center gap-1.5 border-t border-border pt-3 text-xs text-muted-foreground">
+              {residentData?.hasCurrentContract && (
+                <div className="mt-3 flex items-center gap-1.5 border-t border-white/15 pt-2.5 text-xs text-sky-100">
                   <MapPin className="h-3.5 w-3.5 shrink-0" />
                   {residentData.facilityName} · {residentData.floorName}
                 </div>
-                <div className="mt-3 grid grid-cols-2 gap-2 border-t border-border pt-3 text-xs">
-                  <div>
-                    <span className="text-muted-foreground">Sức chứa</span>
-                    <p className="mt-1 font-medium tabular-nums text-charcoal">
-                      {residentData.occupantCount ?? 1}/
-                      {residentData.capacity ?? 1} người
-                    </p>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground">Loại phòng</span>
-                    <p className="mt-1 font-medium text-charcoal">
-                      {residentData.roomType ?? 'Phòng thuê'}
-                    </p>
-                  </div>
-                  {residentData.areaSqm && (
-                    <div>
-                      <span className="text-muted-foreground">Diện tích</span>
-                      <p className="mt-1 font-medium tabular-nums text-charcoal">
-                        {residentData.areaSqm} m²
+              )}
+            </div>
+            <div className="p-4">
+              {residentData?.hasCurrentContract ? (
+                <>
+                  <div className="grid grid-cols-2 gap-3 text-xs">
+                    <div className="rounded-lg bg-slate-50 px-3 py-2">
+                      <span className="text-muted-foreground">Sức chứa</span>
+                      <p className="mt-0.5 font-semibold tabular-nums text-charcoal">
+                        {residentData.occupantCount ?? 1}/
+                        {residentData.capacity ?? 1} người
                       </p>
                     </div>
+                    <div className="rounded-lg bg-slate-50 px-3 py-2">
+                      <span className="text-muted-foreground">Loại phòng</span>
+                      <p className="mt-0.5 font-semibold text-charcoal">
+                        {residentData.roomType ?? 'Phòng thuê'}
+                      </p>
+                    </div>
+                    {residentData.areaSqm && (
+                      <div className="rounded-lg bg-slate-50 px-3 py-2">
+                        <span className="text-muted-foreground">Diện tích</span>
+                        <p className="mt-0.5 font-semibold tabular-nums text-charcoal">
+                          {residentData.areaSqm} m²
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                  {!!residentData.tenantNames?.length && (
+                    <p className="mt-3 text-xs text-muted-foreground">
+                      Cư dân trong phòng:{' '}
+                      <strong className="font-medium text-charcoal">
+                        {residentData.tenantNames.join(', ')}
+                      </strong>
+                    </p>
                   )}
-                </div>
-                {!!residentData.tenantNames?.length && (
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    Cư dân trong phòng: {residentData.tenantNames.join(', ')}
-                  </p>
-                )}
-              </>
-            ) : (
-              <p className="mt-3 border-t border-border pt-3 text-xs leading-5 text-muted-foreground">
-                {residentError ||
-                  'Thông tin phòng sẽ hiển thị sau khi Admin tạo hợp đồng cho bạn.'}
-              </p>
-            )}
+                </>
+              ) : (
+                <p className="text-xs leading-5 text-muted-foreground">
+                  {residentError ||
+                    'Thông tin phòng sẽ hiển thị sau khi Admin tạo hợp đồng cho bạn.'}
+                </p>
+              )}
+            </div>
           </>
         )}
       </section>
 
-      <section className="rounded-sm border border-border bg-white p-4 shadow-sm">
+      <section className="rounded-xl border border-border bg-white p-4 shadow-xs">
         <div className="mb-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <FileText className="h-4 w-4 text-navy" />
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-50 text-sky-700">
+              <FileText className="h-4 w-4" />
+            </span>
             <h3 className="text-sm font-semibold text-charcoal">
               Thông tin hợp đồng thuê
             </h3>
@@ -430,13 +461,37 @@ function ResidentDashboard() {
                   'Giá thuê đủ tháng theo hợp đồng',
                   formatMoney(residentData.rentAmountVnd),
                 ],
-                ['Tiền cọc phòng', formatMoney(residentData.requiredDepositVnd)],
+                ['Tiền cọc quy định', formatMoney(residentData.requiredDepositVnd)],
+                ...(residentData.depositPaidVnd
+                  ? [
+                      [
+                        'Tiền cọc đã đóng',
+                        formatMoney(residentData.depositPaidVnd),
+                      ] as [string, string],
+                    ]
+                  : []),
+                ...(residentData.billingCloseDay
+                  ? [
+                      [
+                        'Chu kỳ chốt & hạn đóng',
+                        `Chốt ngày ${residentData.billingCloseDay} · Hạn ${residentData.dueDays ?? 5} ngày`,
+                      ] as [string, string],
+                    ]
+                  : []),
+                ...(residentData.facilityAddress
+                  ? [
+                      ['Địa chỉ cơ sở', residentData.facilityAddress] as [
+                        string,
+                        string,
+                      ],
+                    ]
+                  : []),
               ].map(([label, value]) => (
                 <div
                   key={label}
                   className="flex items-center justify-between gap-3 py-2.5 text-xs"
                 >
-                  <dt className="text-muted-foreground">{label}</dt>
+                  <dt className="shrink-0 text-muted-foreground">{label}</dt>
                   <dd className="text-right font-medium tabular-nums text-charcoal">
                     {value}
                   </dd>
@@ -452,21 +507,19 @@ function ResidentDashboard() {
       </section>
 
       <ResidentDebtCard tenantId={tenantId} />
-      <ResidentInvoiceCard user={user} />
-      <ResidentUsageCard kind="electricity" />
-      <ResidentUsageCard kind="water" />
+      </div>
+
+      <div className="space-y-4 lg:col-span-7">
+        <ResidentInvoiceCard user={user} />
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <ResidentUsageCard kind="electricity" />
+          <ResidentUsageCard kind="water" />
+        </div>
+      </div>
     </div>
   );
 }
 
 export default function ResidentHomePage() {
-  return (
-    <PortalSessionGate>
-      <ResidentLiveProvider>
-        <ResidentPortalShell>
-          <ResidentDashboard />
-        </ResidentPortalShell>
-      </ResidentLiveProvider>
-    </PortalSessionGate>
-  );
+  return <ResidentDashboard />;
 }

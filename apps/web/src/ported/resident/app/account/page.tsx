@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Building2,
   Camera,
   Eye,
   EyeOff,
@@ -22,9 +23,11 @@ import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { uploadFileApi } from '@/lib/files-api';
 import Link from '@/ported/compat/link';
-import { PortalSessionGate } from '@/ported/resident/components/auth/PortalSessionGate';
-import { ResidentPortalShell } from '@/ported/resident/components/portal/ResidentPortalShell';
-import { ResidentLiveProvider } from '@/ported/resident/components/portal/resident-live-data';
+import { usePortalSession } from '@/ported/resident/components/auth/PortalSessionGate';
+import {
+  fetchResidentDashboard,
+  type ResidentDashboard,
+} from '@/ported/resident/lib/resident-dashboard';
 import {
   api,
   loadSession,
@@ -143,8 +146,10 @@ function PasswordInput({
 }
 
 function ResidentAccountContent() {
+  const portalUser = usePortalSession();
   const fileInput = useRef<HTMLInputElement>(null);
   const [user, setUser] = useState<SessionUser | null>(null);
+  const [residency, setResidency] = useState<ResidentDashboard | null>(null);
   const [displayName, setDisplayName] = useState('');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [pendingAvatar, setPendingAvatar] = useState<{
@@ -163,6 +168,7 @@ function ResidentAccountContent() {
 
   useEffect(() => {
     let alive = true;
+    const controller = new AbortController();
     void loadSession()
       .then((result) => {
         if (!alive) return;
@@ -176,10 +182,18 @@ function ResidentAccountContent() {
       .finally(() => {
         if (alive) setLoading(false);
       });
+    void fetchResidentDashboard(portalUser, controller.signal)
+      .then((data) => {
+        if (alive && !controller.signal.aborted) setResidency(data);
+      })
+      .catch(() => {
+        // optional residency info
+      });
     return () => {
       alive = false;
+      controller.abort();
     };
-  }, []);
+  }, [portalUser]);
 
   async function pickAvatar(file?: File) {
     if (!file || saving) return;
@@ -315,12 +329,13 @@ function ResidentAccountContent() {
     : ['Cư dân'];
 
   return (
-    <div className="mx-auto max-w-lg space-y-3 pb-4">
+    <div className="mx-auto max-w-lg space-y-4 pb-4 lg:grid lg:max-w-4xl lg:grid-cols-12 lg:items-start lg:gap-6 lg:space-y-0">
+      <div className="space-y-4 lg:col-span-6">
       {/* Thẻ hồ sơ & ảnh đại diện */}
       <Card className="gap-4 rounded-xl border p-4 shadow-xs">
         <div className="flex items-center gap-3.5">
           <div className="relative h-16 w-16 shrink-0">
-            <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-primary text-lg font-semibold text-primary-foreground">
+            <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-primary text-lg font-semibold text-primary-foreground shadow-xs">
               {pendingAvatar?.previewUrl ?? avatarUrl ? (
                 <img
                   src={pendingAvatar?.previewUrl ?? avatarUrl ?? ''}
@@ -459,6 +474,54 @@ function ResidentAccountContent() {
         </dl>
       </Card>
 
+      {/* Hồ sơ cư trú (chỉ xem theo phân quyền R01) */}
+      {residency && (
+        <Card className="gap-3 rounded-xl border p-4 shadow-xs">
+          <div className="flex items-center gap-2">
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-50 text-sky-700">
+              <Building2 className="h-4 w-4" />
+            </span>
+            <h2 className="text-sm font-semibold text-foreground">
+              Hồ sơ cư trú
+            </h2>
+          </div>
+          <dl className="divide-y divide-border text-xs">
+            <div className="flex justify-between gap-3 py-2">
+              <dt className="text-muted-foreground">Trạng thái cư trú</dt>
+              <dd className="font-medium text-foreground">
+                {residency.residentStatus === 'active'
+                  ? 'Đang cư trú'
+                  : residency.residentStatus}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-3 py-2">
+              <dt className="text-muted-foreground">Cơ sở</dt>
+              <dd className="text-right font-medium text-foreground">
+                {residency.facilityName ?? '—'}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-3 py-2">
+              <dt className="text-muted-foreground">Phòng đang thuê</dt>
+              <dd className="font-medium text-foreground">
+                {residency.roomCode
+                  ? `Phòng ${residency.roomCode} · ${residency.floorName ?? ''}`
+                  : 'Chưa xếp phòng'}
+              </dd>
+            </div>
+            {residency.contractNumber && (
+              <div className="flex justify-between gap-3 py-2">
+                <dt className="text-muted-foreground">Hợp đồng hiện hành</dt>
+                <dd className="font-medium tabular-nums text-foreground">
+                  {residency.contractNumber}
+                </dd>
+              </div>
+            )}
+          </dl>
+        </Card>
+      )}
+      </div>
+
+      <div className="space-y-4 lg:col-span-6">
       {/* Đổi mật khẩu */}
       <Card className="gap-3.5 rounded-xl border p-4 shadow-xs">
         <div className="flex items-center gap-2">
@@ -532,18 +595,11 @@ function ResidentAccountContent() {
         <LogOut className="h-4 w-4" />
         Đăng xuất
       </Link>
+      </div>
     </div>
   );
 }
 
 export default function ResidentAccountPage() {
-  return (
-    <PortalSessionGate>
-      <ResidentLiveProvider>
-        <ResidentPortalShell>
-          <ResidentAccountContent />
-        </ResidentPortalShell>
-      </ResidentLiveProvider>
-    </PortalSessionGate>
-  );
+  return <ResidentAccountContent />;
 }

@@ -496,115 +496,143 @@ export function ResidentPortalShell({
   ];
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-md flex-col border-x border-border bg-white shadow-sm">
-      <header className="sticky top-0 z-40 flex h-14 shrink-0 items-center justify-between border-b border-border bg-white/95 px-4 backdrop-blur-md">
-        <Link
-          href={profileUrl}
-          className="flex min-w-0 flex-col justify-center rounded-sm pr-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-navy"
-          aria-label="Mở hồ sơ cá nhân"
-        >
-          <h1 className="truncate text-sm font-semibold tracking-tight text-navy">
-            {pageTitle}
-          </h1>
-          <span className="truncate text-[11px] font-medium text-muted-foreground">
-            HKDN
-          </span>
-        </Link>
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            className="relative flex h-9 w-9 items-center justify-center rounded-sm text-muted-foreground hover:bg-slate-50 hover:text-navy"
-            aria-label={`Thông báo, ${unreadCount} chưa đọc`}
-            aria-expanded={noticesOpen}
-            onClick={() => setNoticesOpen((v) => !v)}
-          >
-            <Bell className="h-4 w-4" />
-            {unreadCount > 0 && (
-              <span className="absolute top-0 right-0 min-w-4 rounded-full bg-red-600 px-1 text-[9px] text-white">
-                {unreadCount}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              window.dispatchEvent(new Event('hkdn:open-room-chat'))
-            }
-            aria-label={`Chat với chủ nhà, ${chatUnread} tin chưa đọc`}
-            title="Chat với chủ nhà"
-            className="relative flex h-9 w-9 items-center justify-center rounded-sm text-muted-foreground hover:bg-slate-50 hover:text-navy"
-          >
-            <MessageCircle className="h-4 w-4" />
-            {chatUnread > 0 && (
-              <span className="absolute top-0 right-0 min-w-4 rounded-full bg-red-600 px-1 text-[9px] text-white">
-                {chatUnread}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setHistoryOpen(true)}
-            aria-label="Lịch sử thanh toán"
-            title="Lịch sử thanh toán"
-            aria-expanded={historyOpen}
-            className="flex h-9 w-9 items-center justify-center rounded-sm text-muted-foreground hover:bg-slate-50 hover:text-navy focus-visible:outline focus-visible:outline-2 focus-visible:outline-navy"
-          >
-            <History className="h-4 w-4" />
-          </button>
+    <div className="mx-auto flex min-h-screen w-full max-w-md flex-col border-x border-border bg-slate-50 shadow-sm lg:max-w-none lg:border-x-0 lg:shadow-none">
+      <header className="sticky top-0 z-40 shrink-0 bg-primary text-primary-foreground shadow-sm">
+        <div className="mx-auto flex h-14 w-full max-w-5xl items-center justify-between gap-4 px-4 lg:h-16 lg:px-6">
           <Link
-            href={profileUrl}
-            aria-label="Mở hồ sơ cá nhân"
-            className="rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-navy"
+            href="/resident"
+            className="flex min-w-0 flex-col justify-center rounded-sm pr-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+            aria-label="Về trang chủ cư dân"
           >
-            {user.avatarUrl ? (
-              <img
-                src={user.avatarUrl}
-                alt=""
-                className="h-7 w-7 rounded-full object-cover"
-              />
-            ) : (
-              <div
-                className="flex h-7 w-7 items-center justify-center rounded-full bg-navy text-white"
-                title="Tài khoản cá nhân"
-              >
-                <User className="h-4 w-4" />
-              </div>
-            )}
+            <h1 className="truncate text-sm font-semibold tracking-tight text-white lg:text-base">
+              <span className="lg:hidden">{pageTitle}</span>
+              <span className="hidden lg:inline">HKDN Resident</span>
+            </h1>
+            <span className="truncate text-[11px] font-medium text-sky-200">
+              Cổng cư dân HKDN
+            </span>
           </Link>
+
+          {/* Thanh điều hướng ngang cho Desktop (>= lg) */}
+          <nav
+            aria-label="Điều hướng cư dân desktop"
+            className="hidden items-center gap-1 lg:flex"
+          >
+            {navItems.map(({ href, label, icon: Icon, active, badge }) => (
+              <Link
+                key={label}
+                href={href}
+                className={`relative inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
+                  active
+                    ? 'bg-white/15 text-white'
+                    : 'text-white/80 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                <span>{label}</span>
+                {badge > 0 && (
+                  <span className="min-w-5 rounded-full bg-rose-500 px-1.5 text-center text-[10px] font-semibold leading-5 text-white">
+                    {badge > 99 ? '99+' : badge}
+                  </span>
+                )}
+              </Link>
+            ))}
+          </nav>
+
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              className="relative flex h-9 w-9 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/15 hover:text-white"
+              aria-label={`Thông báo, ${unreadCount} chưa đọc`}
+              aria-expanded={noticesOpen}
+              onClick={() => setNoticesOpen((v) => !v)}
+            >
+              <Bell className="h-4 w-4" />
+              {unreadCount > 0 && (
+                <span className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-rose-500 px-1 text-[9px] font-semibold text-white ring-2 ring-primary">
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                window.dispatchEvent(new Event('hkdn:open-room-chat'))
+              }
+              aria-label={`Chat với chủ nhà, ${chatUnread} tin chưa đọc`}
+              title="Chat với chủ nhà"
+              className="relative flex h-9 w-9 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/15 hover:text-white"
+            >
+              <MessageCircle className="h-4 w-4" />
+              {chatUnread > 0 && (
+                <span className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-rose-500 px-1 text-[9px] font-semibold text-white ring-2 ring-primary">
+                  {chatUnread}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistoryOpen(true)}
+              aria-label="Lịch sử thanh toán"
+              title="Lịch sử thanh toán"
+              aria-expanded={historyOpen}
+              className="flex h-9 w-9 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+            >
+              <History className="h-4 w-4" />
+            </button>
+            <Link
+              href={profileUrl}
+              aria-label="Mở hồ sơ cá nhân"
+              className="ml-0.5 flex items-center gap-2 rounded-full pr-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white lg:rounded-lg lg:px-2 lg:py-1 lg:hover:bg-white/10"
+            >
+              {user.avatarUrl ? (
+                <img
+                  src={user.avatarUrl}
+                  alt=""
+                  className="h-7 w-7 rounded-full object-cover ring-2 ring-white/40"
+                />
+              ) : (
+                <div
+                  className="flex h-7 w-7 items-center justify-center rounded-full bg-white/20 text-white ring-1 ring-white/30"
+                  title="Tài khoản cá nhân"
+                >
+                  <User className="h-4 w-4" />
+                </div>
+              )}
+              <span className="hidden max-w-32 truncate text-xs font-medium text-white lg:inline">
+                {user.displayName}
+              </span>
+            </Link>
+          </div>
         </div>
       </header>
-      <main className="flex-1 overflow-auto bg-paper p-4">
-        <div className="mb-4 border-b border-border pb-3 text-xs">
-          <span className="break-words font-medium text-charcoal">
-            Xin chào, {user.displayName}
-          </span>
-        </div>
+      <main className="mx-auto w-full max-w-5xl flex-1 overflow-auto bg-slate-50/90 p-4 lg:px-6 lg:py-6">
         {children}
       </main>
       <nav
         aria-label="Điều hướng cư dân"
-        className="sticky bottom-0 z-40 grid shrink-0 grid-cols-4 border-t border-border bg-white py-1.5 text-center text-[11px] shadow-[0_-1px_6px_rgba(0,0,0,0.03)]"
+        className="sticky bottom-0 z-40 grid shrink-0 grid-cols-4 border-t border-border bg-white/95 px-2 py-1.5 text-center text-[11px] backdrop-blur-md shadow-[0_-2px_10px_rgba(24,54,76,0.06)] lg:hidden"
       >
         {navItems.map(({ href, label, icon: Icon, active, badge }) => (
           <Link
             key={label}
             href={href}
-            className={`relative flex flex-col items-center justify-center py-1 transition-colors ${
+            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 transition-colors ${
               active
-                ? 'font-semibold text-navy'
-                : 'text-muted-foreground hover:text-charcoal'
+                ? 'bg-primary/10 font-semibold text-primary'
+                : 'text-muted-foreground hover:bg-slate-100 hover:text-foreground'
             }`}
           >
             <span className="relative">
               <Icon
-                className={`mb-0.5 h-4 w-4 ${
+                className={`h-4 w-4 ${
                   active
-                    ? 'stroke-[2.2] text-navy'
+                    ? 'stroke-[2.2] text-primary'
                     : 'text-muted-foreground'
                 }`}
               />
               {badge > 0 && (
-                <span className="absolute -top-1.5 -right-2.5 min-w-4 rounded-full bg-red-600 px-1 text-[9px] font-semibold leading-4 text-white">
+                <span className="absolute -top-1.5 -right-2.5 min-w-4 rounded-full bg-rose-500 px-1 text-[9px] font-semibold leading-4 text-white">
                   {badge > 99 ? '99+' : badge}
                 </span>
               )}
