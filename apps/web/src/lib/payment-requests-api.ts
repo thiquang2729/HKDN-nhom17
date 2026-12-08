@@ -14,6 +14,104 @@ export const loadResidentRequests=(tenantId:string)=>paymentApi<PaymentRequest[]
 export const loadBank=(tenantId:string)=>paymentApi<BankDetails>(tenantId,'/me/payment-instructions');
 export function paymentMoney(v:number){return new Intl.NumberFormat('vi-VN').format(v)+' đ';}
 
+export type ApiPayStatus = {
+  enabled: boolean;
+  maxAmountVnd: number;
+};
+
+export type ApiPayPaymentSession = {
+  reused?: boolean;
+  id: string;
+  invoiceId: string;
+  amountVnd: number;
+  status: 'awaiting_bank' | 'completed' | 'expired' | string;
+  paymentCode: string | null;
+  providerPublicId: string | null;
+  payUrl: string | null;
+  qrUrl: string | null;
+  bankCode: string | null;
+  accountNumber: string | null;
+  transferContent: string | null;
+  expiresAt: string | null;
+  decisionNote?: string | null;
+  decidedAt?: string | null;
+  createdAt: string;
+};
+
+export type ApiPayInvoiceStatusResponse = {
+  invoice: {
+    id: string;
+    invoiceNumber: string;
+    status: string;
+    paidVnd: number;
+    outstandingVnd: number;
+  };
+  paymentRequest: ApiPayPaymentSession | null;
+};
+
+export type ApiPayWebhookStatus =
+  | 'matched'
+  | 'unmatched'
+  | 'duplicate'
+  | 'ignored_sandbox'
+  | 'ignored_event'
+  | 'invoice_void';
+
+export type ApiPayWebhookItem = {
+  id: string;
+  provider: string;
+  eventType: string;
+  transactionId: string;
+  referenceCode: string | null;
+  amountVnd: number;
+  transferContent: string | null;
+  matchedPaymentCode: string | null;
+  status: ApiPayWebhookStatus | string;
+  note: string | null;
+  invoiceId: string | null;
+  invoiceNumber: string | null;
+  roomCode: string | null;
+  paymentId: string | null;
+  receivedAt: string;
+  processedAt: string | null;
+};
+
+export type ApiPayWebhooksResponse = {
+  configured: boolean;
+  webhookConfigured: boolean;
+  items: ApiPayWebhookItem[];
+};
+
+export const loadApiPayStatus = (tenantId: string) =>
+  paymentApi<ApiPayStatus>(tenantId, '/me/resident/apipay-status');
+
+export const createApiPayPayment = (
+  tenantId: string,
+  invoiceId: string,
+  amountVnd: number,
+  forceNew = false,
+) =>
+  paymentApi<ApiPayPaymentSession>(
+    tenantId,
+    `/me/resident/invoices/${invoiceId}/apipay-payment`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ amountVnd, forceNew }),
+    },
+  );
+
+export const loadApiPayInvoiceStatus = (tenantId: string, invoiceId: string) =>
+  paymentApi<ApiPayInvoiceStatusResponse>(
+    tenantId,
+    `/me/resident/invoices/${invoiceId}/apipay-payment`,
+  );
+
+export const loadAdminApiPayWebhooks = (tenantId: string, status = 'all') =>
+  paymentApi<ApiPayWebhooksResponse>(
+    tenantId,
+    `/me/apipay-webhooks${status && status !== 'all' ? `?status=${encodeURIComponent(status)}` : ''}`,
+  );
+
 export type SandboxPayment={channel:'bank_test'|'zalopay_test'|'zalopay_sandbox'|'vnpay_test';id:string;invoiceId:string;amountVnd:number;status:'sandbox_pending'|'sandbox_paid'|'sandbox_failed';orderUrl?:string|null;createdAt:string};
 export type SandboxReview=SandboxPayment&{invoiceNumber:string;roomCode:string};
 export const loadSandbox=(tenantId:string)=>paymentApi<{enabled:boolean;localTestEnabled:boolean;rows:SandboxPayment[]}>(tenantId,'/me/resident/sandbox-payments');

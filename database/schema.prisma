@@ -402,10 +402,42 @@ model PaymentRequest {
   decidedById String? @db.Char(36)
   decidedAt DateTime?
   paymentId String? @unique @db.Char(36)
+  providerPublicId String? @unique @db.VarChar(80)
+  paymentCode String? @unique @db.VarChar(40)
+  payUrl String? @db.VarChar(500)
+  qrUrl String? @db.VarChar(500)
+  bankCode String? @db.VarChar(32)
+  accountNumber String? @db.VarChar(40)
+  transferContent String? @db.VarChar(140)
+  expiresAt DateTime?
   createdAt DateTime @default(now())
   invoice Invoice @relation(fields:[invoiceId,tenantId],references:[id,tenantId])
   @@index([tenantId,status,createdAt])
   @@index([invoiceId,status])
+  @@index([tenantId,channel,status,createdAt])
+}
+
+model BankWebhookEvent {
+  id String @id @default(uuid()) @db.Char(36)
+  provider String @default("apipay") @db.VarChar(24)
+  eventType String @db.VarChar(64)
+  transactionId String @db.VarChar(120)
+  referenceCode String? @db.VarChar(120)
+  amountVnd Decimal @db.Decimal(18,0)
+  transferContent String? @db.VarChar(500)
+  matchedPaymentCode String? @db.VarChar(40)
+  status String @db.VarChar(32)
+  note String? @db.VarChar(500)
+  tenantId String? @db.Char(36)
+  invoiceId String? @db.Char(36)
+  paymentRequestId String? @db.Char(36)
+  paymentId String? @db.Char(36)
+  rawPayload String @db.Text
+  receivedAt DateTime @default(now())
+  processedAt DateTime?
+  @@unique([provider, transactionId])
+  @@index([tenantId, receivedAt])
+  @@index([status, receivedAt])
 }
 model Payment {
   id String @id @default(uuid()) @db.Char(36)

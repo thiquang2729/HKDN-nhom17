@@ -310,7 +310,9 @@ export function InvoiceDetailSheet({
                         <div className="font-medium text-foreground">
                           {payment.channel === 'cash'
                             ? 'Tiền mặt'
-                            : 'Chuyển khoản thủ công'}{' '}
+                            : payment.channel === 'bank_apipay'
+                              ? 'Chuyển khoản ngân hàng (ApiPay)'
+                              : 'Chuyển khoản thủ công'}{' '}
                           · {formatVnd(payment.amountVnd)}
                         </div>
                         <div className="text-xs text-muted-foreground">

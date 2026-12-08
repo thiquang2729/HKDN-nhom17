@@ -1,0 +1,36 @@
+ALTER TABLE PaymentRequest
+  ADD COLUMN providerPublicId VARCHAR(80) NULL,
+  ADD COLUMN paymentCode VARCHAR(40) NULL,
+  ADD COLUMN payUrl VARCHAR(500) NULL,
+  ADD COLUMN qrUrl VARCHAR(500) NULL,
+  ADD COLUMN bankCode VARCHAR(32) NULL,
+  ADD COLUMN accountNumber VARCHAR(40) NULL,
+  ADD COLUMN transferContent VARCHAR(140) NULL,
+  ADD COLUMN expiresAt DATETIME(3) NULL,
+  ADD UNIQUE INDEX PaymentRequest_providerPublicId_key (providerPublicId),
+  ADD UNIQUE INDEX PaymentRequest_paymentCode_key (paymentCode),
+  ADD INDEX PaymentRequest_tenantId_channel_status_createdAt_idx (tenantId, channel, status, createdAt);
+
+CREATE TABLE BankWebhookEvent (
+  id CHAR(36) NOT NULL,
+  provider VARCHAR(24) NOT NULL DEFAULT 'apipay',
+  eventType VARCHAR(64) NOT NULL,
+  transactionId VARCHAR(120) NOT NULL,
+  referenceCode VARCHAR(120) NULL,
+  amountVnd DECIMAL(18,0) NOT NULL,
+  transferContent VARCHAR(500) NULL,
+  matchedPaymentCode VARCHAR(40) NULL,
+  status VARCHAR(32) NOT NULL,
+  note VARCHAR(500) NULL,
+  tenantId CHAR(36) NULL,
+  invoiceId CHAR(36) NULL,
+  paymentRequestId CHAR(36) NULL,
+  paymentId CHAR(36) NULL,
+  rawPayload TEXT NOT NULL,
+  receivedAt DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  processedAt DATETIME(3) NULL,
+  PRIMARY KEY (id),
+  UNIQUE INDEX BankWebhookEvent_provider_transactionId_key (provider, transactionId),
+  INDEX BankWebhookEvent_tenantId_receivedAt_idx (tenantId, receivedAt),
+  INDEX BankWebhookEvent_status_receivedAt_idx (status, receivedAt)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

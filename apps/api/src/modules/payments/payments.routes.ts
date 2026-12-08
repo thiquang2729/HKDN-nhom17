@@ -15,6 +15,15 @@ import { assertAvailableFile } from '../files/index.js';
 import { buildInvoiceEtag } from '../billing/billing.domain.js';
 import { allocatePayment } from './payments.domain.js';
 import {
+  APIPAY_CHANNEL,
+  APIPAY_MAX_AMOUNT_VND,
+  APIPAY_QR_TTL_MS,
+  buildTransferContent,
+  createApiPayPaymentRequest,
+  generatePaymentCode,
+  getApiPayConfig,
+} from './apipay.client.js';
+import {
   recordPaymentSchema,
   resolveExcessSchema,
 } from './payments.schemas.js';
@@ -204,6 +213,296 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
     });
     res.status(201).json({data:item});
   });
+  const apiPayRequestSchema = z
+    .object({
+      amountVnd: z.number().int().positive().max(APIPAY_MAX_AMOUNT_VND),
+      forceNew: z.boolean().optional().default(false),
+    })
+    .strict();
+
+  router.get('/me/resident/apipay-status', async (req, res) => {
+    await context(req, 'resident.invoices.read');
+    const config = getApiPayConfig();
+    res.json({
+      data: {
+        enabled: config.configured,
+        maxAmountVnd: APIPAY_MAX_AMOUNT_VND,
+      },
+    });
+  });
+
+  router.get('/me/resident/invoices/:id/apipay-payment', async (req, res) => {
+    const invoiceId = uuid.parse(req.params.id);
+    const ctx = await context(req, 'resident.invoices.read');
+    const resident = await db.resident.findFirst({
+      where: { tenantId: ctx.tenantId, userId: ctx.user.id },
+    });
+    if (!resident) return fail(404, 'Chưa có hồ sơ cư dân.');
+
+    const invoice = await db.invoice.findFirst({
+      where: {
+        id: invoiceId,
+        tenantId: ctx.tenantId,
+        residentId: resident.id,
+        status: { notIn: ['draft', 'void'] },
+      },
+      select: {
+        id: true,
+        invoiceNumber: true,
+        status: true,
+        paidVnd: true,
+        outstandingVnd: true,
+      },
+    });
+    if (!invoice) return fail(404, 'Không tìm thấy hóa đơn của bạn.');
+
+    const latest = await db.paymentRequest.findFirst({
+      where: {
+        tenantId: ctx.tenantId,
+        invoiceId,
+        channel: APIPAY_CHANNEL,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    res.json({
+      data: {
+        invoice: {
+          id: invoice.id,
+          invoiceNumber: invoice.invoiceNumber,
+          status: invoice.status,
+          paidVnd: Number(invoice.paidVnd),
+          outstandingVnd: Number(invoice.outstandingVnd),
+        },
+        paymentRequest: latest
+          ? {
+              id: latest.id,
+              invoiceId: latest.invoiceId,
+              amountVnd: Number(latest.amountVnd),
+              status: latest.status,
+              paymentCode: latest.paymentCode,
+              providerPublicId: latest.providerPublicId,
+              payUrl: latest.payUrl,
+              qrUrl: latest.qrUrl,
+              bankCode: latest.bankCode,
+              accountNumber: latest.accountNumber,
+              transferContent: latest.transferContent,
+              expiresAt: latest.expiresAt?.toISOString() ?? null,
+              decisionNote: latest.decisionNote,
+              decidedAt: latest.decidedAt?.toISOString() ?? null,
+              createdAt: latest.createdAt.toISOString(),
+            }
+          : null,
+      },
+    });
+  });
+
+  router.post('/me/resident/invoices/:id/apipay-payment', async (req, res) => {
+    const invoiceId = uuid.parse(req.params.id);
+    const input = apiPayRequestSchema.parse(req.body);
+    const config = getApiPayConfig();
+    if (!config.configured) {
+      return fail(503, 'Cổng thanh toán ngân hàng ApiPay chưa được cấu hình trên máy chủ.');
+    }
+
+    const ctx = await context(req, 'resident.invoices.read');
+    const resident = await db.resident.findFirst({
+      where: { tenantId: ctx.tenantId, userId: ctx.user.id },
+    });
+    if (!resident) return fail(404, 'Chưa có hồ sơ cư dân.');
+
+    const invoice = await db.invoice.findFirst({
+      where: {
+        id: invoiceId,
+        tenantId: ctx.tenantId,
+        residentId: resident.id,
+        status: { notIn: ['draft', 'void'] },
+      },
+      include: { billingPeriod: true, room: true },
+    });
+    if (!invoice) return fail(404, 'Không tìm thấy hóa đơn của bạn.');
+
+    const invoiceMonth = /^\d{4}-\d{2}$/.test(invoice.billingPeriod.code)
+      ? invoice.billingPeriod.code
+      : invoice.billingPeriod.endsOn.toISOString().slice(0, 7);
+    if (invoiceMonth > toVietnamMonthKey()) {
+      return fail(409, 'Chưa đến tháng thanh toán hóa đơn này.');
+    }
+
+    const currentOutstanding = Number(invoice.outstandingVnd);
+    if (currentOutstanding <= 0 || input.amountVnd > currentOutstanding) {
+      return fail(409, 'Số tiền không còn phù hợp với công nợ hiện tại. Hãy tải lại.');
+    }
+
+    const pendingManual = await db.paymentRequest.findFirst({
+      where: {
+        invoiceId,
+        tenantId: ctx.tenantId,
+        status: 'pending',
+      },
+    });
+    if (pendingManual) {
+      return fail(409, 'Hóa đơn này đang có yêu cầu thanh toán tiền mặt chờ xác nhận.');
+    }
+
+    const now = new Date();
+    if (!input.forceNew) {
+      const reusable = await db.paymentRequest.findFirst({
+        where: {
+          tenantId: ctx.tenantId,
+          invoiceId,
+          channel: APIPAY_CHANNEL,
+          status: 'awaiting_bank',
+          amountVnd: new Prisma.Decimal(input.amountVnd),
+          expiresAt: { gt: new Date(now.getTime() + 60_000) },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (reusable && reusable.qrUrl && reusable.payUrl && reusable.paymentCode) {
+        res.status(200).json({
+          data: {
+            reused: true,
+            id: reusable.id,
+            invoiceId: reusable.invoiceId,
+            amountVnd: Number(reusable.amountVnd),
+            status: reusable.status,
+            paymentCode: reusable.paymentCode,
+            providerPublicId: reusable.providerPublicId,
+            payUrl: reusable.payUrl,
+            qrUrl: reusable.qrUrl,
+            bankCode: reusable.bankCode,
+            accountNumber: reusable.accountNumber,
+            transferContent: reusable.transferContent,
+            expiresAt: reusable.expiresAt?.toISOString() ?? null,
+            createdAt: reusable.createdAt.toISOString(),
+          },
+        });
+        return;
+      }
+    }
+
+    // Call ApiPay outside DB transaction so we never hold a DB lock during outbound network I/O.
+    const paymentCode = generatePaymentCode();
+    const transferContent = buildTransferContent(paymentCode, invoice.invoiceNumber, invoice.room.code);
+    const expiresAt = new Date(Date.now() + APIPAY_QR_TTL_MS);
+    const apiPayRes = await createApiPayPaymentRequest(config, {
+      amountVnd: input.amountVnd,
+      content: transferContent,
+      title: `Thanh toán ${invoice.invoiceNumber} — Phòng ${invoice.room.code}`,
+      expiresAtIso: expiresAt.toISOString(),
+    });
+
+    const created = await mutate(req, 'resident.invoices.read', async (tx, lockedCtx) => {
+      const freshInvoice = await tx.invoice.findFirst({
+        where: {
+          id: invoiceId,
+          tenantId: lockedCtx.tenantId,
+          residentId: resident.id,
+          status: { notIn: ['draft', 'void'] },
+        },
+        select: { id: true, outstandingVnd: true },
+      });
+      if (!freshInvoice || Number(freshInvoice.outstandingVnd) <= 0 || input.amountVnd > Number(freshInvoice.outstandingVnd)) {
+        return fail(409, 'Công nợ hóa đơn đã thay đổi. Vui lòng tải lại.');
+      }
+
+      const record = await tx.paymentRequest.create({
+        data: {
+          tenantId: lockedCtx.tenantId,
+          invoiceId,
+          amountVnd: new Prisma.Decimal(input.amountVnd),
+          channel: APIPAY_CHANNEL,
+          status: 'awaiting_bank',
+          providerPublicId: apiPayRes.publicId,
+          paymentCode,
+          payUrl: apiPayRes.payUrl,
+          qrUrl: apiPayRes.qrUrl,
+          bankCode: apiPayRes.bankCode,
+          accountNumber: apiPayRes.accountNumber,
+          transferContent: apiPayRes.content,
+          expiresAt,
+        },
+      });
+      await audit(tx, lockedCtx, 'payment.apipay.created', record.id);
+      return {
+        reused: false,
+        id: record.id,
+        invoiceId: record.invoiceId,
+        amountVnd: Number(record.amountVnd),
+        status: record.status,
+        paymentCode: record.paymentCode,
+        providerPublicId: record.providerPublicId,
+        payUrl: record.payUrl,
+        qrUrl: record.qrUrl,
+        bankCode: record.bankCode,
+        accountNumber: record.accountNumber,
+        transferContent: record.transferContent,
+        expiresAt: record.expiresAt?.toISOString() ?? null,
+        createdAt: record.createdAt.toISOString(),
+      };
+    });
+
+    res.status(201).json({ data: created });
+  });
+
+  router.get('/me/apipay-webhooks', async (req, res) => {
+    const ctx = await context(req, 'payments.manage');
+    const rawStatus = typeof req.query.status === 'string' ? req.query.status.trim() : 'all';
+    const statusFilter = ['matched', 'unmatched', 'duplicate', 'ignored_sandbox', 'ignored_event', 'invoice_void'].includes(
+      rawStatus,
+    )
+      ? rawStatus
+      : undefined;
+
+    const events = await db.bankWebhookEvent.findMany({
+      where: {
+        OR: [{ tenantId: ctx.tenantId }, { tenantId: null }],
+        ...(statusFilter ? { status: statusFilter } : {}),
+      },
+      orderBy: { receivedAt: 'desc' },
+      take: 100,
+    });
+
+    const invoiceIds = Array.from(
+      new Set(events.map((e) => e.invoiceId).filter((v): v is string => Boolean(v))),
+    );
+    const invoices = invoiceIds.length
+      ? await db.invoice.findMany({
+          where: { tenantId: ctx.tenantId, id: { in: invoiceIds } },
+          select: { id: true, invoiceNumber: true, room: { select: { code: true } } },
+        })
+      : [];
+    const invoiceMap = new Map(invoices.map((inv) => [inv.id, inv]));
+
+    res.json({
+      data: {
+        configured: getApiPayConfig().configured,
+        webhookConfigured: getApiPayConfig().webhookConfigured,
+        items: events.map((ev) => {
+          const inv = ev.invoiceId ? invoiceMap.get(ev.invoiceId) : undefined;
+          return {
+            id: ev.id,
+            provider: ev.provider,
+            eventType: ev.eventType,
+            transactionId: ev.transactionId,
+            referenceCode: ev.referenceCode,
+            amountVnd: Number(ev.amountVnd),
+            transferContent: ev.transferContent,
+            matchedPaymentCode: ev.matchedPaymentCode,
+            status: ev.status,
+            note: ev.note,
+            invoiceId: ev.invoiceId,
+            invoiceNumber: inv?.invoiceNumber ?? null,
+            roomCode: inv?.room.code ?? null,
+            paymentId: ev.paymentId,
+            receivedAt: ev.receivedAt.toISOString(),
+            processedAt: ev.processedAt?.toISOString() ?? null,
+          };
+        }),
+      },
+    });
+  });
+
   router.get('/me/payment-requests',async(req,res)=>{
     const ctx=await context(req,'payments.manage');
     const rows=await db.paymentRequest.findMany({where:{tenantId:ctx.tenantId,status:'pending'},include:{invoice:{include:{room:true}}},orderBy:{createdAt:'asc'}});
@@ -470,7 +769,11 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
             actorId: ctx.user.id,
             actorName: ctx.user.displayName,
             channelLabel:
-              payment.channel === 'cash' ? 'Tiền mặt' : 'Chuyển khoản thủ công',
+              payment.channel === 'cash'
+                ? 'Tiền mặt'
+                : payment.channel === APIPAY_CHANNEL
+                  ? 'Chuyển khoản ngân hàng (ApiPay)'
+                  : 'Chuyển khoản thủ công',
             evidenceCode: `HT_${payment.evidenceCode}`.slice(0, 64),
             sourceInvoiceId: payment.invoiceId,
             sourcePaymentId: payment.id,

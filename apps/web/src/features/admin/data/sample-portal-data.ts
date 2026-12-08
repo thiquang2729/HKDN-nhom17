@@ -1,6 +1,6 @@
 export type UtilityKind = 'electricity' | 'water';
 export type ReadingPurpose = 'period_close' | 'move_out';
-export type PaymentChannel = 'cash' | 'bank_manual';
+export type PaymentChannel = 'cash' | 'bank_manual' | 'bank_apipay';
 export type PricingMethod = 'fixed' | 'tiered';
 export type ServiceBillingBasis = 'per_room' | 'per_resident' | 'per_vehicle';
 

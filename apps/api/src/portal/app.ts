@@ -12,7 +12,11 @@ import { Problem, createPortalContext, fail, isAdminRole, permissions as allPerm
 import { createPricingRouter } from '../modules/pricing/index.js';
 import { createUtilitiesRouter, getLatestRoomReadings } from '../modules/utilities/index.js';
 import { createBillingRouter } from '../modules/billing/index.js';
-import { createPaymentsRouter, getContractOutstandingDebt } from '../modules/payments/index.js';
+import {
+  createApiPayWebhookHandler,
+  createPaymentsRouter,
+  getContractOutstandingDebt,
+} from '../modules/payments/index.js';
 import { createDebtsRouter } from '../modules/debts/index.js';
 import { createCashLedgerRouter } from '../modules/cash-ledger/index.js';
 import { createReportsRouter } from '../modules/reports/index.js';
@@ -57,6 +61,20 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
   }
   const isAllowedOrigin=(origin:string|undefined)=>!!origin&&allowedOrigins.has(origin);
   app.disable('x-powered-by');app.use(helmet());app.use(cors({origin:(origin,callback)=>callback(null,isAllowedOrigin(origin)),credentials:true,exposedHeaders:['Retry-After','ETag','Content-Disposition']}));
+  // Server-to-server ApiPay webhook must be mounted BEFORE express.json() (needs raw body for HMAC-SHA256)
+  // and BEFORE browser Origin CSRF check.
+  app.post(
+    '/api/v1/webhooks/apipay',
+    rateLimit({
+      windowMs: 60_000,
+      limit: 120,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+      message: { detail: 'Quá nhiều yêu cầu webhook.' },
+    }),
+    express.raw({ type: '*/*', limit: '1mb' }),
+    createApiPayWebhookHandler(db),
+  );
   app.use(cookieParser());app.use(express.json({limit:'2mb'}));
   app.use((_req,res,next)=>{res.setHeader('Cache-Control','no-store');next();});
   app.get('/health/live',(_req,res)=>res.json({status:'ok'}));
@@ -449,12 +467,15 @@ router.post('/me/reservations/:id/cancel',async(req,res)=>{
     res.json({data:{
       residentName:ctx.user.displayName,residentStatus:r.status,hasCurrentContract:!!c,
       ...(c?{
-        facilityName:ctx.member.tenant.name,roomCode:c.room.code,floorName:'Tầng '+c.room.floor,
+        facilityName:ctx.member.tenant.name,facilityAddress:ctx.member.tenant.address,
+        billingCloseDay:ctx.member.tenant.billingCloseDay,dueDays:ctx.member.tenant.dueDays,
+        roomCode:c.room.code,floorName:'Tầng '+c.room.floor,
         roomType:c.room.roomType,areaSqm:c.room.areaSqm?.toString()??null,capacity:c.room.capacity,
         occupantCount:c.room.contracts.filter(contract=>contract.startsOn<c.endsOn&&contract.endsOn>c.startsOn).length,
         tenantNames:c.room.contracts.filter(contract=>contract.startsOn<c.endsOn&&contract.endsOn>c.startsOn).map(contract=>contract.resident.user.displayName),
         contractNumber:'HD-'+c.id.slice(0,8).toUpperCase(),startsOn:iso(c.startsOn),endsOn:iso(c.endsOn),
-        rentAmountVnd:c.rentAmountVnd.toString(),requiredDepositVnd:c.requiredDepositVnd.toString(),contractStatus:c.status,
+        rentAmountVnd:c.rentAmountVnd.toString(),requiredDepositVnd:c.requiredDepositVnd.toString(),
+        depositPaidVnd:c.depositPaidVnd?.toString()??null,contractStatus:c.status,
       }:{}),
     }});
   });

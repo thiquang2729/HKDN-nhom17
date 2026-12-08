@@ -32,9 +32,11 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from '@/components/ui/toast';
 import { ActiveDonutChart, type DonutSliceItem } from '@/features/admin/components/active-donut-chart';
 import type { AdminOutletContext } from '@/features/admin/components/admin-layout';
+import { ApiPayWebhooksPanel } from '@/features/admin/components/apipay-webhooks-panel';
 import { BillingReconciliationChart } from '@/features/admin/components/billing-reconciliation-chart';
 import { InvoiceBatchDialog } from '@/features/admin/components/invoice-batch-dialog';
 import { InvoiceDetailSheet } from '@/features/admin/components/invoice-detail-sheet';
@@ -465,11 +467,18 @@ export function InvoicesPage() {
         </Card>
       ))}
 
-      <Card className="shadow-none">
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
-          <div>
-            <CardTitle className="text-base">Danh sách hóa đơn theo phòng</CardTitle>
-          </div>
+      <Tabs defaultValue="invoices" className="space-y-4">
+        <TabsList variant="line" className="border-b border-border w-full justify-start">
+          <TabsTrigger value="invoices">Danh sách hóa đơn</TabsTrigger>
+          <TabsTrigger value="webhooks">Lịch sử Webhook ngân hàng</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="invoices">
+          <Card className="shadow-none">
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+              <div>
+                <CardTitle className="text-base">Danh sách hóa đơn theo phòng</CardTitle>
+              </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative w-full sm:w-48">
@@ -692,6 +701,12 @@ export function InvoicesPage() {
           )}
         </CardContent>
       </Card>
+        </TabsContent>
+
+        <TabsContent value="webhooks">
+          <ApiPayWebhooksPanel onOpenInvoice={(invoiceId) => void openInvoiceDetail(invoiceId)} />
+        </TabsContent>
+      </Tabs>
 
       <InvoiceBatchDialog
         open={batchDialogOpen}
