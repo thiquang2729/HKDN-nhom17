@@ -13,6 +13,9 @@ const Logout = lazy(() => import('./web/app/dang-xuat/page'));
 const Rooms = lazy(() => import('./admin/app/(admin)/rooms/page'));
 const Residents = lazy(() => import('./admin/app/(admin)/residents/page'));
 const ResidentHome = lazy(() => import('./resident/app/page'));
+const ResidentNotices = lazy(() => import('./resident/app/notices/page'));
+const ResidentTickets = lazy(() => import('./resident/app/tickets/page'));
+const ResidentAccount = lazy(() => import('./resident/app/account/page'));
 
 const LegacyLayout = lazy(() =>
   import('./legacy-routes').then((m) => ({ default: m.LegacyLayout })),
@@ -90,6 +93,30 @@ export function PortalRoutes() {
           element={
             <div className="ported-portal">
               <ResidentHome />
+            </div>
+          }
+        />
+        <Route
+          path="/resident/notices"
+          element={
+            <div className="ported-portal">
+              <ResidentNotices />
+            </div>
+          }
+        />
+        <Route
+          path="/resident/tickets"
+          element={
+            <div className="ported-portal">
+              <ResidentTickets />
+            </div>
+          }
+        />
+        <Route
+          path="/resident/account"
+          element={
+            <div className="ported-portal">
+              <ResidentAccount />
             </div>
           }
         />
