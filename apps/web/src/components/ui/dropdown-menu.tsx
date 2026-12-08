@@ -47,7 +47,7 @@ function DropdownMenu<T extends object>({
     >
       <Menu
         data-slot="dropdown-menu"
-        className={cn("max-h-[75vh] overflow-y-auto outline-hidden", className)}
+        className={cn("max-h-[75vh] overflow-x-hidden overflow-y-auto outline-hidden", className)}
         {...props}
       />
     </Popover>

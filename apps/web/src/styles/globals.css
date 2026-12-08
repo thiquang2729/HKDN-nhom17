@@ -38,12 +38,12 @@
   --chart-4: #3b6e8c;
   --chart-5: #6e7b84;
 
-  /* Token riêng cho shadcn Sidebar */
-  --sidebar: #ffffff;
+  /* Token riêng cho shadcn Sidebar (dashboard-01 inset: khung ngoài giấy nhạt, panel nội dung trắng) */
+  --sidebar: #f6f7f8;
   --sidebar-foreground: #26343d;
   --sidebar-primary: #18364c;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #eef3f6;
+  --sidebar-accent: #e8eef2;
   --sidebar-accent-foreground: #18364c;
   --sidebar-border: #e4e8ea;
   --sidebar-ring: #18364c;
