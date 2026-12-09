@@ -22,6 +22,7 @@ import { createCashLedgerRouter } from '../modules/cash-ledger/index.js';
 import { createReportsRouter } from '../modules/reports/index.js';
 import { createTicketsRouter, getContractUnbilledTicketSurcharges } from '../modules/tickets/index.js';
 import { createCommunicationsRouter } from '../modules/communications/index.js';
+import { createAdminNotificationsRouter } from '../modules/notifications/index.js';
 import { createSettingsRouter } from '../modules/settings/index.js';
 import { createOutboxRouter } from '../modules/outbox/index.js';
 import {
@@ -622,6 +623,7 @@ router.post('/me/reservations/:id/cancel',async(req,res)=>{
   router.use(createReportsRouter(portalCtx));
   router.use(createTicketsRouter(portalCtx));
   router.use(createCommunicationsRouter(portalCtx));
+  router.use(createAdminNotificationsRouter(portalCtx));
   router.use(createSettingsRouter(portalCtx));
   router.use(createOutboxRouter(portalCtx, options.sendMail));
 

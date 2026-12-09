@@ -9,6 +9,7 @@ import {
 } from '../../portal/context.js';
 import { uuid } from '../../portal/validation.js';
 import { assertAvailableFile, signFileUrlMap } from '../files/index.js';
+import { publishAdminNotification } from '../notifications/index.js';
 import {
   buildTicketEtag,
   buildTicketNumber,
@@ -1225,6 +1226,15 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
 
       await audit(tx, ctx, 'tickets.created', ticket.id);
       return ticket;
+    });
+
+    publishAdminNotification(created.tenantId, {
+      id: `ticket:${created.id}`,
+      kind: 'ticket_created',
+      title: `Báo cáo sự cố mới · P.${created.room.code}`,
+      description: `${created.reportedByName}: ${created.title}`,
+      href: '/admin/tickets',
+      createdAt: created.createdAt.toISOString(),
     });
 
     res.setHeader('ETag', buildTicketEtag(created.id, created.version));

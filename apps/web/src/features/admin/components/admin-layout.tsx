@@ -9,6 +9,7 @@ import {
   SidebarTrigger,
 } from '@/components/ui/sidebar';
 import { AdminSidebar } from '@/features/admin/components/admin-sidebar';
+import { AdminNotificationsBell } from '@/features/admin/components/admin-notifications-bell';
 import {
   canAccessAdminItem,
   findAdminNavItem,
@@ -82,6 +83,11 @@ export function AdminLayout() {
             <h1 className="truncate text-base leading-none font-medium text-foreground">
               {activeItem ? activeItem.label : 'Cổng quản trị'}
             </h1>
+            {hasValidSessionRole && resolvedMembership && (
+              <div className="ml-auto flex items-center">
+                <AdminNotificationsBell tenantId={resolvedMembership.tenantId} />
+              </div>
+            )}
           </div>
         </header>
 

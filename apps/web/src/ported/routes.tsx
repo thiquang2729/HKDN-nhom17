@@ -30,6 +30,11 @@ const AdminModulePlaceholderPage = lazy(() =>
     default: m.AdminModulePlaceholderPage,
   })),
 );
+const AccountPage = lazy(() =>
+  import('@/features/admin/pages/account-page').then((m) => ({
+    default: m.AccountPage,
+  })),
+);
 const MeterReadingsPage = lazy(() =>
   import('@/features/admin/pages/meter-readings-page').then((m) => ({
     default: m.MeterReadingsPage,
@@ -143,7 +148,7 @@ export function PortalRoutes() {
           <Route path="organizations" element={<Navigate to="/admin/settings" replace />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="pricing" element={<Navigate to="/admin/settings?tab=pricing" replace />} />
-          <Route path="account" element={<Navigate to="/tai-khoan?portal=admin" replace />} />
+          <Route path="account" element={<AccountPage />} />
           <Route
             path="*"
             element={

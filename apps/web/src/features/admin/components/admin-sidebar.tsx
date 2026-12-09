@@ -63,7 +63,7 @@ export function AdminSidebar({
   const roleLabel = role === 'admin' ? 'Admin' : 'Quản lý';
   const displayName = user?.displayName ?? ADMIN_ACCOUNT_ITEM.label;
   const initials = (user?.displayName ?? 'AD').slice(0, 2).toUpperCase();
-  const accountPath = user ? '/tai-khoan?portal=admin' : ADMIN_ACCOUNT_ITEM.path;
+  const accountPath = ADMIN_ACCOUNT_ITEM.path;
 
   return (
     <Sidebar

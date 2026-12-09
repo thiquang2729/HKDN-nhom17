@@ -3,10 +3,10 @@ import { Bell, CalendarDays, CheckCircle2, FileText, Plus, Printer, RefreshCw, S
 import { useOutletContext } from 'react-router-dom';
 import { Dialog, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
+import { toast } from '@/components/ui/toast';
 import { StatusIndicator, type StatusTone } from '@/features/admin/components/status-indicator';
 import { fetchWithSessionRefresh, resolveAdminTenantId } from '@/features/admin/lib/tenant-context';
 import { TableSkeleton } from '@/ported/components/page-skeleton';
-import { useToast } from '@/ported/components/toast-provider';
 import { RoomRentalContractPreview, type RentalContractRoom } from '@/ported/admin/components/room-rental-contract';
 import type { AdminOutletContext } from '@/features/admin/components/admin-layout';
 
@@ -129,7 +129,6 @@ const stateMeta: Record<ContractState, { label: string; tone: StatusTone }> = {
 
 export function ContractsPage() {
   const { role } = useOutletContext<AdminOutletContext>();
-  const { notify } = useToast();
   const [contracts, setContracts] = React.useState<Contract[]>([]);
   const [options, setOptions] = React.useState<ContractOptions>({
     rooms: [],
@@ -298,7 +297,7 @@ export function ContractsPage() {
         body: JSON.stringify({ roomId, residentId, startsOn, endsOn, services }),
       });
       setCreateOpen(false);
-      notify(`Đã tạo hợp đồng ${result?.data?.contractNumber ?? ''}.`);
+      toast.add({ type: 'success', title: `Đã tạo hợp đồng ${result?.data?.contractNumber ?? ''}.` });
       await load();
       if (result?.data?.id) setSelectedId(result.data.id);
     } catch (cause) {
@@ -322,7 +321,7 @@ export function ContractsPage() {
         body: JSON.stringify({ items }),
       });
       setServicesDialogOpen(false);
-      notify(`Đã cập nhật dịch vụ đăng ký cho ${selected.contractNumber}.`);
+      toast.add({ type: 'success', title: `Đã cập nhật dịch vụ đăng ký cho ${selected.contractNumber}.` });
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không lưu được dịch vụ hợp đồng.');
@@ -346,7 +345,7 @@ export function ContractsPage() {
   }
   async function submitRenew(e:React.FormEvent){
     e.preventDefault();if(!selected)return;setSaving(true);setError('');
-    try{await request('/me/contracts/'+selected.id+'/renew',{method:'PATCH',body:JSON.stringify({endsOn:renewDate})});setRenewOpen(false);notify('Đã gia hạn hợp đồng.');await load();}
+    try{await request('/me/contracts/'+selected.id+'/renew',{method:'PATCH',body:JSON.stringify({endsOn:renewDate})});setRenewOpen(false);toast.add({ type: 'success', title: 'Đã gia hạn hợp đồng.' });await load();}
     catch(cause){setError(cause instanceof Error?cause.message:'Không gia hạn được.');}finally{setSaving(false);}
   }
   async function activateContract(contract: Contract) {
@@ -354,7 +353,7 @@ export function ContractsPage() {
     setError('');
     try {
       await request(`/me/contracts/${contract.id}/activate`, { method: 'POST' });
-      notify(`Đã duyệt kích hoạt hợp đồng ${contract.contractNumber}.`);
+      toast.add({ type: 'success', title: `Đã duyệt kích hoạt hợp đồng ${contract.contractNumber}.` });
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không thể kích hoạt hợp đồng.');
@@ -370,11 +369,13 @@ export function ContractsPage() {
       const res = await request('/me/contracts/expiry-reminders', { method: 'POST' });
       const sent = Number(res?.data?.sentCount ?? 0);
       const checked = Number(res?.data?.checkedCount ?? 0);
-      notify(
-        sent > 0
-          ? `Đã gửi ${sent}/${checked} nhắc nhở sắp hết hạn (30/15 ngày).`
-          : `Đã kiểm tra ${checked} hợp đồng sắp hết hạn; tất cả đã được nhắc trước đó.`,
-      );
+      toast.add({
+        type: sent > 0 ? 'success' : 'info',
+        title:
+          sent > 0
+            ? `Đã gửi ${sent}/${checked} nhắc nhở sắp hết hạn (30/15 ngày).`
+            : `Đã kiểm tra ${checked} hợp đồng sắp hết hạn; tất cả đã được nhắc trước đó.`,
+      });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không gửi được nhắc hết hạn.');
     } finally {
@@ -392,7 +393,7 @@ export function ContractsPage() {
         body: JSON.stringify({ residentId: addingParticipantId }),
       });
       setAddingParticipantId('');
-      notify('Đã thêm thành viên ở cùng vào hợp đồng.');
+      toast.add({ type: 'success', title: 'Đã thêm thành viên ở cùng vào hợp đồng.' });
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không thêm được thành viên.');
@@ -408,7 +409,7 @@ export function ContractsPage() {
       await request(`/me/contracts/${contract.id}/participants/${participantId}/primary-payer`, {
         method: 'PATCH',
       });
-      notify('Đã cập nhật người đại diện thanh toán.');
+      toast.add({ type: 'success', title: 'Đã cập nhật người đại diện thanh toán.' });
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không cập nhật được người đại diện.');
@@ -424,7 +425,7 @@ export function ContractsPage() {
       await request(`/me/contracts/${contract.id}/participants/${participantId}`, {
         method: 'DELETE',
       });
-      notify('Đã gỡ thành viên khỏi hợp đồng.');
+      toast.add({ type: 'success', title: 'Đã gỡ thành viên khỏi hợp đồng.' });
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không gỡ được thành viên.');
@@ -438,7 +439,7 @@ export function ContractsPage() {
     if(!selected||selected.id!==settlementContractId||settlementLoading||!settlementPreview||saving||(!settlementPreview.eligible&&!settlementConfirmed))return;
     setSaving(true);setError('');
     const body=settlementPreview.eligible?{mode:'paid_invoice',previewKey:settlementPreview.previewKey,confirmed:true}:{depositPaidVnd:Number(paidDeposit),finalChargesVnd:Number(finalCharges),evidenceCode:settlementEvidence,note:settlementNote,confirmed:true};
-    try{await request('/me/contracts/'+selected.id+'/settlement',{method:'POST',body:JSON.stringify(body)});setSettlementOpen(false);notify('Đã xác nhận trả phòng và kết thúc hợp đồng.');await load();}
+    try{await request('/me/contracts/'+selected.id+'/settlement',{method:'POST',body:JSON.stringify(body)});setSettlementOpen(false);toast.add({ type: 'success', title: 'Đã xác nhận trả phòng và kết thúc hợp đồng.' });await load();}
     catch(cause){setError(cause instanceof Error?cause.message:'Không quyết toán được.');}finally{setSaving(false);}
   }
 

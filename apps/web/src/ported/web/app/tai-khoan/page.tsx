@@ -69,6 +69,10 @@ export default function ProfilePage() {
   useEffect(() => {
     let alive = true;
     const requestedPortal = new URLSearchParams(window.location.search).get('portal');
+    if (requestedPortal === 'admin') {
+      router.replace('/admin/account');
+      return;
+    }
     if (requestedPortal === 'resident') setReturnPath('/resident');
     void loadSession().then(result => {
       if (!alive) return;

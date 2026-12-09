@@ -92,12 +92,6 @@ export function ApiPayWebhooksPanel({
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
         <div className="flex flex-wrap items-center gap-2">
           <CardTitle className="text-base">Lịch sử Webhook ngân hàng (ApiPay)</CardTitle>
-          <Badge variant={configured ? 'secondary' : 'outline'}>
-            {configured ? 'API đã cấu hình' : 'API chưa cấu hình'}
-          </Badge>
-          <Badge variant={webhookConfigured ? 'secondary' : 'outline'}>
-            {webhookConfigured ? 'Webhook sẵn sàng' : 'Chưa có Webhook Secret'}
-          </Badge>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

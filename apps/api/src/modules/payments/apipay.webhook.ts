@@ -1,5 +1,9 @@
 import type { Request, Response } from 'express';
 import { Prisma, type PrismaClient } from '@prisma/client';
+import {
+  formatNotificationVnd,
+  publishAdminNotification,
+} from '../notifications/index.js';
 import { allocatePayment } from './payments.domain.js';
 import {
   APIPAY_CHANNEL,
@@ -375,7 +379,7 @@ export async function processApiPayWebhook(
           },
         });
 
-        await tx.bankWebhookEvent.create({
+        const createdWebhookEvent = await tx.bankWebhookEvent.create({
           data: {
             provider: 'apipay',
             eventType: parsed.event,
@@ -395,14 +399,33 @@ export async function processApiPayWebhook(
           },
         });
 
-        return { status: 'matched' as const, paymentId: payment.id };
+        return {
+          status: 'matched' as const,
+          paymentId: payment.id,
+          notification: {
+            id: `bank_payment:${createdWebhookEvent?.id ?? parsed.transactionId}`,
+            kind: 'bank_payment' as const,
+            title: `Thanh toán ngân hàng${invoice.room?.code ? ` · P.${invoice.room.code}` : ''}`,
+            description: `Đã nhận ${formatNotificationVnd(parsed.amountVnd)} cho hóa đơn ${invoice.invoiceNumber}.`,
+            href: '/admin/invoices',
+            createdAt: receivedAt.toISOString(),
+          },
+        };
       },
       { maxWait: 10_000, timeout: 20_000 },
     );
 
+    if (result.status === 'matched' && 'notification' in result && result.notification) {
+      publishAdminNotification(paymentRequest.tenantId, result.notification);
+    }
+
     return {
       httpStatus: 200,
-      body: { received: true, ...result },
+      body: {
+        received: true,
+        status: result.status,
+        ...('paymentId' in result ? { paymentId: result.paymentId } : {}),
+      },
     };
   } catch (err) {
     if (isUniqueConstraintError(err)) {

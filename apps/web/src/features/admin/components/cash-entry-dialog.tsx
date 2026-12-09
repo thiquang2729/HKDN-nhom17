@@ -164,9 +164,6 @@ export function CashEntryDialog({
     <Dialog open={open} onOpenChange={onOpenChange} className="sm:max-w-2xl">
       <DialogHeader>
         <DialogTitle>Ghi nhận bút toán thu / chi sổ quỹ</DialogTitle>
-        <DialogDescription>
-          Áp dụng riêng cho Admin (append-only); không dùng để gạch nợ hóa đơn.
-        </DialogDescription>
       </DialogHeader>
 
       <form onSubmit={handleSubmit} className="space-y-4">

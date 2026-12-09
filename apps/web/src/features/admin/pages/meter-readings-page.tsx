@@ -383,7 +383,7 @@ export function MeterReadingsPage() {
 
       {role === 'admin' && (!loadError || apiSummary !== null) && (
         <Card className="shadow-none">
-          <CardHeader className="border-b border-border pb-4">
+          <CardHeader className="border-b border-border pb-0">
             <CardTitle className="text-base">Sản lượng tiêu thụ toàn tòa theo kỳ</CardTitle>
           </CardHeader>
           <CardContent className="pt-0">

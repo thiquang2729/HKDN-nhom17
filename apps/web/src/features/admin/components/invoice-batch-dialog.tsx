@@ -178,9 +178,6 @@ export function InvoiceBatchDialog({
     <Dialog open={open} onOpenChange={onOpenChange} className="sm:max-w-2xl">
       <DialogHeader>
         <DialogTitle>Kiểm tra dữ liệu &amp; phát hành lô hóa đơn</DialogTitle>
-        <DialogDescription>
-          Chỉ phát hành cho phòng có đủ hợp đồng, biểu giá và chỉ số điện/nước kèm ảnh. Phòng thiếu số bị tách riêng, không tự điền 0.
-        </DialogDescription>
       </DialogHeader>
 
       <form onSubmit={handleSubmit} className="space-y-4">

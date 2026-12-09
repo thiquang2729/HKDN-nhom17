@@ -308,8 +308,8 @@ export function CashLedgerPage() {
       {(!loadError || apiSummary !== null) && (
       <>
       <div className="grid gap-4 sm:grid-cols-3">
-        <Card className="shadow-none">
-          <CardHeader className="pb-2">
+        <Card className="gap-2 py-4 shadow-none">
+          <CardHeader className="gap-1 px-5">
             <CardDescription>Tổng thu ghi nhận</CardDescription>
             {loading ? (
               <Skeleton className="mt-1 h-7 w-36" />
@@ -319,13 +319,13 @@ export function CashLedgerPage() {
               </CardTitle>
             )}
           </CardHeader>
-          <CardContent className="text-xs text-muted-foreground tabular-nums">
+          <CardContent className="px-5 text-xs text-muted-foreground tabular-nums">
             {inCount} bút toán thu hóa đơn, tiền cọc và thu ngoài kỳ.
           </CardContent>
         </Card>
 
-        <Card className="shadow-none">
-          <CardHeader className="pb-2">
+        <Card className="gap-2 py-4 shadow-none">
+          <CardHeader className="gap-1 px-5">
             <CardDescription>Tổng chi ghi nhận</CardDescription>
             {loading ? (
               <Skeleton className="mt-1 h-7 w-36" />
@@ -335,13 +335,13 @@ export function CashLedgerPage() {
               </CardTitle>
             )}
           </CardHeader>
-          <CardContent className="text-xs text-muted-foreground tabular-nums">
+          <CardContent className="px-5 text-xs text-muted-foreground tabular-nums">
             {outCount} bút toán chi điện nước tòa nhà và sửa chữa.
           </CardContent>
         </Card>
 
-        <Card className="shadow-none">
-          <CardHeader className="pb-2">
+        <Card className="gap-2 py-4 shadow-none">
+          <CardHeader className="gap-1 px-5">
             <CardDescription>Chênh lệch thu - chi ròng</CardDescription>
             {loading ? (
               <Skeleton className="mt-1 h-7 w-36" />
@@ -358,7 +358,7 @@ export function CashLedgerPage() {
               </CardTitle>
             )}
           </CardHeader>
-          <CardContent className="text-xs text-muted-foreground tabular-nums">
+          <CardContent className="px-5 text-xs text-muted-foreground tabular-nums">
             Tổng hợp từ {cashLedger.length} giao dịch trên sổ quỹ.
           </CardContent>
         </Card>

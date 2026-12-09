@@ -1,13 +1,15 @@
 'use client';
 
-import Link from '@/ported/compat/link';
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { GalleryVerticalEnd } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import loginBuildingImg from '@/assets/login-building.jpg';
+import { LoginForm } from '@/components/login-form';
+import Link from '@/ported/compat/link';
 import { spaPath } from '@/ported/compat/navigation';
-import { AuthShell, PasswordField, Feedback, SubmitButton } from '../../components/auth-ui';
 import { api, ApiError, message } from '../../lib/api';
-import { parsePortal, type Portal } from '../../lib/portal-navigation';
 import { portalEntryDestination } from '../../lib/portal-entry';
+import { parsePortal, type Portal } from '../../lib/portal-navigation';
 
 export default function Login() {
   const navigate = useNavigate();
@@ -17,9 +19,12 @@ export default function Login() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [portal, setPortal] = useState<Portal | null>(null);
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const selected = parsePortal(params.has('portal') ? params.get('portal') : sessionStorage.getItem('hkdn.portal'));
+    const selected = parsePortal(
+      params.has('portal') ? params.get('portal') : sessionStorage.getItem('hkdn.portal'),
+    );
     setPortal(selected);
     if (selected) sessionStorage.setItem('hkdn.portal', selected);
     else sessionStorage.removeItem('hkdn.portal');
@@ -29,10 +34,12 @@ export default function Login() {
       setEmail(sessionStorage.getItem('hkdn.pendingEmail') || '');
     }
   }, []);
-  async function submit(event: React.FormEvent) {
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
-    setError(''); setBusy(true);
+    setError('');
+    setBusy(true);
     try {
       await api('/auth/sessions', 'POST', { login: email.trim().toLowerCase(), password });
       setPassword('');
@@ -40,23 +47,57 @@ export default function Login() {
       const destination = await portalEntryDestination(portal);
       sessionStorage.removeItem('hkdn.portal');
       navigate(spaPath(destination), { replace: true });
-    } catch (error) {
-      setError(message(error) + (error instanceof ApiError && error.retryAfter ? ` Thử lại sau ${error.retryAfter} giây.` : ''));
-    } finally { setBusy(false); }
+    } catch (cause) {
+      setError(
+        message(cause) +
+          (cause instanceof ApiError && cause.retryAfter
+            ? ` Thử lại sau ${cause.retryAfter} giây.`
+            : ''),
+      );
+    } finally {
+      setBusy(false);
+    }
   }
+
   return (
-    <AuthShell title="Đăng nhập" subtitle="Dùng tài khoản chủ tòa nhà hoặc tài khoản do tổ chức cấp để đăng nhập." icon="building">
-      <form onSubmit={submit}>
-        <Feedback error={error} success={success} />
-        <div className="field">
-          <label htmlFor="email">Địa chỉ email <span>*</span></label>
-          <input id="email" type="email" placeholder="ban@gmail.com" autoComplete="username" maxLength={254} value={email} onChange={event => setEmail(event.target.value)} required />
+    <div className="grid min-h-svh bg-background lg:grid-cols-2">
+      <div className="flex flex-col gap-4 p-6 md:p-10">
+        <div className="flex justify-center gap-2 md:justify-start">
+          <Link
+            href="/dang-nhap"
+            className="flex items-center gap-2 font-medium text-foreground"
+            aria-label="HKDN — Đăng nhập"
+          >
+            <div className="flex size-6 items-center justify-center rounded-md bg-primary text-primary-foreground">
+              <GalleryVerticalEnd className="size-4" aria-hidden="true" />
+            </div>
+            <span>HKDN</span>
+          </Link>
         </div>
-        <PasswordField id="password" label="Mật khẩu" value={password} onChange={setPassword} autoComplete="current-password" />
-        <SubmitButton busy={busy}>Đăng nhập</SubmitButton>
-        <p className="alternate">Chưa có tài khoản? <Link href="/dang-ky">Đăng ký ngay</Link></p>
-        <p className="secondary-link"><Link href="/xac-thuc">Tiếp tục xác minh email</Link></p>
-      </form>
-    </AuthShell>
+
+        <div className="flex flex-1 items-center justify-center">
+          <div className="w-full max-w-xs">
+            <LoginForm
+              email={email}
+              password={password}
+              busy={busy}
+              error={error}
+              success={success}
+              onEmailChange={setEmail}
+              onPasswordChange={setPassword}
+              onSubmit={submit}
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="relative hidden bg-muted lg:block">
+        <img
+          src={loginBuildingImg}
+          alt="Tòa nhà căn hộ HKDN"
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+      </div>
+    </div>
   );
 }
