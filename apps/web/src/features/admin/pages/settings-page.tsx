@@ -2,11 +2,8 @@ import * as React from 'react';
 import {
   AlertCircle,
   Building2,
-  MoreHorizontal,
   Pencil,
   Plus,
-  RefreshCw,
-  RotateCcw,
   Tags,
   Trash2,
 } from 'lucide-react';
@@ -25,12 +22,6 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  DropdownMenu,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import {
   Field,
   FieldDescription,
@@ -123,7 +114,6 @@ export function SettingsPage() {
   const [canManagePricing, setCanManagePricing] = React.useState(false);
 
   const [isLoading, setIsLoading] = React.useState(true);
-  const [isRefreshing, setIsRefreshing] = React.useState(false);
   const [loadError, setLoadError] = React.useState<string | null>(null);
 
   const [name, setName] = React.useState('');
@@ -142,7 +132,7 @@ export function SettingsPage() {
   const [isDeletingFloor, setIsDeletingFloor] = React.useState(false);
 
   const loadAll = React.useCallback(async (showSpinner = false) => {
-    if (showSpinner) setIsRefreshing(true);
+    if (showSpinner) setIsLoading(true);
     setLoadError(null);
     try {
       const [propRes, floorsRes, tariffsRes, servicesRes] = await Promise.all([
@@ -163,7 +153,6 @@ export function SettingsPage() {
       );
     } finally {
       setIsLoading(false);
-      setIsRefreshing(false);
     }
   }, []);
 
@@ -210,16 +199,6 @@ export function SettingsPage() {
     setSearchParams(nextTab === 'pricing' ? { tab: 'pricing' } : {}, {
       replace: true,
     });
-  };
-
-  const handleResetPropertyForm = () => {
-    if (!propertySettings) return;
-    setName(propertySettings.name);
-    setAddress(propertySettings.address);
-    setTimezone(propertySettings.timezone);
-    setBillingCloseDayText(String(propertySettings.billingCloseDay));
-    setDueDaysText(String(propertySettings.dueDays));
-    setPropertyFormError(null);
   };
 
   const handleSavePropertySettings = async (
@@ -291,33 +270,7 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <h2 className="text-xl font-semibold tracking-tight text-foreground">
-            Cấu hình cơ sở
-          </h2>
-          {!isLoading && !canManageSettings && (
-            <Badge variant="outline">Chỉ xem</Badge>
-          )}
-        </div>
-
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          isDisabled={isRefreshing}
-          onClick={() => void loadAll(true)}
-        >
-          {isRefreshing ? (
-            <Spinner data-icon="inline-start" aria-hidden="true" />
-          ) : (
-            <RefreshCw data-icon="inline-start" aria-hidden="true" />
-          )}
-          Làm mới
-        </Button>
-      </div>
-
+    <div className="space-y-5 pb-20">
       {loadError && (
         <Alert variant="destructive">
           <AlertCircle aria-hidden="true" />
@@ -349,7 +302,7 @@ export function SettingsPage() {
       ) : (
         <div className="grid grid-cols-2 divide-x divide-y divide-border rounded-xl border border-border bg-card sm:grid-cols-4 sm:divide-y-0">
           <div className="p-4">
-            <p className="text-xs font-medium text-muted-foreground">Cơ sở hiện hành</p>
+            <div className="flex flex-wrap items-center gap-2"><p className="text-xs font-medium text-muted-foreground">Cơ sở hiện hành</p>{!canManageSettings && <Badge variant="outline">Chỉ xem</Badge>}</div>
             <p className="mt-1 truncate text-base font-semibold text-foreground">
               {propertySettings?.name ?? '—'}
             </p>
@@ -513,16 +466,6 @@ export function SettingsPage() {
               {canManageSettings && (
                 <CardFooter className="flex justify-end gap-2 border-t border-border px-5 py-3.5 [.border-t]:pt-3.5">
                   <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    isDisabled={!isPropertyDirty || isSavingProperty}
-                    onClick={handleResetPropertyForm}
-                  >
-                    <RotateCcw data-icon="inline-start" aria-hidden="true" />
-                    Hoàn tác
-                  </Button>
-                  <Button
                     type="submit"
                     size="sm"
                     isDisabled={!isPropertyDirty || isSavingProperty}
@@ -540,7 +483,7 @@ export function SettingsPage() {
           <Card className="gap-0 py-0">
             <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-border px-5 py-3.5 [.border-b]:pb-3.5">
               <CardTitle className="text-sm font-semibold text-foreground">
-                Danh sách tầng
+                Danh sách phòng
               </CardTitle>
               {canManageSettings && (
                 <Button
@@ -553,7 +496,7 @@ export function SettingsPage() {
                   }}
                 >
                   <Plus data-icon="inline-start" aria-hidden="true" />
-                  Thêm tầng
+                  Thêm
                 </Button>
               )}
             </CardHeader>
@@ -576,7 +519,7 @@ export function SettingsPage() {
                     Chưa có tầng nào được cấu hình
                   </p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Thêm tầng để tổ chức sơ đồ ma trận phòng và bộ lọc báo cáo.
+                    Thêm tầng và số phòng để tạo danh sách phòng.
                   </p>
                 </div>
               ) : (
@@ -588,8 +531,8 @@ export function SettingsPage() {
                       <TableHead>Số phòng</TableHead>
                       <TableHead>Trạng thái</TableHead>
                       {canManageSettings && (
-                        <TableHead className="w-12 pr-0 text-right">
-                          <span className="sr-only">Thao tác</span>
+                        <TableHead className="w-56 pr-4">
+                          Thao tác
                         </TableHead>
                       )}
                     </TableRow>
@@ -613,40 +556,19 @@ export function SettingsPage() {
                           />
                         </TableCell>
                         {canManageSettings && (
-                          <TableCell className="pr-0 text-right">
-                            <DropdownMenuTrigger>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-xs"
-                                aria-label={`Thao tác ${floor.name}`}
-                              >
-                                <MoreHorizontal aria-hidden="true" />
+                          <TableCell className="pr-4">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Button type="button" variant="outline" size="sm" onClick={() => {
+                                setEditingFloorId(floor.id); setFloorDialogOpen(true);
+                              }}>
+                                <Pencil data-icon="inline-start" aria-hidden="true" /> Chỉnh sửa
                               </Button>
-                              <DropdownMenu>
-                                <DropdownMenuItem
-                                  onAction={() => {
-                                    setEditingFloorId(floor.id);
-                                    setFloorDialogOpen(true);
-                                  }}
-                                >
-                                  <Pencil aria-hidden="true" />
-                                  Chỉnh sửa
-                                </DropdownMenuItem>
-                                {floor.roomCount === 0 && (
-                                  <>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuItem
-                                      variant="destructive"
-                                      onAction={() => setConfirmDeleteFloor(floor)}
-                                    >
-                                      <Trash2 aria-hidden="true" />
-                                      Xóa tầng
-                                    </DropdownMenuItem>
-                                  </>
-                                )}
-                              </DropdownMenu>
-                            </DropdownMenuTrigger>
+                              {floor.roomCount === 0 && (
+                                <Button type="button" variant="ghost" size="icon-xs" aria-label="Xóa tầng" onClick={() => setConfirmDeleteFloor(floor)}>
+                                  <Trash2 aria-hidden="true" />
+                                </Button>
+                              )}
+                            </div>
                           </TableCell>
                         )}
                       </TableRow>

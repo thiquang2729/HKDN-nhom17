@@ -103,7 +103,7 @@ const ROOM_STATUS_META: Record<
 };
 
 const MODULE_LINKS = [
-  { title: 'Phòng & sơ đồ', path: '/admin/rooms' },
+  { title: 'Phòng', path: '/admin/rooms' },
   { title: 'Chỉ số điện nước', path: '/admin/meter-readings' },
   { title: 'Hóa đơn & thu phí', path: '/admin/invoices' },
   { title: 'Công nợ', path: '/admin/debts' },

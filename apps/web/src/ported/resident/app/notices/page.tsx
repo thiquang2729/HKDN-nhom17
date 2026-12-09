@@ -20,7 +20,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
-import { Skeleton } from '@/components/ui/skeleton';
+import { ResidentContentSkeleton } from '@/ported/components/page-skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from '@/components/ui/toast';
@@ -490,6 +490,8 @@ function ResidentNoticesFeed() {
     }
   }
 
+  if (loading) return <ResidentContentSkeleton />;
+
   return (
     <div className="mx-auto max-w-2xl space-y-3 pb-4">
       {/* Thanh điều khiển gọn trên đầu bảng tin mobile */}
@@ -598,24 +600,7 @@ function ResidentNoticesFeed() {
       )}
 
       {/* Dòng thời gian bài đăng (Feed) */}
-      {loading ? (
-        <div className="space-y-3.5">
-          {[1, 2].map((idx) => (
-            <Card key={idx} className="gap-3 p-4">
-              <div className="flex items-center gap-3">
-                <Skeleton className="h-10 w-10 rounded-full" />
-                <div className="flex-1 space-y-1.5">
-                  <Skeleton className="h-3.5 w-1/2" />
-                  <Skeleton className="h-3 w-1/3" />
-                </div>
-              </div>
-              <Skeleton className="h-4 w-3/4" />
-              <Skeleton className="h-16 w-full" />
-              <Skeleton className="h-44 w-full rounded-md" />
-            </Card>
-          ))}
-        </div>
-      ) : filtered.length === 0 ? (
+      {filtered.length === 0 ? (
         <Card className="items-center gap-2 px-6 py-10 text-center">
           <span className="flex h-11 w-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
             <Megaphone className="h-5 w-5" />

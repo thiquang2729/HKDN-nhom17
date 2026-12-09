@@ -31,7 +31,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
-import { Skeleton } from '@/components/ui/skeleton';
+import { ResidentContentSkeleton } from '@/ported/components/page-skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
@@ -540,6 +540,8 @@ function ResidentTicketsContent() {
     setAcceptError('');
   }
 
+  if (loading) return <ResidentContentSkeleton />;
+
   return (
     <div className="mx-auto max-w-3xl space-y-3 pb-4">
       {/* Thanh đầu trang mobile gọn gàng */}
@@ -559,7 +561,7 @@ function ResidentTicketsContent() {
               variant="ghost"
               size="icon-xs"
               aria-label="Tải lại danh sách sự cố"
-              onClick={() => void loadTickets()}
+              onClick={() => { setLoading(true); void loadTickets(); }}
             >
               <RefreshCw className="h-3.5 w-3.5" />
             </Button>
@@ -640,7 +642,7 @@ function ResidentTicketsContent() {
               type="button"
               size="xs"
               variant="outline"
-              onClick={() => void loadTickets()}
+              onClick={() => { setLoading(true); void loadTickets(); }}
             >
               Thử lại
             </Button>
@@ -649,21 +651,7 @@ function ResidentTicketsContent() {
       )}
 
       {/* Danh sách sự cố dạng Mobile Feed */}
-      {loading ? (
-        <div className="space-y-3">
-          {[1, 2].map((idx) => (
-            <Card key={idx} className="gap-3 rounded-xl border p-4 shadow-xs">
-              <div className="flex items-center justify-between">
-                <Skeleton className="h-4 w-24" />
-                <Skeleton className="h-4 w-20" />
-              </div>
-              <Skeleton className="h-4 w-3/4" />
-              <Skeleton className="h-12 w-full" />
-              <Skeleton className="h-36 w-full rounded-md" />
-            </Card>
-          ))}
-        </div>
-      ) : filtered.length === 0 ? (
+      {filtered.length === 0 ? (
         <Card className="items-center gap-2 rounded-xl border px-6 py-10 text-center shadow-xs">
           <span className="flex h-11 w-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
             <Wrench className="h-5 w-5" />

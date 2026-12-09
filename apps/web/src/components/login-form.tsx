@@ -9,6 +9,7 @@ import {
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
+import Link from '@/ported/compat/link';
 import { cn } from '@/lib/utils';
 
 export interface LoginFormProps extends Omit<React.ComponentProps<'form'>, 'onSubmit'> {
@@ -47,9 +48,6 @@ export function LoginForm({
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
             Đăng nhập tài khoản
           </h1>
-          <p className="text-sm text-balance text-muted-foreground">
-            Nhập email và mật khẩu để truy cập hệ thống HKDN
-          </p>
         </div>
 
         {error && (
@@ -110,6 +108,9 @@ export function LoginForm({
         </Field>
 
         <Field>
+          <Link href="/dang-ky" title="Đăng ký tài khoản chủ nhà" className="self-end text-xs font-medium text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2">
+            Đăng ký
+          </Link>
           <Button type="submit" className="w-full" isDisabled={busy}>
             {busy && <Spinner data-icon="inline-start" />}
             {busy ? 'Đang đăng nhập...' : 'Đăng nhập'}

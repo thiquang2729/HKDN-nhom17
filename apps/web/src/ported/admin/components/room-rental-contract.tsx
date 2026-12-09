@@ -1,4 +1,5 @@
 import { FileText, Printer, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import './room-rental-contract.css';
 
 export type RentalContractRoom = {
@@ -10,15 +11,13 @@ export type RentalContractRoom = {
   rentAmountVnd: string;
   requiredDepositVnd: string;
   occupants: number;
+  contractNumber?: string;
+  propertyAddress?: string;
   tenants: { name: string; startsOn: string; endsOn: string }[];
 };
 
 function valueOrBlank(value: string, fallback = '........................................') {
   return value.trim() || fallback;
-}
-
-function editable(label: string) {
-  return <span className="contract-editable" contentEditable suppressContentEditableWarning aria-label={label} title="Bấm để sửa nội dung này">........................................</span>;
 }
 
 function currency(value: string) {
@@ -30,7 +29,10 @@ export function RoomRentalContractLink({ onClick }: { onClick: () => void }) {
   return <button type="button" onClick={onClick} className="contract-open-link"><FileText className="h-4 w-4" aria-hidden="true"/><span>Hợp đồng thuê nhà</span></button>;
 }
 
-export function RoomRentalContractPreview({ room, onClose }: { room: RentalContractRoom; onClose: () => void }) {
+export function RoomRentalContractPreview({ room, onClose, readOnly = false }: { room: RentalContractRoom; onClose: () => void; readOnly?: boolean }) {
+  const editable = (label: string) => (
+    <span className="contract-editable" contentEditable={!readOnly} suppressContentEditableWarning aria-label={label} title={readOnly ? undefined : 'Bấm để sửa nội dung này'}>........................................</span>
+  );
   const code = valueOrBlank(room.code, 'Chưa nhập mã phòng');
   const floor = valueOrBlank(room.floor, 'Chưa nhập tầng');
   const type = valueOrBlank(room.roomType, 'Chưa nhập loại phòng');
@@ -42,18 +44,19 @@ export function RoomRentalContractPreview({ room, onClose }: { room: RentalContr
     ? room.tenants.map((tenant, index) => <li key={`${tenant.name}-${index}`}><strong>{tenant.name}</strong> — đăng ký thuê từ <strong>{new Intl.DateTimeFormat('vi-VN').format(new Date(`${tenant.startsOn.slice(0, 10)}T00:00:00`))}</strong> đến <strong>{new Intl.DateTimeFormat('vi-VN').format(new Date(`${tenant.endsOn.slice(0, 10)}T00:00:00`))}</strong>; CCCD/Hộ chiếu: {editable(`CCCD/Hộ chiếu người thuê ${tenant.name}`)}.</li>)
     : <li>{editable('Họ tên người thuê')} — CCCD/Hộ chiếu: {editable('CCCD/Hộ chiếu người thuê')}.</li>;
 
-  return <div className="contract-preview-overlay" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+  const preview = <div className={readOnly ? "contract-preview-overlay resident-contract-preview" : "contract-preview-overlay"} role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="contract-preview-toolbar" role="toolbar" aria-label="Thao tác hợp đồng">
       <p><FileText className="h-4 w-4"/> Hợp đồng phòng {code}</p>
       <div><button type="button" onClick={() => window.print()}><Printer className="h-4 w-4"/> In hợp đồng</button><button type="button" onClick={onClose} aria-label="Đóng bản xem"><X className="h-4 w-4"/> Đóng</button></div>
     </div>
 
-    <article className="rental-contract-page" contentEditable suppressContentEditableWarning>
+    <article className="rental-contract-page" contentEditable={!readOnly} suppressContentEditableWarning>
       <header className="contract-heading">
         <p className="contract-country">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</p>
         <p className="contract-motto">Độc lập - Tự do - Hạnh phúc</p>
         <p className="contract-rule">________________________</p>
         <h1>HỢP ĐỒNG THUÊ NHÀ Ở</h1>
+        {room.contractNumber && <p>Số: {room.contractNumber}</p>}
       </header>
 
       <section className="contract-preamble">
@@ -81,7 +84,7 @@ export function RoomRentalContractPreview({ room, onClose }: { room: RentalContr
       <section className="contract-section">
         <h2>Điều 1. Thông tin nhà ở cho thuê</h2>
         <p>1. Loại nhà ở: <strong>{type}</strong>.</p>
-        <p>2. Địa chỉ nhà/tòa nhà: {editable('Địa chỉ nhà hoặc tòa nhà')}.</p>
+        <p>2. Địa chỉ nhà/tòa nhà: {room.propertyAddress || editable('Địa chỉ nhà hoặc tòa nhà')}.</p>
         <p>3. Phòng thuê: <strong>{code}</strong>, tại tầng <strong>{floor}</strong>.</p>
         <p>4. Diện tích sử dụng: <strong>{area}</strong>; sức chứa tối đa: <strong>{capacity}</strong>.</p>
         <p>5. Hiện trạng, công năng và trang thiết bị bàn giao: {editable('Hiện trạng và trang thiết bị')}.</p>
@@ -169,6 +172,8 @@ export function RoomRentalContractPreview({ room, onClose }: { room: RentalContr
         <div><strong>BÊN THUÊ (BÊN B)</strong><span>(Ký, ghi rõ họ tên)</span><br/><br/><br/><span>{editable('Họ tên bên thuê ký')}</span></div>
         <div><strong>BÊN CHO THUÊ (BÊN A)</strong><span>(Ký, ghi rõ họ tên)</span><br/><br/><br/><span>{editable('Họ tên bên cho thuê ký')}</span></div>
       </footer>
+      {readOnly && <p className="contract-footer-note">Bản mẫu từ thông tin hợp đồng hiện có; chưa thay thế hợp đồng đã ký.</p>}
     </article>
   </div>;
+  return readOnly ? createPortal(preview, document.body) : preview;
 }

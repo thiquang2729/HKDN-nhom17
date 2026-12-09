@@ -100,7 +100,7 @@ export function ResidentLiveProvider({ children }: { children: ReactNode }) {
   const [readingError, setReadingError] = useState('');
   const [noticeError, setNoticeError] = useState('');
   const [revision, setRevision] = useState(0);
-  const refresh = useCallback(() => setRevision((n) => n + 1), []);
+  const refresh = useCallback(() => { setLoading(true); setRevision((n) => n + 1); }, []);
 
   useEffect(() => {
     let active = true;
@@ -162,7 +162,7 @@ export function ResidentLiveProvider({ children }: { children: ReactNode }) {
 
   const markRead = async (id: string) => {
     await request(tenantId, `/me/resident/notices/${id}/read`, { method: 'POST' });
-    refresh();
+    setRevision((n) => n + 1);
   };
 
   return (
@@ -238,14 +238,6 @@ export function ResidentUsageCard({ kind }: { kind: 'electricity' | 'water' }) {
               {reading ? ` · ${reading.periodLabel}` : ''}
             </span>
           </h3>
-          {reading && (
-            <p className="mt-1.5 text-2xl font-semibold text-charcoal tabular-nums">
-              {format(reading.consumption)}{' '}
-              <span className="text-sm font-normal text-muted-foreground">
-                {unit} · cả phòng
-              </span>
-            </p>
-          )}
         </div>
         {rows.length > 0 && (
           <select
@@ -262,6 +254,14 @@ export function ResidentUsageCard({ kind }: { kind: 'electricity' | 'water' }) {
           </select>
         )}
       </div>
+      {reading && (
+        <p className="text-2xl font-semibold text-charcoal tabular-nums">
+          {format(reading.consumption)}{' '}
+          <span className="whitespace-nowrap text-sm font-normal text-muted-foreground">
+            {unit} · cả phòng
+          </span>
+        </p>
+      )}
       {readingError && (
         <p role="alert" className="text-xs text-red-700">
           {readingError}{' '}
@@ -271,7 +271,7 @@ export function ResidentUsageCard({ kind }: { kind: 'electricity' | 'water' }) {
         </p>
       )}
       {loading ? (
-        <Skeleton className="h-24 w-full" />
+        <div role="status" aria-label="Đang tải chỉ số" className="space-y-3"><Skeleton className="h-7 w-2/3" /><Skeleton className="h-20 w-full" /><Skeleton className="h-28 w-full" /></div>
       ) : !reading ? (
         <p className="text-sm text-muted-foreground">
           Chưa có chỉ số {label.toLowerCase()} được chủ trọ ghi nhận cho phòng của bạn.
@@ -299,16 +299,16 @@ export function ResidentUsageCard({ kind }: { kind: 'electricity' | 'water' }) {
                 {format(reading.previousValue)} / {format(reading.currentValue)}
               </strong>
             </div>
-            <div className="flex justify-between gap-2">
-              <span className="text-muted-foreground">
+            <div className="flex items-start justify-between gap-2">
+              <span className="min-w-0 text-muted-foreground">
                 {reading.billed
                   ? 'Tiền trên hóa đơn của bạn'
                   : 'Tiền dự kiến cả phòng'}
               </span>
-              <strong className="tabular-nums text-charcoal">
+              <strong className="shrink-0 text-right tabular-nums text-charcoal">
                 {reading.amountVnd === null
                   ? 'Chưa có đơn giá'
-                  : money(reading.amountVnd)}
+                  : <span className="whitespace-nowrap">{money(reading.amountVnd)}</span>}
               </strong>
             </div>
             <p className="text-muted-foreground">
@@ -421,7 +421,7 @@ export function ResidentNoticesCard({
         </p>
       )}
       {loading ? (
-        <Skeleton className="h-20 w-full" />
+        <div role="status" aria-label="Đang tải thông báo" className="space-y-3">{[0, 1, 2].map((i) => <div key={i} className="flex gap-3"><Skeleton className="h-9 w-9 shrink-0 rounded-full" /><div className="flex-1 space-y-2"><Skeleton className="h-4 w-3/4" /><Skeleton className="h-3 w-full" /></div></div>)}</div>
       ) : previewNotices.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           Chưa có thông báo nào từ chủ trọ.

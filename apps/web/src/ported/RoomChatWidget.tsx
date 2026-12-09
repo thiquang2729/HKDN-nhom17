@@ -17,7 +17,9 @@ import {
   BubbleGroup,
 } from '@/components/ui/bubble';
 import { Button } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
+import { Skeleton } from '@/components/ui/skeleton';
 
 type ChatRoom = {
   id: string;
@@ -101,10 +103,25 @@ export default function RoomChatWidget({
   const [userId, setUserId] = useState('');
   const [roomId, setRoomId] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [roomsLoaded, setRoomsLoaded] = useState(false);
+  const [loadedMessagesRoomId, setLoadedMessagesRoomId] = useState('');
+  const chatLoading = resident && (!roomsLoaded || Boolean(roomId && loadedMessagesRoomId !== roomId));
   const [text, setText] = useState('');
+  const [draftImage, setDraftImage] = useState<{
+    roomId: string;
+    file: File;
+    previewUrl: string;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
+  const pendingImage = draftImage?.roomId === roomId ? draftImage : null;
+  useEffect(() => {
+    return () => {
+      if (draftImage) URL.revokeObjectURL(draftImage.previewUrl);
+    };
+  }, [draftImage]);
   const [error, setError] = useState('');
   const [mediaUrls, setMediaUrls] = useState<Record<string, string>>({});
+  const [imagePreview, setImagePreview] = useState<{ url: string; name: string } | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const readKey =
@@ -152,6 +169,8 @@ export default function RoomChatWidget({
           ? e.message
           : 'Không tải được danh sách phòng chat.',
       );
+    } finally {
+      setRoomsLoaded(true);
     }
   }, [initialTenantId, resident]);
 
@@ -176,6 +195,8 @@ export default function RoomChatWidget({
         setError(
           e instanceof Error ? e.message : 'Không tải được tin nhắn.',
         );
+      } finally {
+        setLoadedMessagesRoomId(id);
       }
     },
     [headers],
@@ -400,6 +421,7 @@ export default function RoomChatWidget({
         );
       }
       setText('');
+      if (file === pendingImage?.file) setDraftImage(null);
       void loadRooms();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Gửi tin nhắn thất bại.');
@@ -458,7 +480,9 @@ export default function RoomChatWidget({
 
   const messageList = (
     <div className="flex-1 space-y-4 overflow-y-auto bg-background px-3 py-3.5">
-      {!roomId ? (
+      {chatLoading ? (
+        <div role="status" aria-label="Đang tải tin nhắn" className="space-y-5 p-2">{[0, 1, 2, 3, 4].map((i) => <div key={i} className={`flex flex-col gap-2 ${i % 2 ? 'items-end' : 'items-start'}`}><Skeleton className="h-3 w-20" /><Skeleton className={i % 2 ? "h-12 w-2/3 rounded-2xl" : "h-10 w-2/5 rounded-2xl"} /></div>)}</div>
+      ) : !roomId ? (
         <p className="pt-10 text-center text-sm text-muted-foreground">
           Chọn một phòng để xem tin nhắn.
         </p>
@@ -504,18 +528,18 @@ export default function RoomChatWidget({
                           </p>
                         )}
                         {url && m.mediaKind === 'image' && (
-                          <a
-                            href={url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="mt-1.5 block overflow-hidden rounded-lg"
+                          <button
+                            type="button"
+                            onClick={() => setImagePreview({ url, name: m.fileName || "Ảnh" })}
+                            aria-label="Mở ảnh phóng lớn"
+                            className="mt-1.5 block cursor-zoom-in overflow-hidden rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2"
                           >
                             <img
                               src={url}
                               alt={m.fileName || 'Ảnh'}
                               className="max-h-56 max-w-full rounded-lg object-cover"
                             />
-                          </a>
+                          </button>
                         )}
                         {url && m.mediaKind === 'video' && (
                           <video
@@ -524,7 +548,8 @@ export default function RoomChatWidget({
                             className="mt-1.5 max-h-56 max-w-full rounded-lg"
                           />
                         )}
-                        {!url && hasMedia && (
+                        {!url && hasMedia && resident && <Skeleton className="mt-1 h-36 w-48 max-w-full rounded-lg" aria-label="Đang tải tệp" />}
+                        {!url && hasMedia && !resident && (
                           <span className="mt-1 block text-xs opacity-75">
                             Đang tải tệp…
                           </span>
@@ -559,11 +584,54 @@ export default function RoomChatWidget({
           {error}
         </p>
       )}
+      {pendingImage && (
+        <div className="flex items-center gap-3 border-t border-border bg-card px-3 py-2">
+          <img
+            src={pendingImage.previewUrl}
+            alt="Ảnh đang chờ gửi"
+            className="h-16 w-16 shrink-0 rounded-lg border border-border object-contain"
+          />
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+            {pendingImage.file.name || 'Ảnh đã dán'}
+          </span>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setDraftImage(null)}
+            aria-label="Bỏ ảnh đính kèm"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
       <form
         className="flex items-center gap-2 border-t border-border bg-card p-2.5"
+        onPaste={(e) => {
+          const image =
+            Array.from(e.clipboardData.files).find((file) =>
+              file.type.startsWith('image/'),
+            ) ??
+            Array.from(e.clipboardData.items)
+              .find((item) => item.kind === 'file' && item.type.startsWith('image/'))
+              ?.getAsFile();
+          if (!image) return; // Preserve ordinary text paste.
+          e.preventDefault();
+          if (busy) return;
+          if (image.size > 15 * 1024 * 1024) {
+            setError('Ảnh/video phải nhỏ hơn 15 MB.');
+            return;
+          }
+          setError('');
+          setDraftImage({
+            roomId,
+            file: image,
+            previewUrl: URL.createObjectURL(image),
+          });
+        }}
         onSubmit={(e) => {
           e.preventDefault();
-          void send();
+          void send(pendingImage?.file);
         }}
       >
         <label
@@ -576,7 +644,7 @@ export default function RoomChatWidget({
             className="hidden"
             type="file"
             accept="image/*,video/*"
-            disabled={busy}
+            disabled={busy || !!pendingImage}
             onChange={(e) => {
               const f = e.target.files?.[0];
               if (f) void send(f);
@@ -595,7 +663,7 @@ export default function RoomChatWidget({
           type="submit"
           size="icon-sm"
           className="h-9 w-9 shrink-0 rounded-full"
-          isDisabled={busy || !text.trim()}
+          isDisabled={busy || (!text.trim() && !pendingImage)}
           aria-label="Gửi tin nhắn"
         >
           {busy ? <Spinner /> : <Send className="h-4 w-4" />}
@@ -608,7 +676,7 @@ export default function RoomChatWidget({
     <div
       className={
         resident && open
-          ? 'fixed inset-y-0 left-1/2 z-50 flex w-[min(450px,100vw)] -translate-x-1/2 items-center justify-center bg-slate-900/35 p-3'
+          ? 'fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3'
           : 'fixed right-5 bottom-5 z-50 flex flex-col items-end'
       }
     >
@@ -633,13 +701,13 @@ export default function RoomChatWidget({
               <X className="h-4 w-4" />
             </button>
           </header>
-          {!roomId && (
+          {!chatLoading && !roomId && (
             <p className="p-6 text-center text-sm text-muted-foreground">
               Chưa có phòng đang thuê để chat.
             </p>
           )}
           {messageList}
-          {composer}
+          {chatLoading ? <div className="flex items-center gap-2 border-t border-border p-3"><Skeleton className="h-9 w-9 rounded-full" /><Skeleton className="h-9 flex-1 rounded-full" /><Skeleton className="h-9 w-9 rounded-full" /></div> : composer}
         </section>
       )}
 
@@ -816,6 +884,35 @@ export default function RoomChatWidget({
           </div>
         </section>
       )}
+
+      <Dialog
+        open={imagePreview !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setImagePreview(null);
+        }}
+        showCloseButton={false}
+        aria-label="Xem ảnh phóng lớn"
+        className="w-auto max-w-[96vw] overflow-hidden border-0 bg-black text-white shadow-xl"
+      >
+        {imagePreview && (
+          <div className="flex flex-col items-end gap-2">
+            <button
+              type="button"
+              onClick={() => setImagePreview(null)}
+              aria-label="Đóng ảnh"
+              title="Đóng ảnh (Esc)"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 focus-visible:outline-2 focus-visible:outline-white"
+            >
+              <X className="h-6 w-6" />
+            </button>
+            <img
+              src={imagePreview.url}
+              alt={imagePreview.name}
+              className="max-h-[78dvh] max-w-full rounded-md object-contain"
+            />
+          </div>
+        )}
+      </Dialog>
 
       {/* Floating launcher for Admin */}
       <button

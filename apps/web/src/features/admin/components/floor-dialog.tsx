@@ -2,14 +2,12 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
 import {
   Field,
-  FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
@@ -39,20 +37,22 @@ export function FloorDialog({
   onSaved,
 }: FloorDialogProps) {
   const isEditMode = editingFloor !== null;
-  const sortOrderLocked = isEditMode && (editingFloor?.roomCount ?? 0) > 0;
 
   const [name, setName] = React.useState('');
   const [sortOrderText, setSortOrderText] = React.useState('1');
+  const [roomCountText, setRoomCountText] = React.useState('10');
   const [formError, setFormError] = React.useState<string | null>(null);
   const [isSaving, setIsSaving] = React.useState(false);
 
   React.useEffect(() => {
     if (!open) return;
     setFormError(null);
+    setRoomCountText('10');
 
     if (editingFloor) {
       setName(editingFloor.name);
       setSortOrderText(String(editingFloor.sortOrder));
+      setRoomCountText(String(editingFloor.roomCount));
       return;
     }
 
@@ -82,14 +82,17 @@ export function FloorDialog({
       return;
     }
 
+    const roomCount = Number(roomCountText);
+    if (roomCountText.trim() === '' || !Number.isInteger(roomCount) || roomCount < (isEditMode ? 0 : 1) || roomCount > 100 || (!isEditMode && parsedOrder < 0)) {
+      setFormError(isEditMode ? 'Số phòng phải từ 0 đến 100.' : 'Tầng từ 0 đến 100 và số phòng từ 1 đến 100.');
+      return;
+    }
+
     setIsSaving(true);
     try {
       const saved = isEditMode
-        ? await updateFloorApi(editingFloor.id, {
-            name: trimmedName,
-            ...(sortOrderLocked ? {} : { sortOrder: parsedOrder }),
-          })
-        : await createFloorApi({ name: trimmedName, sortOrder: parsedOrder });
+        ? await updateFloorApi(editingFloor.id, { roomCount })
+        : await createFloorApi({ name: trimmedName, sortOrder: parsedOrder, roomCount });
 
       const message = isEditMode
         ? `Đã cập nhật tầng "${saved.name}".`
@@ -116,10 +119,7 @@ export function FloorDialog({
       className="max-w-md"
     >
       <DialogHeader>
-        <DialogTitle>{isEditMode ? 'Chỉnh sửa tầng' : 'Thêm tầng mới'}</DialogTitle>
-        <DialogDescription>
-          Tên tầng và thứ tự hiển thị là duy nhất trong cơ sở.
-        </DialogDescription>
+        <DialogTitle>{isEditMode ? 'Chỉnh sửa phòng' : 'Thêm tầng và phòng'}</DialogTitle>
       </DialogHeader>
 
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -130,6 +130,7 @@ export function FloorDialog({
               <Input
                 id="floor-name"
                 value={name}
+                readOnly={isEditMode}
                 onChange={(event) => setName(event.target.value)}
                 placeholder="Tầng 4 hoặc Tầng trệt"
                 maxLength={80}
@@ -145,17 +146,17 @@ export function FloorDialog({
                 min={-5}
                 max={100}
                 value={sortOrderText}
-                disabled={sortOrderLocked}
+                readOnly={isEditMode}
                 onChange={(event) => setSortOrderText(event.target.value)}
                 required
               />
-              {sortOrderLocked && (
-                <FieldDescription>
-                  Không thể đổi số thứ tự vì đang có {editingFloor.roomCount} phòng gắn trên tầng này.
-                </FieldDescription>
-              )}
             </Field>
           </FieldGroup>
+          <Field className="mt-4">
+            <FieldLabel htmlFor="floor-room-count">Số phòng</FieldLabel>
+            <Input id="floor-room-count" type="number" min={isEditMode ? 0 : 1} max={100}
+              value={roomCountText} onChange={(event) => setRoomCountText(event.target.value)} required />
+          </Field>
         </FieldSet>
 
         {formError && <FieldError>{formError}</FieldError>}
@@ -171,7 +172,7 @@ export function FloorDialog({
           </Button>
           <Button type="submit" isDisabled={isSaving}>
             {isSaving && <Spinner data-icon="inline-start" aria-hidden="true" />}
-            {isEditMode ? 'Lưu thay đổi' : 'Thêm tầng'}
+            {isEditMode ? 'Lưu thay đổi' : 'Thêm'}
           </Button>
         </DialogFooter>
       </form>

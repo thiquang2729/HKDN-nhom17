@@ -19,7 +19,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog';
-import { Skeleton } from '@/components/ui/skeleton';
+import { ResidentCardSkeleton } from '@/ported/components/page-skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { toast } from '@/components/ui/toast';
@@ -299,7 +299,7 @@ export function ResidentInvoiceCard({ user }: { user: PortalUser }) {
     }
   }
 
-  if (loading) return <Skeleton className="h-64 w-full" />;
+  if (loading) return <div role="status" aria-label="Đang tải hóa đơn"><ResidentCardSkeleton rows={5} large /></div>;
   if (!error && !invoice) return null;
 
   return (
@@ -307,7 +307,7 @@ export function ResidentInvoiceCard({ user }: { user: PortalUser }) {
       {error && (
         <div role="alert" className="text-sm text-red-700">
           {error}{' '}
-          <Button size="sm" variant="outline" onClick={() => void load()}>
+          <Button size="sm" variant="outline" onClick={() => { setLoading(true); void load(); }}>
             Thử lại
           </Button>
         </div>

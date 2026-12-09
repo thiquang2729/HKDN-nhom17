@@ -191,9 +191,9 @@ function ResidentPaymentHistory({ tenantId }: { tenantId: string }) {
 
   if (loading) {
     return (
-      <div className="space-y-3">
-        <Skeleton className="h-24 w-full" />
-        <Skeleton className="h-24 w-full" />
+      <div role="status" aria-label="Đang tải lịch sử thanh toán" className="space-y-3">
+        <Skeleton className="h-9 w-full" />
+        {[0, 1, 2].map((i) => <div key={i} className="space-y-3 rounded-lg border border-border p-3"><Skeleton className="h-4 w-2/3" /><Skeleton className="h-5 w-1/2" /><Skeleton className="h-3 w-full" /></div>)}
       </div>
     );
   }
@@ -207,7 +207,7 @@ function ResidentPaymentHistory({ tenantId }: { tenantId: string }) {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setRevision((v) => v + 1)}
+            onClick={() => { setLoading(true); setRevision((v) => v + 1); }}
           >
             Thử lại
           </Button>
@@ -498,27 +498,36 @@ export function ResidentPortalShell({
   return (
     <div className="mx-auto flex min-h-screen w-full max-w-md flex-col border-x border-border bg-slate-50 shadow-sm lg:max-w-none lg:border-x-0 lg:shadow-none">
       <header className="sticky top-0 z-40 shrink-0 bg-primary text-primary-foreground shadow-sm">
-        <div className="mx-auto flex h-14 w-full max-w-5xl items-center justify-between gap-4 px-4 lg:h-16 lg:px-6">
+        <div className="relative mx-auto flex h-14 w-full max-w-5xl items-center justify-between gap-4 px-4 lg:h-16 lg:px-6">
           <Link
             href="/resident"
-            className="flex min-w-0 flex-col justify-center rounded-sm pr-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+            className="flex min-w-0 flex-col justify-center rounded-sm pr-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white lg:hidden"
             aria-label="Về trang chủ cư dân"
           >
             <h1 className="truncate text-sm font-semibold tracking-tight text-white lg:text-base">
-              <span className="lg:hidden">{pageTitle}</span>
-              <span className="hidden lg:inline">HKDN Resident</span>
+              {pageTitle}
             </h1>
-            <span className="truncate text-[11px] font-medium text-sky-200">
-              Cổng cư dân HKDN
-            </span>
+          </Link>
+
+          <Link
+            href="/resident"
+            className={`hidden items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors lg:inline-flex ${
+              pathname === '/resident'
+                ? 'bg-white/15 text-white'
+                : 'text-white/80 hover:bg-white/10 hover:text-white'
+            }`}
+            aria-current={pathname === '/resident' ? 'page' : undefined}
+          >
+            <Home className="h-4 w-4" />
+            <span>Trang chủ</span>
           </Link>
 
           {/* Thanh điều hướng ngang cho Desktop (>= lg) */}
           <nav
             aria-label="Điều hướng cư dân desktop"
-            className="hidden items-center gap-1 lg:flex"
+            className="hidden items-center gap-1 lg:absolute lg:left-1/2 lg:flex lg:-translate-x-1/2"
           >
-            {navItems.map(({ href, label, icon: Icon, active, badge }) => (
+            {navItems.filter(({ href }) => href !== profileUrl && href !== '/resident').map(({ href, label, icon: Icon, active, badge }) => (
               <Link
                 key={label}
                 href={href}
@@ -539,7 +548,7 @@ export function ResidentPortalShell({
             ))}
           </nav>
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1 lg:ml-auto">
             <button
               type="button"
               className="relative flex h-9 w-9 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/15 hover:text-white"

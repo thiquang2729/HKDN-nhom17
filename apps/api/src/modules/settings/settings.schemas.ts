@@ -41,8 +41,12 @@ export const createFloorSchema = z
       .int('Thứ tự tầng phải là số nguyên.')
       .min(-5, 'Thứ tự tầng không nhỏ hơn -5.')
       .max(100, 'Thứ tự tầng không lớn hơn 100.'),
+    roomCount: z.number().int().min(1).max(100).optional(),
   })
-  .strict();
+  .strict()
+  .refine((v) => v.roomCount === undefined || v.sortOrder >= 0, {
+    path: ['sortOrder'], message: 'Tầng tạo phòng phải từ 0 đến 100.',
+  });
 
 export const updateFloorSchema = z
   .object({
@@ -53,6 +57,7 @@ export const updateFloorSchema = z
       .min(-5, 'Thứ tự tầng không nhỏ hơn -5.')
       .max(100, 'Thứ tự tầng không lớn hơn 100.')
       .optional(),
+    roomCount: z.number().int().min(0).max(100).optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, 'Cần ít nhất một trường để cập nhật.');

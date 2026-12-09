@@ -13,12 +13,14 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ResidentCardSkeleton } from '@/ported/components/page-skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { StatusIndicator } from '@/features/admin/components/status-indicator';
 import { usePortalSession } from '@/ported/resident/components/auth/PortalSessionGate';
 import { ResidentUsageCard } from '@/ported/resident/components/portal/resident-live-data';
 import { ResidentInvoiceCard } from '@/ported/resident/components/portal/resident-invoice-card';
+import { RoomRentalContractPreview } from '@/ported/admin/components/room-rental-contract';
 import {
   fetchResidentDashboard,
   money as formatMoney,
@@ -31,74 +33,6 @@ import {
   resolveResidentTenantId,
   type ResidentDebtSummary,
 } from '@/ported/resident/lib/resident-api';
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function printContractSummary(
-  residentName: string,
-  data: ResidentDashboardData,
-) {
-  const win = window.open('', '_blank', 'noopener,noreferrer,width=760,height=900');
-  if (!win) {
-    toast.add({
-      title: 'Không mở được cửa sổ in',
-      description: 'Vui lòng cho phép mở cửa sổ bật lên (pop-up) trên trình duyệt.',
-      type: 'error',
-    });
-    return;
-  }
-  const rows: Array<[string, string]> = [
-    ['Mã hợp đồng', data.contractNumber ?? '—'],
-    ['Cư dân đại diện', residentName],
-    ['Cơ sở / Phòng', `${data.facilityName ?? '—'} · Phòng ${data.roomCode ?? '—'} (${data.floorName ?? '—'})`],
-    ['Ngày bắt đầu', formatDate(data.startsOn)],
-    ['Ngày hết hạn', formatDate(data.endsOn)],
-    ['Giá thuê hàng tháng', formatMoney(data.rentAmountVnd)],
-    ['Tiền cọc phòng', formatMoney(data.requiredDepositVnd)],
-    [
-      'Thành viên trong phòng',
-      data.tenantNames?.length ? data.tenantNames.join(', ') : residentName,
-    ],
-  ];
-  const tableHtml = rows
-    .map(
-      ([label, val]) =>
-        `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(val)}</td></tr>`,
-    )
-    .join('');
-
-  win.document.write(`<!doctype html>
-<html lang="vi">
-<head>
-  <meta charset="utf-8" />
-  <title>Tóm tắt hợp đồng ${escapeHtml(data.contractNumber ?? '')}</title>
-  <style>
-    body { font-family: 'Be Vietnam Pro', Arial, sans-serif; color: #26343d; margin: 32px; line-height: 1.5; }
-    h1 { font-size: 20px; color: #18364c; margin: 0 0 4px; }
-    p.sub { font-size: 13px; color: #55626b; margin: 0 0 20px; }
-    table { width: 100%; border-collapse: collapse; font-size: 14px; }
-    th, td { border: 1px solid #e4e8ea; padding: 10px 12px; text-align: left; }
-    th { width: 38%; background: #f6f7f8; color: #55626b; font-weight: 600; }
-    .footer { margin-top: 24px; font-size: 12px; color: #55626b; }
-  </style>
-</head>
-<body>
-  <h1>Bản tóm tắt hợp đồng thuê phòng</h1>
-  <p class="sub">Xuất từ Cổng cư dân HKDN ngày ${escapeHtml(new Date().toLocaleDateString('vi-VN'))}</p>
-  <table>${tableHtml}</table>
-  <p class="footer">Tài liệu mang tính chất tra cứu thông tin hợp đồng hiện hành của cư dân.</p>
-</body>
-</html>`);
-  win.document.close();
-  win.focus();
-  win.print();
-}
 
 function ResidentDebtCard({ tenantId }: { tenantId: string }) {
   const [debts, setDebts] = useState<ResidentDebtSummary | null>(null);
@@ -191,7 +125,7 @@ function ResidentDebtCard({ tenantId }: { tenantId: string }) {
       </div>
 
       {loading ? (
-        <Skeleton className="h-16 w-full" />
+        <div role="status" aria-label="Đang tải công nợ" className="space-y-3"><Skeleton className="h-10 w-full" /><Skeleton className="h-4 w-3/4" /><Skeleton className="h-4 w-1/2" /></div>
       ) : error ? (
         <p role="alert" className="text-xs text-red-700">
           {error}
@@ -276,6 +210,7 @@ function ResidentDashboard() {
   );
   const [residentLoading, setResidentLoading] = useState(true);
   const [residentError, setResidentError] = useState('');
+  const [contractPreviewOpen, setContractPreviewOpen] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -329,11 +264,7 @@ function ResidentDashboard() {
       <div className="space-y-4 lg:col-span-5">
       <section className="overflow-hidden rounded-xl border border-border bg-white shadow-xs">
         {residentLoading ? (
-          <div className="space-y-3 p-4">
-            <Skeleton className="h-5 w-2/3" />
-            <Skeleton className="h-8 w-1/3" />
-            <Skeleton className="h-4 w-full" />
-          </div>
+          <ResidentCardSkeleton rows={3} large className="border-0 shadow-none" />
         ) : (
           <>
             <div className="bg-gradient-to-br from-primary to-[#244f6e] p-4 text-white">
@@ -432,7 +363,7 @@ function ResidentDashboard() {
               type="button"
               variant="outline"
               size="xs"
-              onClick={() => printContractSummary(user.displayName, residentData)}
+              onClick={() => setContractPreviewOpen(true)}
             >
               <Printer className="h-3.5 w-3.5" data-icon="inline-start" />
               In / Lưu PDF
@@ -441,9 +372,7 @@ function ResidentDashboard() {
         </div>
         {residentLoading ? (
           <div className="space-y-3">
-            <Skeleton className="h-4 w-full" />
-            <Skeleton className="h-4 w-4/5" />
-            <Skeleton className="h-4 w-2/3" />
+            {[0, 1, 2, 3, 4].map((i) => <div key={i} className="flex justify-between gap-4 border-b border-border pb-3"><Skeleton className="h-4 w-2/5" /><Skeleton className="h-4 w-1/4" /></div>)}
           </div>
         ) : residentData?.hasCurrentContract ? (
           <>
@@ -506,6 +435,31 @@ function ResidentDashboard() {
         )}
       </section>
 
+      {contractPreviewOpen && residentData?.hasCurrentContract && (
+        <RoomRentalContractPreview
+          readOnly
+          onClose={() => setContractPreviewOpen(false)}
+          room={{
+            code: residentData.roomCode ?? '',
+            floor: residentData.floorName ?? '',
+            roomType: residentData.roomType ?? '',
+            areaSqm: residentData.areaSqm ?? '',
+            capacity: String(residentData.capacity ?? ''),
+            rentAmountVnd: residentData.rentAmountVnd ?? '',
+            requiredDepositVnd: residentData.requiredDepositVnd ?? '',
+            occupants: residentData.occupantCount ?? 1,
+            contractNumber: residentData.contractNumber ?? '',
+            propertyAddress: residentData.facilityAddress ?? '',
+            tenants: residentData.startsOn && residentData.endsOn
+              ? [{
+                  name: residentData.residentName || user.displayName,
+                  startsOn: residentData.startsOn,
+                  endsOn: residentData.endsOn,
+                }]
+              : [],
+          }}
+        />
+      )}
       <ResidentDebtCard tenantId={tenantId} />
       </div>
 

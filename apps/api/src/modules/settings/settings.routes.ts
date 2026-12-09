@@ -143,6 +143,16 @@ export function createSettingsRouter(portal: PortalContextHelpers): Router {
         return fail(409, `Tên tầng "${input.name}" đã tồn tại.`);
       }
 
+      const codes = Array.from({ length: input.roomCount ?? 0 }, (_, i) =>
+        'P.' + String(input.sortOrder * 100 + i).padStart(3, '0'),
+      );
+      if (codes.length > 0) {
+        const conflict = await tx.room.findFirst({
+          where: { tenantId: ctx.tenantId, code: { in: codes } },
+          select: { code: true },
+        });
+        if (conflict) return fail(409, 'Mã phòng ' + conflict.code + ' đã tồn tại.');
+      }
       const floor = await tx.floor.create({
         data: {
           tenantId: ctx.tenantId,
@@ -150,6 +160,15 @@ export function createSettingsRouter(portal: PortalContextHelpers): Router {
           sortOrder: input.sortOrder,
         },
       });
+      if (codes.length > 0) {
+        await tx.room.createMany({
+          data: codes.map((code) => ({
+            tenantId: ctx.tenantId, code, floor: floor.sortOrder,
+            roomType: '', operationalStatus: 'unconfigured',
+            capacity: 1, rentAmountVnd: 0, requiredDepositVnd: 0,
+          })),
+        });
+      }
       await audit(tx, ctx, 'settings.floor.created', floor.id);
       const roomCount = await tx.room.count({
         where: {
@@ -190,6 +209,43 @@ export function createSettingsRouter(portal: PortalContextHelpers): Router {
           operationalStatus: { not: 'inactive' },
         },
       });
+
+      if (input.roomCount !== undefined) {
+        if ((input.name !== undefined && input.name !== existing.name) ||
+            (input.sortOrder !== undefined && input.sortOrder !== existing.sortOrder)) {
+          return fail(422, 'Không được thay đổi tên hoặc thứ tự tầng khi chỉnh sửa số phòng.');
+        }
+        const delta = input.roomCount - roomCount;
+        if (delta > 0) {
+          if (existing.sortOrder < 0) return fail(422, 'Tầng tạo phòng phải từ 0 đến 100.');
+          const used = await tx.room.findMany({
+            where: { tenantId: ctx.tenantId }, select: { code: true },
+          });
+          const usedCodes = new Set(used.map(room => room.code));
+          const codes = Array.from({length:100}, (_, i) =>
+            'P.' + String(existing.sortOrder * 100 + i).padStart(3, '0'),
+          ).filter(code => !usedCodes.has(code)).slice(0, delta);
+          if (codes.length < delta) return fail(409, 'Không còn đủ mã phòng trống cho tầng này.');
+          await tx.room.createMany({ data: codes.map(code => ({
+            tenantId: ctx.tenantId, code, floor: existing.sortOrder, roomType: '',
+            operationalStatus: 'unconfigured', capacity: 1, rentAmountVnd: 0, requiredDepositVnd: 0,
+          })) });
+        } else if (delta < 0) {
+          // Only blank, unused rooms may be removed. Never discard configured rooms or related data.
+          const removable = { tenantId: ctx.tenantId, floor: existing.sortOrder,
+            operationalStatus: 'unconfigured', contracts: { none: {} },
+            meterReadings: { none: {} }, invoices: { none: {} }, tickets: { none: {} },
+            reservations: { none: {} }, chatMessages: { none: {} } };
+          const candidates = await tx.room.findMany({ where: removable,
+            select: { id: true }, orderBy: { code: 'desc' }, take: -delta });
+          if (candidates.length !== -delta) return fail(409,
+            'Không thể giảm số phòng vì có phòng đã nhập thông tin hoặc đã phát sinh dữ liệu.');
+          const removed = await tx.room.deleteMany({ where: { ...removable, id: { in: candidates.map(room => room.id) } } });
+          if (removed.count !== -delta) return fail(409, 'Danh sách phòng vừa thay đổi. Vui lòng thử lại.');
+        }
+        if (delta !== 0) await audit(tx, ctx, 'settings.floor.rooms.updated', existing.id);
+        return { floor: existing, roomCount: input.roomCount };
+      }
 
       const nextSortOrder = input.sortOrder ?? existing.sortOrder;
       const nextName = input.name ?? existing.name;

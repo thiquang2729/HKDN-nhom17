@@ -188,6 +188,7 @@ export async function fetchFloorsApi(): Promise<{
 export async function createFloorApi(payload: {
   name: string;
   sortOrder: number;
+  roomCount?: number;
 }): Promise<ApiFloorItem> {
   const res = await requestSettings<{ data: ApiFloorItem }>('/me/floors', {
     method: 'POST',
@@ -198,7 +199,7 @@ export async function createFloorApi(payload: {
 
 export async function updateFloorApi(
   floorId: string,
-  payload: { name?: string; sortOrder?: number },
+  payload: { name?: string; sortOrder?: number; roomCount?: number },
 ): Promise<ApiFloorItem> {
   const res = await requestSettings<{ data: ApiFloorItem }>(
     `/me/floors/${floorId}`,

@@ -2,17 +2,17 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { RefreshCw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Spinner } from '@/components/ui/spinner';
+import { toast } from '@/components/ui/toast';
 import {
   Table,
   TableBody,
@@ -21,6 +21,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { EvidencePreviewDialog, type PreviewEvidenceItem } from '@/features/admin/components/evidence-preview-dialog';
+import { refreshFileUrlApi } from '@/lib/files-api';
 import { StatusIndicator } from '@/features/admin/components/status-indicator';
 
 type Hold = {
@@ -36,7 +38,32 @@ type Hold = {
   contractId: string | null;
   refundVnd?: string | null;
   cancellationNote?: string | null;
+  evidenceFileId?: string | null;
+  evidenceFileName?: string | null;
 };
+
+type ReservationRoom = {
+  id: string;
+  code: string;
+  floor: number;
+  roomType: string | null;
+  areaSqm: string | null;
+  capacity: number;
+  occupants: number;
+  rentAmountVnd: string;
+  operationalStatus: string;
+  isExpiringSoon?: boolean;
+  isContractOverdue?: boolean;
+  hasUpcomingContract?: boolean;
+};
+
+function roomStatusLabel(room: ReservationRoom) {
+  if (room.operationalStatus === 'unconfigured') return 'Hãy nhập thông tin phòng';
+  if (room.operationalStatus === 'maintenance') return 'Đang bảo trì';
+  if (room.occupants > 0) return room.isContractOverdue || room.isExpiringSoon ? 'Sắp hết hạn' : 'Đang cho thuê';
+  if (room.operationalStatus === 'reserved' || room.hasUpcomingContract) return 'Đã đặt cọc';
+  return 'Phòng trống';
+}
 
 type Resident = {
   id: string;
@@ -46,6 +73,12 @@ type Resident = {
 };
 
 const API = '/api/v1';
+const depositServiceOptions = [
+  { id: 'parking', label: 'Tiền giữ xe', amount: 100000 },
+  { id: 'trash', label: 'Tiền rác', amount: 50000 },
+  { id: 'wifi', label: 'Tiền WiFi', amount: 100000 },
+] as const;
+type DepositServiceId = (typeof depositServiceOptions)[number]['id'];
 const money = (v: string) =>
   `${new Intl.NumberFormat('vi-VN').format(Number(v))} đ`;
 const date = (v: string) =>
@@ -70,17 +103,19 @@ export function ReservationsManager() {
   const [residents, setResidents] = useState<Resident[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [checkingId, setCheckingId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<Hold | null>(null);
-  const [residentId, setResidentId] = useState('');
-  const [residentMode, setResidentMode] = useState<'existing' | 'new'>(
-    'existing',
+  const [selectedRoom, setSelectedRoom] = useState<ReservationRoom | null>(null);
+  const [depositServices, setDepositServices] = useState<DepositServiceId[]>([]);
+  const depositServicesTotal = depositServiceOptions.reduce(
+    (sum, service) => sum + (depositServices.includes(service.id) ? service.amount : 0),
+    0,
   );
-  const [newResident, setNewResident] = useState({
-    email: '',
-    password: '',
-    nationalId: '',
-  });
+  const [conversionEvidenceUrl, setConversionEvidenceUrl] = useState<string | null>(null);
+  const [evidencePreview, setEvidencePreview] = useState<PreviewEvidenceItem | null>(null);
+  const [evidenceLoading, setEvidenceLoading] = useState<string | null>(null);
+  const [residentId, setResidentId] = useState('');
   const [startsOn, setStartsOn] = useState(dateInput(new Date()));
   const [endsOn, setEndsOn] = useState(
     dateInput(new Date(Date.now() + 365 * 86400000)),
@@ -141,23 +176,83 @@ export function ReservationsManager() {
     void load();
   }, [load]);
 
+  async function openEvidence(row: Hold) {
+    if (!row.evidenceFileId) return;
+    setEvidenceLoading(row.id); setError('');
+    try {
+      const result = await refreshFileUrlApi(row.evidenceFileId);
+      setEvidencePreview({ code: row.roomCode, title: 'Minh chứng thanh toán', subtitle: row.evidenceFileName ?? undefined, previewUrl: new URL(result.url, window.location.origin).href, mediaKind: 'image' });
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không mở được ảnh minh chứng.'); }
+    finally { setEvidenceLoading(null); }
+  }
+
   async function openConvert(row: Hold) {
-    setSelected(row);
+    if (saving || checkingId || row.status !== 'active') return;
+    setCheckingId(row.id);
     setError('');
-    setResidentId('');
-    setResidentMode('existing');
-    setNewResident({ email: '', password: '', nationalId: '' });
-    setStartsOn(dateInput(new Date()));
-    setEndsOn(dateInput(new Date(Date.now() + 365 * 86400000)));
     try {
       const r = await request('/me/residents');
-      setResidents(
-        (r?.data ?? []).filter((x: Resident) => x.status === 'active'),
+      const matches: Resident[] = (r?.data ?? []).filter(
+        (x: Resident) => x.status === 'active' && x.phone === row.phone,
       );
+      if (matches.length === 0) {
+        toast.add({
+          type: 'warning',
+          title: 'Vui lòng tạo tài khoản cư dân trước.',
+          description: 'Tạo tài khoản tại mục Cư dân với số điện thoại trùng phiếu đặt cọc.',
+        });
+        return;
+      }
+      const roomsResponse = await request('/me/rooms');
+      const room = (roomsResponse?.data ?? []).find(
+        (item: ReservationRoom) => item.id === row.roomId,
+      ) as ReservationRoom | undefined;
+      if (!room) throw new Error('Không tìm thấy thông tin phòng của phiếu đặt cọc.');
+      let proofUrl: string | null = null;
+      if (row.evidenceFileId) {
+        try {
+          const result = await refreshFileUrlApi(row.evidenceFileId);
+          const url = new URL(result.url, window.location.origin);
+          if (url.protocol === 'https:' || url.protocol === 'http:') proofUrl = url.href;
+        } catch {
+          // The contract can still be created if the saved evidence cannot be loaded.
+        }
+      }
+      setSelectedRoom(room);
+      setDepositServices([]);
+      setConversionEvidenceUrl(proofUrl);
+      setResidents(matches);
+      setResidentId(matches.length === 1 ? (matches[0]?.id ?? '') : '');
+      setStartsOn(dateInput(new Date()));
+      setEndsOn(dateInput(new Date(Date.now() + 365 * 86400000)));
+      setSelected(row);
     } catch (e) {
       setError(
-        e instanceof Error ? e.message : 'Không tải được danh sách cư dân.',
+        e instanceof Error ? e.message : 'Không tải được thông tin chuyển hợp đồng.',
       );
+    } finally {
+      setCheckingId(null);
+    }
+  }
+
+  async function cancelWithoutRefund(row: Hold) {
+    if (saving || checkingId || row.status !== 'active') return;
+    setSaving(true);
+    setError('');
+    try {
+      await request('/me/reservations/' + row.id + '/cancel', {
+        method: 'POST',
+        body: JSON.stringify({
+          refundVnd: 0,
+          note: 'Hủy giữ chỗ, không hoàn tiền cọc.',
+          evidenceCode: 'CANCEL-' + row.id,
+        }),
+      });
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Không hủy được phiếu.');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -205,14 +300,14 @@ export function ReservationsManager() {
 
   async function convert(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!selected) return;
+    if (!selected || !residentId || saving) return;
     setSaving(true);
     setError('');
     try {
       await request(`/me/reservations/${selected.id}/convert`, {
         method: 'POST',
         body: JSON.stringify({
-          ...(residentMode === 'new' ? { newResident } : { residentId }),
+          residentId,
           startsOn,
           endsOn,
         }),
@@ -228,32 +323,8 @@ export function ReservationsManager() {
     }
   }
 
-  const matches = selected
-    ? residents.filter((r) => r.phone === selected.phone)
-    : [];
-
   return (
     <div className="w-full space-y-5">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">
-            Cọc &amp; giữ chỗ
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Theo dõi tiền cọc, người đặt và hạn giữ phòng 3 ngày.
-          </p>
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => void load()}
-        >
-          <RefreshCw className="h-3.5 w-3.5" data-icon="inline-start" />
-          Tải lại
-        </Button>
-      </header>
-
       {error && !selected && (
         <p
           role="alert"
@@ -286,7 +357,7 @@ export function ReservationsManager() {
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <Table>
+            <Table className="[&_td]:px-3 [&_th]:px-3">
               <TableHeader>
                 <TableRow>
                   <TableHead>Phòng</TableHead>
@@ -295,7 +366,6 @@ export function ReservationsManager() {
                   <TableHead>Ngày nhận</TableHead>
                   <TableHead>Hạn giữ phòng</TableHead>
                   <TableHead>Trạng thái</TableHead>
-                  <TableHead className="text-right">Thao tác</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -316,6 +386,13 @@ export function ReservationsManager() {
                       </TableCell>
                       <TableCell className="tabular-nums">
                         {money(r.amountVnd)}
+                        {r.evidenceFileId && (
+                          <div className="mt-1">
+                            <Button type="button" variant="ghost" size="xs" isDisabled={evidenceLoading !== null} onClick={() => void openEvidence(r)}>
+                              {evidenceLoading === r.id ? 'Đang tải…' : 'Xem minh chứng'}
+                            </Button>
+                          </div>
+                        )}
                       </TableCell>
                       <TableCell className="tabular-nums">
                         {date(r.receivedAt)}
@@ -325,20 +402,19 @@ export function ReservationsManager() {
                       </TableCell>
                       <TableCell>
                         <StatusIndicator label={meta.label} tone={meta.tone} />
-                        {r.refundVnd != null && (
+                        {r.refundVnd != null && Number(r.refundVnd) > 0 && (
                           <div className="mt-1 text-xs text-muted-foreground tabular-nums">
                             Đã hoàn: {money(r.refundVnd)}
                           </div>
                         )}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex justify-end gap-2">
+                        {(r.status === 'active' || r.status === 'expired') && (
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
                           {r.status === 'expired' && (
                             <Button
                               type="button"
                               variant="outline"
                               size="xs"
-                              isDisabled={saving}
+                              isDisabled={saving || checkingId !== null}
                               onClick={() => void cancel(r)}
                             >
                               Xử lý cọc
@@ -349,9 +425,10 @@ export function ReservationsManager() {
                               <Button
                                 type="button"
                                 size="xs"
-                                isDisabled={saving}
+                                isDisabled={saving || checkingId !== null}
                                 onClick={() => void openConvert(r)}
                               >
+                                {checkingId === r.id && <Spinner data-icon="inline-start" />}
                                 Chuyển thành hợp đồng
                               </Button>
                               <Button
@@ -359,14 +436,16 @@ export function ReservationsManager() {
                                 variant="outline"
                                 size="xs"
                                 className="border-rose-200 text-rose-700 hover:bg-rose-50"
-                                isDisabled={saving}
-                                onClick={() => void cancel(r)}
+                                isDisabled={saving || checkingId !== null}
+                                onClick={() => void cancelWithoutRefund(r)}
+                                aria-label="Hủy giữ chỗ và không hoàn tiền cọc"
                               >
                                 Hủy giữ chỗ
                               </Button>
                             </>
                           )}
                         </div>
+                        )}
                       </TableCell>
                     </TableRow>
                   );
@@ -377,121 +456,113 @@ export function ReservationsManager() {
         )}
       </section>
 
+      <EvidencePreviewDialog item={evidencePreview} onOpenChange={(open) => { if (!open) setEvidencePreview(null); }} />
+
       <Dialog
         open={selected !== null}
         onOpenChange={(open) => {
           if (!open && !saving) setSelected(null);
         }}
-        className="max-w-lg"
+        className="max-w-2xl"
       >
         <DialogHeader>
           <DialogTitle>
             Chuyển thành hợp đồng · {selected?.roomCode}
           </DialogTitle>
-          <DialogDescription>
-            {selected
-              ? `Phiếu của ${selected.fullName} · ${selected.phone} · Cọc chuyển sang hợp đồng: ${money(selected.amountVnd)}`
-              : ''}
-          </DialogDescription>
         </DialogHeader>
 
-        {selected && (
+        {selected && selectedRoom && (
           <form onSubmit={convert} className="grid gap-4">
-            <div className="flex border-b border-border">
-              <button
-                type="button"
-                onClick={() => setResidentMode('existing')}
-                className={`px-3 py-2 text-sm ${
-                  residentMode === 'existing'
-                    ? 'border-b-2 border-primary font-medium text-primary'
-                    : 'text-muted-foreground'
-                }`}
-              >
-                Chọn cư dân
-              </button>
-              <button
-                type="button"
-                onClick={() => setResidentMode('new')}
-                className={`px-3 py-2 text-sm ${
-                  residentMode === 'new'
-                    ? 'border-b-2 border-primary font-medium text-primary'
-                    : 'text-muted-foreground'
-                }`}
-              >
-                Tạo tài khoản mới
-              </button>
-            </div>
-
-            {residentMode === 'existing' ? (
-              <>
-                <label className="text-sm text-foreground">
-                  Cư dân có tài khoản
-                  <select
-                    required
-                    value={residentId}
-                    onChange={(e) => setResidentId(e.target.value)}
-                    className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-                  >
-                    <option value="">Chọn cư dân cùng số điện thoại</option>
-                    {matches.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.displayName} · {r.phone}
-                      </option>
-                    ))}
-                  </select>
+            <section aria-label="Thông tin phòng" className="rounded-lg border border-border bg-card p-4">
+              <h3 className="mb-3 text-sm font-semibold text-foreground">Thông tin phòng</h3>
+              <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
+                {[
+                  ['Mã phòng', selectedRoom.code],
+                  ['Tầng', selectedRoom.floor],
+                  ['Loại phòng', selectedRoom.roomType || '—'],
+                  ['Diện tích', selectedRoom.areaSqm === null ? '—' : new Intl.NumberFormat('vi-VN').format(Number(selectedRoom.areaSqm)) + ' m²'],
+                  ['Sức chứa', selectedRoom.capacity + ' người'],
+                  ['Số người đang ở', selectedRoom.occupants + ' người'],
+                  ['Tiền thuê/tháng', money(selectedRoom.rentAmountVnd)],
+                  ['Tình trạng', roomStatusLabel(selectedRoom)],
+                ].map(([label, value]) => (
+                  <div key={label} className="flex items-baseline justify-between gap-3">
+                    <dt className="text-muted-foreground">{label}</dt>
+                    <dd className="text-right font-medium text-foreground tabular-nums">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+            <fieldset disabled={saving} aria-label="Dịch vụ" className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-4">
+              {depositServiceOptions.map(service => (
+                <label key={service.id} className="flex min-w-0 cursor-pointer flex-col gap-1 text-sm text-foreground">
+                  <span className="flex items-center gap-2 font-medium">
+                    <span>{service.label}</span>
+                    <input
+                      type="checkbox"
+                      checked={depositServices.includes(service.id)}
+                      onChange={event => {
+                        const checked = event.target.checked;
+                        setDepositServices(current => checked ? [...current, service.id] : current.filter(id => id !== service.id));
+                      }}
+                      className="size-4 shrink-0 accent-primary cursor-pointer"
+                    />
+                  </span>
+                  <span className="tabular-nums text-muted-foreground">{money(String(service.amount))}</span>
                 </label>
-                {matches.length === 0 && (
-                  <p className="text-xs text-amber-800">
-                    Chưa có cư dân có số điện thoại khớp phiếu.
-                  </p>
-                )}
-              </>
-            ) : (
-              <>
-                <p className="rounded-md bg-muted/60 px-3 py-2 text-sm text-foreground">
-                  Tạo tài khoản cho {selected.fullName} · {selected.phone}
+              ))}
+              <div className="flex flex-col gap-1 border-l border-border pl-3 text-sm text-foreground">
+                <span className="font-medium">Tổng tiền</span>
+                <output aria-live="polite" className="font-semibold tabular-nums text-primary">{money(String(depositServicesTotal))}</output>
+              </div>
+            </fieldset>
+            
+            <p className="rounded border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-slate-800">
+              Tiền cọc phòng: <strong className="font-semibold">{money(selected.amountVnd)}</strong>
+            </p>
+            <section className="space-y-2" aria-label="Minh chứng thanh toán">
+              <h3 className="text-sm font-medium text-foreground">Minh chứng thanh toán</h3>
+              {conversionEvidenceUrl ? (
+                <a href={conversionEvidenceUrl} target="_blank" rel="noreferrer" className="block rounded-lg border border-border bg-muted/30 p-2" aria-label="Xem ảnh minh chứng đầy đủ">
+                  <img
+                    src={conversionEvidenceUrl}
+                    alt={selected.evidenceFileName || 'Minh chứng thanh toán tiền cọc'}
+                    className="mx-auto max-h-44 max-w-full rounded object-contain"
+                    onError={() => setConversionEvidenceUrl(null)}
+                  />
+                </a>
+              ) : (
+                <p className="rounded-lg bg-muted/50 px-4 py-3 text-sm text-muted-foreground">
+                  {selected.evidenceFileId ? 'Không tải được ảnh minh chứng đã lưu.' : 'Chưa có ảnh minh chứng.'}
                 </p>
-                <label className="space-y-1 text-sm text-foreground">
-                  <span>Email</span>
-                  <Input
-                    required
-                    type="email"
-                    value={newResident.email}
-                    onChange={(e) =>
-                      setNewResident((v) => ({ ...v, email: e.target.value }))
-                    }
-                  />
-                </label>
-                <label className="space-y-1 text-sm text-foreground">
-                  <span>Mật khẩu</span>
-                  <Input
-                    required
-                    type="password"
-                    minLength={8}
-                    value={newResident.password}
-                    onChange={(e) =>
-                      setNewResident((v) => ({
-                        ...v,
-                        password: e.target.value,
-                      }))
-                    }
-                  />
-                </label>
-                <label className="space-y-1 text-sm text-foreground">
-                  <span>Số CCCD/CMND</span>
-                  <Input
-                    required
-                    value={newResident.nationalId}
-                    onChange={(e) =>
-                      setNewResident((v) => ({
-                        ...v,
-                        nationalId: e.target.value,
-                      }))
-                    }
-                  />
-                </label>
-              </>
-            )}
+              )}
+            </section>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="space-y-1 text-sm text-foreground">
+                <span>Họ và tên</span>
+                <Input value={selected.fullName} readOnly />
+              </label>
+              <label className="space-y-1 text-sm text-foreground">
+                <span>Số điện thoại</span>
+                <Input value={selected.phone} readOnly />
+              </label>
+            </div>
+            <label className="text-sm text-foreground">
+              Cư dân có tài khoản
+              <select
+                required
+                value={residentId}
+                onChange={(e) => setResidentId(e.target.value)}
+                className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+              >
+                <option value="">Chọn cư dân cùng số điện thoại</option>
+                {residents.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.displayName} · {r.phone}
+                  </option>
+                ))}
+              </select>
+            </label>
 
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="space-y-1 text-sm text-foreground">
@@ -531,10 +602,7 @@ export function ReservationsManager() {
               </Button>
               <Button
                 type="submit"
-                isDisabled={
-                  saving ||
-                  (residentMode === 'existing' && matches.length === 0)
-                }
+                isDisabled={saving || !residentId}
               >
                 {saving ? 'Đang tạo…' : 'Tạo hợp đồng'}
               </Button>

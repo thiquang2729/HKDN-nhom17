@@ -18,7 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
-import { Skeleton } from '@/components/ui/skeleton';
+import { ResidentContentSkeleton } from '@/ported/components/page-skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { uploadFileApi } from '@/lib/files-api';
@@ -297,15 +297,7 @@ function ResidentAccountContent() {
     }
   }
 
-  if (loading) {
-    return (
-      <div className="mx-auto max-w-lg space-y-3 pb-4">
-        <Skeleton className="h-28 w-full rounded-xl" />
-        <Skeleton className="h-36 w-full rounded-xl" />
-        <Skeleton className="h-56 w-full rounded-xl" />
-      </div>
-    );
-  }
+  if (loading) return <ResidentContentSkeleton />;
 
   if (!user) {
     return (

@@ -38,7 +38,7 @@ function createSettingsTestHarness() {
       updatedAt: new Date('2026-11-01T00:00:00Z'),
     },
   ];
-  const roomsState = [
+  const roomsState: Array<{floor:number; operationalStatus:string; code?:string}> = [
     { floor: 1, operationalStatus: 'available' },
     { floor: 1, operationalStatus: 'maintenance' },
   ];
@@ -123,7 +123,17 @@ function createSettingsTestHarness() {
       },
     },
     room: {
-      findMany: async () => roomsState,
+      findMany: async (args?: {where?:{floor?:number;operationalStatus?:string};take?:number}) => {
+        if (args?.where?.operationalStatus === "unconfigured") return roomsState.filter(r => r.floor === args.where?.floor && r.operationalStatus === "unconfigured").map(r => ({...r,id:r.code})).sort((a,b)=>(b.code??"").localeCompare(a.code??"")).slice(0,args.take);
+        return roomsState;
+      },
+      deleteMany: async ({where}: {where:{id:{in:string[]}}}) => {
+        const before = roomsState.length;
+        for (let i = roomsState.length - 1; i >= 0; i--) if (roomsState[i]?.code && where.id.in.includes(roomsState[i]!.code!)) roomsState.splice(i,1);
+        return {count:before-roomsState.length};
+      },
+      findFirst: async ({where}: {where:{code:{in:string[]}}}) => roomsState.find(r => r.code && where.code.in.includes(r.code)) ?? null,
+      createMany: async ({data}: {data:Array<{floor:number; operationalStatus:string; code:string}>}) => { roomsState.push(...data); return {count:data.length}; },
       count: async ({ where }: { where: { floor: number } }) =>
         roomsState.filter((r) => r.floor === where.floor && r.operationalStatus !== 'inactive')
           .length,
@@ -175,10 +185,45 @@ function createSettingsTestHarness() {
   };
   app.use(errorHandler);
 
-  return { app, auditLogs };
+  return { app, auditLogs, roomsState };
 }
 
 describe('settings.routes', () => {
+  it('resizes a floor while preserving configured rooms and locked floor identity', async () => {
+    const { app, roomsState } = createSettingsTestHarness();
+    const route = '/api/v1/me/floors/' + FLOOR_1_ID;
+    const increased = await request(app).patch(route).send({roomCount:5});
+    expect(increased.status).toBe(200); expect(increased.body.data.roomCount).toBe(5);
+    expect(roomsState.filter(r=>r.operationalStatus==='unconfigured').map(r=>r.code)).toEqual(['P.100','P.101','P.102']);
+    const decreased = await request(app).patch(route).send({roomCount:3});
+    expect(decreased.status).toBe(200); expect(roomsState.filter(r=>r.floor===1)).toHaveLength(3);
+    expect(roomsState.filter(r=>r.operationalStatus==='unconfigured').map(r=>r.code)).toEqual(['P.100']);
+    const locked = await request(app).patch(route).send({roomCount:3,name:'Changed'});
+    expect(locked.status).toBe(422);
+    const blocked = await request(app).patch(route).send({roomCount:1});
+    expect(blocked.status).toBe(409); expect(roomsState.filter(r=>r.floor===1)).toHaveLength(3);
+  });
+  it('creates ten unconfigured rooms with automatic floor-based codes', async () => {
+    const { app, roomsState } = createSettingsTestHarness();
+    const res = await request(app).post('/api/v1/me/floors').send({name:'Tầng 3',sortOrder:3,roomCount:10});
+    expect(res.status).toBe(201);
+    expect(res.body.data.roomCount).toBe(10);
+    const newlyCreated = roomsState.filter(r => r.floor === 3);
+    expect(newlyCreated.map(r => r.code)).toEqual(Array.from({length:10},(_,i)=>'P.'+(300+i)));
+    expect(newlyCreated.every(r => r.operationalStatus === 'unconfigured')).toBe(true);
+    const duplicate = await request(app).post('/api/v1/me/floors').send({name:'Tầng 3 khác',sortOrder:3,roomCount:10});
+    expect(duplicate.status).toBe(409);
+    expect(roomsState.filter(r => r.floor === 3)).toHaveLength(10);
+    const invalid = await request(app).post('/api/v1/me/floors').send({name:'Tầng 4',sortOrder:4,roomCount:101});
+    expect(invalid.status).toBe(422);
+  });
+  it('rejects a generated room code already used in the property', async () => {
+    const { app, roomsState } = createSettingsTestHarness();
+    roomsState.push({floor:1,operationalStatus:'inactive',code:'P.300'});
+    const response = await request(app).post('/api/v1/me/floors').send({name:'Tầng 3',sortOrder:3,roomCount:10});
+    expect(response.status).toBe(409);
+    expect(roomsState.filter(r => r.floor === 3)).toHaveLength(0);
+  });
   it('blocks manager and resident from mutating property settings and floors (403)', async () => {
     const { app } = createSettingsTestHarness();
 

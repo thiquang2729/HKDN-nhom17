@@ -32,6 +32,7 @@ interface EvidenceUploadFieldProps {
   purpose?: FilePurpose | undefined;
   required?: boolean;
   hint?: string;
+  minimalLabels?: boolean;
   accept?: string;
   variant?: 'compact' | 'preview-card' | undefined;
   allowSample?: boolean | undefined;
@@ -112,6 +113,7 @@ export function EvidenceUploadField({
   label,
   required = false,
   hint,
+  minimalLabels = false,
   accept = 'image/png,image/jpeg,image/webp,application/pdf',
   variant = 'compact',
   allowSample = false,
@@ -215,9 +217,9 @@ export function EvidenceUploadField({
             <span className="text-[var(--status-overdue)]" aria-hidden="true">
               *
             </span>
-          ) : (
+          ) : !minimalLabels ? (
             <span className="text-xs font-normal text-muted-foreground">(tùy chọn)</span>
-          )}
+          ) : null}
         </FieldLabel>
         {variant === 'preview-card' ? (
           <div className="flex items-center gap-3 text-xs">
@@ -232,9 +234,11 @@ export function EvidenceUploadField({
                 Dùng ảnh mẫu thử
               </Button>
             )}
-            <span className="font-medium text-muted-foreground">
-              {value ? '1 tệp đính kèm' : 'Chưa đính kèm'}
-            </span>
+            {(!minimalLabels || value) && (
+              <span className="font-medium text-muted-foreground">
+                {value ? '1 tệp đính kèm' : 'Chưa đính kèm'}
+              </span>
+            )}
           </div>
         ) : (
           allowSample && (
@@ -272,9 +276,11 @@ export function EvidenceUploadField({
           <div className="flex min-w-0 items-center gap-2.5 text-xs text-muted-foreground">
             <Paperclip aria-hidden="true" className="size-4 shrink-0" />
             <span className="truncate">
-              {acceptsPdf
-                ? 'Chưa chọn tệp (hỗ trợ PNG, JPG, WebP hoặc PDF · tối đa 5 MB)'
-                : 'Chưa chọn ảnh (hỗ trợ PNG, JPG, WebP · tối đa 5 MB)'}
+              {minimalLabels
+                ? (acceptsPdf ? 'Chưa chọn tệp' : 'Chưa chọn ảnh')
+                : acceptsPdf
+                  ? 'Chưa chọn tệp (hỗ trợ PNG, JPG, WebP hoặc PDF · tối đa 5 MB)'
+                  : 'Chưa chọn ảnh (hỗ trợ PNG, JPG, WebP · tối đa 5 MB)'}
             </span>
           </div>
           <Button

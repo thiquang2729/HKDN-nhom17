@@ -45,7 +45,7 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
     items: [
       {
         id: 'rooms',
-        label: 'Phòng & sơ đồ',
+        label: 'Phòng',
         path: '/admin/rooms',
         screenCode: 'A02 / A03',
         icon: LayoutGrid,

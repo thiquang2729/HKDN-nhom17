@@ -1,8 +1,10 @@
 import * as React from 'react';
-import { Bell, CalendarDays, CheckCircle2, FileText, Plus, Printer, RefreshCw, Search, Settings2, Trash2, UserPlus, X } from 'lucide-react';
+import { Bell, CalendarDays, CheckCircle2, Ellipsis, FileText, Plus, Printer, RefreshCw, Search, Settings2, Trash2, UserPlus, X } from 'lucide-react';
 import { useOutletContext } from 'react-router-dom';
 import { Dialog, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { toast } from '@/components/ui/toast';
 import { StatusIndicator, type StatusTone } from '@/features/admin/components/status-indicator';
 import { fetchWithSessionRefresh, resolveAdminTenantId } from '@/features/admin/lib/tenant-context';
@@ -236,8 +238,6 @@ export function ContractsPage() {
 
   const selected = contracts.find((item) => item.id === selectedId) ?? null;
   const createRoom = options.rooms.find((room) => room.id === roomId);
-  const activeCount = contracts.filter((item) => stateOf(item) === 'active').length;
-  const upcomingCount = contracts.filter((item) => stateOf(item) === 'upcoming').length;
   const availableServices = options.services ?? [];
 
   function openCreate() {
@@ -461,60 +461,6 @@ export function ContractsPage() {
 
   return (
     <div className="mx-auto max-w-7xl space-y-5">
-      <header className="flex flex-col justify-between gap-4 border-b border-border pb-4 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">Hợp đồng</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Theo dõi thời hạn thuê, người ở và dịch vụ đăng ký theo từng hợp đồng.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {role === 'admin' && (
-            <button
-              type="button"
-              onClick={() => void sendExpiryReminders()}
-              disabled={saving || loading}
-              className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-card px-3 text-sm hover:bg-accent disabled:opacity-50"
-            >
-              <Bell className="h-4 w-4" />
-              Nhắc hết hạn 30/15 ngày
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => void load()}
-            disabled={loading}
-            className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-card px-3 text-sm"
-          >
-            <RefreshCw className="h-4 w-4" />
-            Làm mới
-          </button>
-          <button
-            type="button"
-            onClick={openCreate}
-            className="inline-flex h-9 items-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground"
-          >
-            <Plus className="h-4 w-4" />
-            Tạo hợp đồng
-          </button>
-        </div>
-      </header>
-
-      <section className="grid grid-cols-3 divide-x divide-border rounded-xl border border-border bg-card">
-        {[
-          ['Tổng hợp đồng', String(contracts.length)],
-          ['Đang hiệu lực', String(activeCount)],
-          ['Sắp bắt đầu', String(upcomingCount)],
-        ].map(([label, value]) => (
-          <div key={label} className="px-4 py-3.5">
-            <p className="text-xs text-muted-foreground">{label}</p>
-            <p className="mt-1 text-2xl font-semibold text-foreground tabular-nums">
-              {loading ? '—' : value}
-            </p>
-          </div>
-        ))}
-      </section>
-
       {error && !createOpen && !servicesDialogOpen && (
         <p
           role="alert"
@@ -552,6 +498,24 @@ export function ContractsPage() {
               <option value="expired">Đã hết hạn</option>
               <option value="terminated">Đã kết thúc</option>
             </select>
+            <DropdownMenuTrigger>
+              <Button type="button" variant="outline" size="icon" aria-label="Thao tác hợp đồng" title="Thao tác hợp đồng" className="self-end sm:self-auto">
+                <Ellipsis className="h-4 w-4" />
+              </Button>
+              <DropdownMenu aria-label="Thao tác hợp đồng">
+                <DropdownMenuItem id="create" onAction={openCreate} textValue="Tạo hợp đồng">
+                  <Plus className="h-4 w-4" /> Tạo hợp đồng
+                </DropdownMenuItem>
+                <DropdownMenuItem id="refresh" isDisabled={loading} onAction={() => void load()} textValue="Làm mới">
+                  <RefreshCw className="h-4 w-4" /> Làm mới
+                </DropdownMenuItem>
+                {role === 'admin' && (
+                  <DropdownMenuItem id="remind" isDisabled={saving || loading} onAction={() => void sendExpiryReminders()} textValue="Nhắc hết hạn 30/15 ngày">
+                    <Bell className="h-4 w-4" /> Nhắc hết hạn 30/15 ngày
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenu>
+            </DropdownMenuTrigger>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-left text-sm">
