@@ -12,31 +12,24 @@ import { resolveAdminTenantId } from '@/features/admin/lib/tenant-context';
 import { recordManualPaymentApi } from '@/features/admin/lib/billing-api';
 import { refreshFileUrlApi } from '@/lib/files-api';
 import {
-  loadBank,
   paymentApi,
   paymentMoney,
-  type BankDetails,
   type ReviewRequest,
 } from '@/lib/payment-requests-api';
 
-const emptyBank = { bankName: '', accountNumber: '', accountName: '' };
-
 export function PaymentRequestsPanel({
-  role,
+  invoiceIds,
   onUpdated,
 }: {
-  role: string;
+  invoiceIds?: ReadonlySet<string>;
   onUpdated: () => void;
 }) {
   const [rows, setRows] = useState<ReviewRequest[]>([]);
-  const [bank, setBank] = useState<BankDetails>(emptyBank);
-  const [draft, setDraft] = useState<BankDetails>(emptyBank);
   const [tenantId, setTenantId] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [formError, setFormError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [bankOpen, setBankOpen] = useState(false);
   const [review, setReview] = useState<{
     row: ReviewRequest;
     action: 'approve' | 'reject';
@@ -47,13 +40,9 @@ export function PaymentRequestsPanel({
   const load = useCallback(async () => {
     try {
       const id = await resolveAdminTenantId();
-      const [items, details] = await Promise.all([
-        paymentApi<ReviewRequest[]>(id, '/me/payment-requests'),
-        loadBank(id),
-      ]);
+      const items = await paymentApi<ReviewRequest[]>(id, '/me/payment-requests');
       setTenantId(id);
       setRows(items);
-      setBank(details);
       setError('');
     } catch (e) {
       setError(
@@ -71,26 +60,6 @@ export function PaymentRequestsPanel({
     const timer = window.setInterval(() => void load(), 30000);
     return () => window.clearInterval(timer);
   }, [load]);
-
-  async function saveBank() {
-    setBusy(true);
-    setFormError('');
-    try {
-      const details = await paymentApi<BankDetails>(
-        tenantId,
-        '/me/payment-instructions',
-        { method: 'PATCH', body: JSON.stringify(draft) },
-      );
-      setBank(details);
-      setBankOpen(false);
-    } catch (e) {
-      setFormError(
-        e instanceof Error ? e.message : 'Không lưu được tài khoản.',
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function decide() {
     if (!review || busy) return;
@@ -142,35 +111,12 @@ export function PaymentRequestsPanel({
     }
   }
 
+  const visibleRows = invoiceIds ? rows.filter(row => invoiceIds.has(row.invoiceId)) : rows;
+
   return (
     <Card>
       <CardHeader>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle>Yêu cầu thanh toán của cư dân ({rows.length})</CardTitle>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" onClick={() => void load()}>
-              Làm mới
-            </Button>
-            {role === 'admin' && (
-              <Button
-                variant="outline"
-                size="sm"
-                isDisabled={!tenantId}
-                onClick={() => {
-                  setDraft(bank);
-                  setFormError('');
-                  setBankOpen(true);
-                }}
-              >
-                Cấu hình chuyển khoản
-              </Button>
-            )}
-          </div>
-        </div>
-        <p className="text-sm text-muted-foreground">
-          Chỉ xác nhận khi đã kiểm tra và thực nhận tiền. Hóa đơn, công nợ và
-          sổ quỹ sẽ được cập nhật cùng lúc.
-        </p>
+        <CardTitle>Yêu cầu thanh toán của cư dân ({visibleRows.length})</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
         {error && (
@@ -180,7 +126,7 @@ export function PaymentRequestsPanel({
         )}
         {loading ? (
           <p className="text-sm text-muted-foreground">Đang tải...</p>
-        ) : rows.length === 0 ? (
+        ) : visibleRows.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             Không có yêu cầu đang chờ xác nhận.
           </p>
@@ -196,7 +142,7 @@ export function PaymentRequestsPanel({
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row) => (
+                {visibleRows.map((row) => (
                   <tr key={row.id} className="border-b">
                     <td className="p-2">
                       <strong>
@@ -262,67 +208,6 @@ export function PaymentRequestsPanel({
           </div>
         )}
       </CardContent>
-
-      <Dialog
-        open={bankOpen}
-        onOpenChange={(v) => {
-          if (!busy) setBankOpen(v);
-        }}
-      >
-        <DialogHeader>
-          <DialogTitle>Thông tin nhận chuyển khoản</DialogTitle>
-          <DialogDescription>
-            Thông tin này hiển thị cho cư dân thuộc nhà trọ.
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          className="space-y-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void saveBank();
-          }}
-        >
-          <label className="block text-sm">
-            Ngân hàng
-            <Input
-              required
-              maxLength={120}
-              value={draft.bankName}
-              onChange={(e) => setDraft({ ...draft, bankName: e.target.value })}
-            />
-          </label>
-          <label className="block text-sm">
-            Số tài khoản
-            <Input
-              required
-              maxLength={40}
-              value={draft.accountNumber}
-              onChange={(e) =>
-                setDraft({ ...draft, accountNumber: e.target.value })
-              }
-            />
-          </label>
-          <label className="block text-sm">
-            Chủ tài khoản
-            <Input
-              required
-              maxLength={160}
-              value={draft.accountName}
-              onChange={(e) =>
-                setDraft({ ...draft, accountName: e.target.value })
-              }
-            />
-          </label>
-          {formError && (
-            <p role="alert" className="text-sm text-red-700">
-              {formError}
-            </p>
-          )}
-          <Button type="submit" isDisabled={busy} className="w-full">
-            Lưu tài khoản
-          </Button>
-        </form>
-      </Dialog>
 
       <Dialog
         open={review !== null}

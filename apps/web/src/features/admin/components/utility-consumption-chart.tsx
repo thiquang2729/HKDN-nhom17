@@ -34,6 +34,8 @@ const FILTER_OPTIONS: readonly { value: UtilityFilter; label: string }[] = [
 
 interface UtilityConsumptionChartProps {
   data: readonly UtilitySeriesPoint[];
+  showMonthNavigation?: boolean;
+  showControls?: boolean;
 }
 
 function renderUtilityDot(
@@ -70,9 +72,10 @@ function renderUtilityDot(
   };
 }
 
-export function UtilityConsumptionChart({ data }: UtilityConsumptionChartProps) {
+export function UtilityConsumptionChart({ data, showMonthNavigation = true, showControls = true }: UtilityConsumptionChartProps) {
   const [filter, setFilter] = React.useState<UtilityFilter>('both');
-  const { visibleData, canPrev, canNext, goPrev, goNext } = useMonthWindow(data, 6);
+  const { visibleData: monthWindow, canPrev, canNext, goPrev, goNext } = useMonthWindow(data, 6);
+  const visibleData = showMonthNavigation ? monthWindow : data;
   const firstMonth = visibleData[0]?.month ?? '';
   const lastMonth = visibleData[visibleData.length - 1]?.month ?? '';
   const rangeLabel = firstMonth && lastMonth ? `${firstMonth} – ${lastMonth}` : '—';
@@ -83,51 +86,55 @@ export function UtilityConsumptionChart({ data }: UtilityConsumptionChartProps) 
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">
-          {peakMonth ? (
-            <>
-              Mốc <span className="font-medium text-foreground">{peakMonth}</span> là đỉnh tiêu thụ điện trong giai đoạn này.
-            </>
-          ) : (
-            'Tổng hợp sản lượng điện và nước từ chỉ số nhập tay.'
-          )}
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <MonthWindowNav
-            rangeLabel={rangeLabel}
-            canPrev={canPrev}
-            canNext={canNext}
-            onPrev={goPrev}
-            onNext={goNext}
-          />
-          <div
-            role="group"
-            aria-label="Chọn loại tiện ích hiển thị"
-            className="inline-flex items-center rounded-md border border-border bg-background p-0.5"
-          >
-            {FILTER_OPTIONS.map((option) => {
-              const active = filter === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setFilter(option.value)}
-                  className={cn(
-                    'rounded-[4px] px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                    active
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {option.label}
-                </button>
-              );
-            })}
+      {showControls && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground">
+            {peakMonth ? (
+              <>
+                Mốc <span className="font-medium text-foreground">{peakMonth}</span> là đỉnh tiêu thụ điện trong giai đoạn này.
+              </>
+            ) : (
+              'Tổng hợp sản lượng điện và nước từ chỉ số nhập tay.'
+            )}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {showMonthNavigation && (
+              <MonthWindowNav
+                rangeLabel={rangeLabel}
+                canPrev={canPrev}
+                canNext={canNext}
+                onPrev={goPrev}
+                onNext={goNext}
+              />
+            )}
+            <div
+              role="group"
+              aria-label="Chọn loại tiện ích hiển thị"
+              className="inline-flex items-center rounded-md border border-border bg-background p-0.5"
+            >
+              {FILTER_OPTIONS.map((option) => {
+                const active = filter === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setFilter(option.value)}
+                    className={cn(
+                      'rounded-[4px] px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      active
+                        ? 'bg-primary text-primary-foreground'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       <ChartContainer config={utilityChartConfig} className="aspect-auto h-[250px] w-full">
         <LineChart accessibilityLayer data={[...visibleData]} margin={{ top: 16, right: 16, left: 4, bottom: 0 }}>

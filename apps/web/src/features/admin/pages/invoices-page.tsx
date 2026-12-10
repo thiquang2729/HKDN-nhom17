@@ -2,30 +2,15 @@ import * as React from 'react';
 import {
   AlertCircle,
   BarChart3,
-  Download,
-  Eye,
-  HandCoins,
   Layers,
   LineChart as LineChartIcon,
-  MoreHorizontal,
   PieChart,
-  RefreshCw,
-  Search,
 } from 'lucide-react';
 import { useOutletContext } from 'react-router-dom';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { ChartConfig } from '@/components/ui/chart';
-import {
-  DropdownMenu,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
@@ -42,15 +27,12 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { ActiveDonutChart, type DonutSliceItem } from '@/features/admin/components/active-donut-chart';
 import type { AdminOutletContext } from '@/features/admin/components/admin-layout';
 import { ApiPayWebhooksPanel } from '@/features/admin/components/apipay-webhooks-panel';
+import { PaymentRequestsPanel } from '@/features/admin/components/payment-requests-panel';
 import { BillingReconciliationChart } from '@/features/admin/components/billing-reconciliation-chart';
 import { InvoiceBatchDialog } from '@/features/admin/components/invoice-batch-dialog';
 import { InvoiceDetailSheet } from '@/features/admin/components/invoice-detail-sheet';
 import { ManualPaymentDialog } from '@/features/admin/components/manual-payment-dialog';
-import {
-  formatMonthRangeLabel,
-  MonthWindowNav,
-  useMonthWindow,
-} from '@/features/admin/components/month-window-nav';
+import { matchesMonth, MonthFilter, useMonthSelection } from '@/features/admin/components/month-filter';
 import { StatusIndicator, type StatusTone } from '@/features/admin/components/status-indicator';
 import { TablePagination, usePagination } from '@/features/admin/components/table-pagination';
 import type {
@@ -60,13 +42,9 @@ import type {
 import {
   fetchBillingPeriodsApi,
   fetchInvoiceByIdApi,
-  fetchInvoicePdfPayloadApi,
   fetchInvoicesApi,
-  fetchInvoiceSummaryApi,
   mapApiInvoiceToUi,
-  openPrintableInvoicePdf,
   type ApiBillingPeriodItem,
-  type ApiInvoiceSummary,
 } from '@/features/admin/lib/billing-api';
 import { formatVnd } from '@/features/admin/lib/format';
 import { cn } from '@/lib/utils';
@@ -87,10 +65,8 @@ type StatusFilterValue = 'all' | InvoiceSampleItem['status'];
 const STATUS_FILTERS: readonly { value: StatusFilterValue; label: string }[] = [
   { value: 'all', label: 'Tất cả' },
   { value: 'issued', label: 'Chờ thu' },
-  { value: 'partially_paid', label: 'Một phần' },
   { value: 'overdue', label: 'Quá hạn' },
   { value: 'paid', label: 'Đã thu' },
-  { value: 'void', label: 'Đã hủy' },
 ];
 
 const adminCollectionChartConfig = {
@@ -106,16 +82,15 @@ const managerInvoiceChartConfig = {
 } satisfies ChartConfig;
 
 export function InvoicesPage() {
-  const { role, facilityName } = useOutletContext<AdminOutletContext>();
+  const { role } = useOutletContext<AdminOutletContext>();
 
   const [invoices, setInvoices] = React.useState<InvoiceSampleItem[]>([]);
-  const [apiSummary, setApiSummary] = React.useState<ApiInvoiceSummary | null>(null);
+  const [period, setPeriod] = useMonthSelection();
   const [apiPeriods, setApiPeriods] = React.useState<ApiBillingPeriodItem[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState<string | null>(null);
 
   const [statusFilter, setStatusFilter] = React.useState<StatusFilterValue>('all');
-  const [searchQuery, setSearchQuery] = React.useState('');
   const [chartView, setChartView] = React.useState<'bar' | 'line' | 'donut'>('bar');
 
   const [batchDialogOpen, setBatchDialogOpen] = React.useState(false);
@@ -126,13 +101,11 @@ export function InvoicesPage() {
     setLoading(true);
     setLoadError(null);
     try {
-      const [list, summary, periods] = await Promise.all([
+      const [list, periods] = await Promise.all([
         fetchInvoicesApi(),
-        fetchInvoiceSummaryApi(),
         fetchBillingPeriodsApi(),
       ]);
       setInvoices(list.map(mapApiInvoiceToUi));
-      setApiSummary(summary);
       setApiPeriods(periods);
     } catch (err) {
       setLoadError(
@@ -169,53 +142,51 @@ export function InvoicesPage() {
     [invoices],
   );
 
-  const filteredInvoices = React.useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return invoices.filter((inv) => {
-      if (statusFilter !== 'all' && inv.status !== statusFilter) return false;
-      if (!q) return true;
-      return (
-        inv.invoiceNumber.toLowerCase().includes(q) ||
-        inv.roomCode.toLowerCase().includes(q) ||
-        inv.primaryPayer.toLowerCase().includes(q) ||
-        inv.periodLabel.toLowerCase().includes(q)
-      );
-    });
-  }, [invoices, statusFilter, searchQuery]);
+  const invoiceMonthKeys = apiPeriods.map(item => item.code);
+  const periodInvoices = React.useMemo(
+    () => invoices.filter(invoice => matchesMonth(invoice.periodLabel, period)),
+    [invoices, period],
+  );
+  const filteredInvoices = React.useMemo(
+    () => statusFilter === 'all' ? periodInvoices : periodInvoices.filter(invoice => invoice.status === statusFilter),
+    [periodInvoices, statusFilter],
+  );
 
   const paymentInvoice = React.useMemo(
     () => invoices.find((item) => item.id === paymentInvoiceId) ?? null,
     [invoices, paymentInvoiceId],
   );
 
-  const reconciliationSeries: readonly BillingReconciliationPoint[] = React.useMemo(
-    () =>
-      (apiSummary?.reconciliationSeries ?? []).map((p) => ({
-        month: p.monthLabel,
-        issuedVnd: p.issuedVnd,
-        collectedVnd: p.collectedVnd,
-      })),
-    [apiSummary],
-  );
+  const visibleReconciliationSeries: readonly BillingReconciliationPoint[] = React.useMemo(() => {
+    const byMonth = new Map<string, BillingReconciliationPoint>();
+    for (const invoice of periodInvoices) {
+      if (invoice.status === 'void') continue;
+      const key = invoice.periodLabel;
+      const point = byMonth.get(key) ?? { month: 'T' + Number(key.slice(5)) + '/' + key.slice(0, 4), issuedVnd: 0, collectedVnd: 0 };
+      byMonth.set(key, {
+        ...point,
+        issuedVnd: point.issuedVnd + invoice.currentTotalVnd,
+        collectedVnd: point.collectedVnd + invoice.paidVnd,
+      });
+    }
+    return [...byMonth.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([, point]) => point);
+  }, [periodInvoices]);
 
   const filteredTotals = React.useMemo(() => {
     let validCount = 0;
     let totalCurrentVnd = 0;
-    let totalPriorDebtVnd = 0;
     let totalPaidVnd = 0;
     let totalOutstandingVnd = 0;
     for (const inv of filteredInvoices) {
       if (inv.status === 'void') continue;
       validCount += 1;
       totalCurrentVnd += inv.currentTotalVnd;
-      totalPriorDebtVnd += inv.priorDebtDisplayVnd;
       totalPaidVnd += inv.paidVnd;
       totalOutstandingVnd += inv.outstandingVnd;
     }
     return {
       validCount,
       totalCurrentVnd,
-      totalPriorDebtVnd,
       totalPaidVnd,
       totalOutstandingVnd,
     };
@@ -231,31 +202,12 @@ export function InvoicesPage() {
     setPage,
   } = usePagination(filteredInvoices, 8);
 
-  const {
-    visibleData: selectedPeriodWindow,
-    canPrev: canPrevPeriod,
-    canNext: canNextPeriod,
-    goPrev: goPrevPeriod,
-    goNext: goNextPeriod,
-  } = useMonthWindow(reconciliationSeries, 1);
-  const {
-    visibleData: visibleReconciliationSeries,
-    canPrev: canPrevRecon,
-    canNext: canNextRecon,
-    goPrev: goPrevRecon,
-    goNext: goNextRecon,
-  } = useMonthWindow(reconciliationSeries, 6);
-
-  const reconRangeLabel = formatMonthRangeLabel(visibleReconciliationSeries);
-  const selectedPeriod = selectedPeriodWindow[0] ?? {
-    month: 'Hiện tại',
-    issuedVnd: apiSummary?.totalIssuedVnd ?? 0,
-    collectedVnd: apiSummary?.totalCollectedVnd ?? 0,
+  const selectedPeriod = {
+    month: period.month === 'all' ? 'Năm ' + period.year : 'T' + Number(period.month) + '/' + period.year,
+    issuedVnd: visibleReconciliationSeries.reduce((total, point) => total + point.issuedVnd, 0),
+    collectedVnd: visibleReconciliationSeries.reduce((total, point) => total + point.collectedVnd, 0),
   };
-  const selectedOutstandingVnd = Math.max(
-    0,
-    selectedPeriod.issuedVnd - selectedPeriod.collectedVnd,
-  );
+  const selectedOutstandingVnd = Math.max(0, selectedPeriod.issuedVnd - selectedPeriod.collectedVnd);
 
   const adminCollectionSlices: DonutSliceItem[] = [
     {
@@ -274,14 +226,12 @@ export function InvoicesPage() {
     },
   ];
 
-  const managerCounts = apiSummary
-    ? apiSummary.counts
-    : {
-        paid: invoices.filter((i) => i.status === 'paid').length,
-        partially_paid: invoices.filter((i) => i.status === 'partially_paid').length,
-        issued: invoices.filter((i) => i.status === 'issued').length,
-        overdue: invoices.filter((i) => i.status === 'overdue').length,
-      };
+  const managerCounts = {
+    paid: periodInvoices.filter(invoice => invoice.status === 'paid').length,
+    partially_paid: periodInvoices.filter(invoice => invoice.status === 'partially_paid').length,
+    issued: periodInvoices.filter(invoice => invoice.status === 'issued').length,
+    overdue: periodInvoices.filter(invoice => invoice.status === 'overdue').length,
+  };
 
   const managerStatusSlices: DonutSliceItem[] = [
     {
@@ -314,55 +264,14 @@ export function InvoicesPage() {
     },
   ];
 
-  const handleQuickPdf = async (invoice: InvoiceSampleItem) => {
-    try {
-      const payload = await fetchInvoicePdfPayloadApi(invoice.id);
-      const outcome = openPrintableInvoicePdf(payload);
-      if (outcome === 'downloaded') {
-        toast.add({
-          type: 'info',
-          title: 'Trình duyệt chặn cửa sổ bật lên',
-          description: `Đã tải tệp bản in ${payload.invoice.invoiceNumber}.html về máy.`,
-        });
-      }
-    } catch (err) {
-      toast.add({
-        type: 'error',
-        title: 'Không thể mở bản in hóa đơn',
-        description: err instanceof Error ? err.message : 'Vui lòng thử lại.',
-      });
-    }
-  };
-
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
-        <div>
-          <h2 className="text-xl font-semibold tracking-tight text-foreground">
-            Hóa đơn &amp; thu phí{facilityName ? ` · ${facilityName}` : ''}
-          </h2>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            isDisabled={loading}
-            onClick={() => void loadLiveData()}
-          >
-            <RefreshCw
-              data-icon="inline-start"
-              aria-hidden="true"
-              className={cn(loading && 'animate-spin')}
-            />
-            Tải lại
-          </Button>
-          <Button type="button" size="sm" onClick={() => setBatchDialogOpen(true)}>
-            <Layers data-icon="inline-start" aria-hidden="true" />
-            Phát hành lô hóa đơn
-          </Button>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+        <MonthFilter value={period} monthKeys={invoiceMonthKeys} onChange={value => { setPeriod(value); setPage(1); }} />
+        <Button type="button" size="sm" onClick={() => setBatchDialogOpen(true)}>
+          <Layers data-icon="inline-start" aria-hidden="true" />
+          Phát hành hóa đơn
+        </Button>
       </div>
 
       {loadError && (
@@ -383,7 +292,7 @@ export function InvoicesPage() {
         </Alert>
       )}
 
-      {(!loadError || apiSummary !== null) && (role === 'admin' ? (
+      {(!loadError || apiPeriods.length > 0) && (role === 'admin' ? (
         <Card className="flex flex-col shadow-none">
           <CardHeader className="border-b border-border pb-4">
             <div className="flex min-h-7 flex-wrap items-center justify-between gap-3">
@@ -393,25 +302,6 @@ export function InvoicesPage() {
                   : 'Đối soát Phát hành vs Thực thu'}
               </CardTitle>
               <div className="flex flex-wrap items-center gap-2">
-                {chartView === 'donut'
-                  ? reconciliationSeries.length > 1 && (
-                      <MonthWindowNav
-                        rangeLabel={`Kỳ ${selectedPeriod.month}`}
-                        canPrev={canPrevPeriod}
-                        canNext={canNextPeriod}
-                        onPrev={goPrevPeriod}
-                        onNext={goNextPeriod}
-                      />
-                    )
-                  : reconciliationSeries.length > 1 && (
-                      <MonthWindowNav
-                        rangeLabel={reconRangeLabel}
-                        canPrev={canPrevRecon}
-                        canNext={canNextRecon}
-                        onPrev={goPrevRecon}
-                        onNext={goNextRecon}
-                      />
-                    )}
                 <ToggleGroup
                   variant="outline"
                   size="sm"
@@ -524,65 +414,46 @@ export function InvoicesPage() {
       <Tabs defaultValue="invoices" className="space-y-4">
         <TabsList variant="line" className="border-b border-border w-full justify-start">
           <TabsTrigger value="invoices">Danh sách hóa đơn</TabsTrigger>
+          {role === 'admin' && (
+            <TabsTrigger value="payment-requests">Yêu cầu thanh toán</TabsTrigger>
+          )}
           <TabsTrigger value="webhooks">Lịch sử Webhook ngân hàng</TabsTrigger>
         </TabsList>
 
         <TabsContent value="invoices">
           <Card className="shadow-none">
             <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
-              <div>
-                <CardTitle className="text-base">Danh sách hóa đơn theo phòng</CardTitle>
+              <CardTitle className="text-base">Danh sách hóa đơn theo phòng</CardTitle>
+
+              <div
+                role="group"
+                aria-label="Lọc trạng thái hóa đơn"
+                className="inline-flex flex-wrap items-center rounded-md border border-border bg-background p-0.5"
+              >
+                {STATUS_FILTERS.map((option) => {
+                  const selected = statusFilter === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => {
+                        setStatusFilter(option.value);
+                        setPage(1);
+                      }}
+                      className={cn(
+                        'rounded-[4px] px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        selected
+                          ? 'bg-primary text-primary-foreground'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
               </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-full sm:w-48">
-              <Search
-                aria-hidden="true"
-                className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
-              />
-              <Input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setPage(1);
-                }}
-                placeholder="Tìm mã HĐ, phòng, cư dân..."
-                aria-label="Tìm kiếm hóa đơn"
-                className="h-8 pl-8 text-xs"
-              />
-            </div>
-
-            <div
-              role="group"
-              aria-label="Lọc trạng thái hóa đơn"
-              className="inline-flex flex-wrap items-center rounded-md border border-border bg-background p-0.5"
-            >
-              {STATUS_FILTERS.map((option) => {
-                const selected = statusFilter === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => {
-                      setStatusFilter(option.value);
-                      setPage(1);
-                    }}
-                    className={cn(
-                      'rounded-[4px] px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                      selected
-                        ? 'bg-primary text-primary-foreground'
-                        : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    {option.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </CardHeader>
+            </CardHeader>
 
         <CardContent className="pt-0">
           {loading ? (
@@ -610,7 +481,7 @@ export function InvoicesPage() {
             <div className="py-12 text-center">
               <p className="text-sm font-medium text-foreground">Chưa có hóa đơn phù hợp</p>
               <p className="mt-1 text-xs text-muted-foreground">
-                Bấm &ldquo;Phát hành lô hóa đơn&rdquo; để kiểm tra dữ liệu và tạo hóa đơn cho kỳ hiện tại.
+                Bấm &ldquo;Phát hành hóa đơn&rdquo; để kiểm tra dữ liệu và tạo hóa đơn cho kỳ hiện tại.
               </p>
             </div>
           ) : (
@@ -622,11 +493,9 @@ export function InvoicesPage() {
                     <TableHead>Phòng</TableHead>
                     <TableHead>Người trả chính</TableHead>
                     <TableHead className="text-right">Nghĩa vụ kỳ mới</TableHead>
-                    <TableHead className="text-right">Nợ cũ tham chiếu</TableHead>
                     <TableHead className="text-right">Đã thu</TableHead>
                     <TableHead className="text-right">Còn nợ</TableHead>
                     <TableHead>Trạng thái</TableHead>
-                    <TableHead className="text-right">Thao tác</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -635,7 +504,6 @@ export function InvoicesPage() {
                     const hasPendingExcess = invoice.payments.some(
                       (p) => p.excessVnd > 0 && !p.excessResolved,
                     );
-                    const payable = invoice.status !== 'void' && invoice.outstandingVnd > 0;
                     return (
                       <TableRow key={invoice.id}>
                         <TableCell>
@@ -658,11 +526,6 @@ export function InvoicesPage() {
                           {formatVnd(invoice.currentTotalVnd)}
                         </TableCell>
                         <TableCell className="text-right text-muted-foreground tabular-nums">
-                          {invoice.priorDebtDisplayVnd > 0
-                            ? formatVnd(invoice.priorDebtDisplayVnd)
-                            : '—'}
-                        </TableCell>
-                        <TableCell className="text-right text-muted-foreground tabular-nums">
                           {formatVnd(invoice.paidVnd)}
                         </TableCell>
                         <TableCell className="text-right font-medium text-foreground tabular-nums">
@@ -675,67 +538,6 @@ export function InvoicesPage() {
                               Có tiền thừa chờ xử lý
                             </div>
                           )}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <div className="inline-flex items-center justify-end gap-1.5">
-                            {payable && (
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="xs"
-                                onClick={() => setPaymentInvoiceId(invoice.id)}
-                              >
-                                <HandCoins data-icon="inline-start" aria-hidden="true" />
-                                Thu tiền
-                              </Button>
-                            )}
-                            <DropdownMenuTrigger>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-xs"
-                                aria-label={`Thao tác hóa đơn ${invoice.invoiceNumber}`}
-                              >
-                                <MoreHorizontal />
-                              </Button>
-                              <DropdownMenu>
-                                <DropdownMenuGroup>
-                                  <DropdownMenuLabel>
-                                    {invoice.invoiceNumber} · {invoice.roomCode}
-                                  </DropdownMenuLabel>
-                                  <DropdownMenuItem
-                                    textValue="Xem chi tiết bảng kê"
-                                    onAction={() => void openInvoiceDetail(invoice.id)}
-                                  >
-                                    <Eye />
-                                    Xem chi tiết &amp; bảng kê
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem
-                                    textValue="Ghi nhận thu tiền"
-                                    isDisabled={!payable}
-                                    onAction={() => setPaymentInvoiceId(invoice.id)}
-                                  >
-                                    <HandCoins />
-                                    {payable
-                                      ? 'Ghi nhận thu tiền thủ công'
-                                      : invoice.status === 'void'
-                                        ? 'Hóa đơn đã hủy'
-                                        : 'Đã thu đủ hóa đơn'}
-                                  </DropdownMenuItem>
-                                </DropdownMenuGroup>
-                                <DropdownMenuSeparator />
-                                <DropdownMenuGroup>
-                                  <DropdownMenuItem
-                                    textValue="Tải hóa đơn PDF"
-                                    onAction={() => void handleQuickPdf(invoice)}
-                                  >
-                                    <Download />
-                                    In / Tải hóa đơn PDF
-                                  </DropdownMenuItem>
-                                </DropdownMenuGroup>
-                              </DropdownMenu>
-                            </DropdownMenuTrigger>
-                          </div>
                         </TableCell>
                       </TableRow>
                     );
@@ -750,18 +552,13 @@ export function InvoicesPage() {
                       <TableCell className="text-right font-semibold text-foreground tabular-nums">
                         {formatVnd(filteredTotals.totalCurrentVnd)}
                       </TableCell>
-                      <TableCell className="text-right text-muted-foreground tabular-nums">
-                        {filteredTotals.totalPriorDebtVnd > 0
-                          ? formatVnd(filteredTotals.totalPriorDebtVnd)
-                          : '—'}
-                      </TableCell>
                       <TableCell className="text-right font-semibold text-[var(--status-occupied)] tabular-nums">
                         {formatVnd(filteredTotals.totalPaidVnd)}
                       </TableCell>
                       <TableCell className="text-right font-semibold text-[var(--status-overdue)] tabular-nums">
                         {formatVnd(filteredTotals.totalOutstandingVnd)}
                       </TableCell>
-                      <TableCell colSpan={2} />
+                      <TableCell />
                     </TableRow>
                   </TableFooter>
                 )}
@@ -772,7 +569,7 @@ export function InvoicesPage() {
                 totalItems={totalItems}
                 startIndex={startIndex}
                 endIndex={endIndex}
-                itemLabel="hóa đơn"
+                showSummary={false}
                 onPageChange={setPage}
               />
             </>
@@ -781,8 +578,14 @@ export function InvoicesPage() {
       </Card>
         </TabsContent>
 
+        {role === 'admin' && (
+          <TabsContent value="payment-requests">
+            <PaymentRequestsPanel invoiceIds={new Set(periodInvoices.map(invoice => invoice.id))} onUpdated={() => void loadLiveData()} />
+          </TabsContent>
+        )}
+
         <TabsContent value="webhooks">
-          <ApiPayWebhooksPanel onOpenInvoice={(invoiceId) => void openInvoiceDetail(invoiceId)} />
+          <ApiPayWebhooksPanel key={period.year + period.month} period={period} onOpenInvoice={(invoiceId) => void openInvoiceDetail(invoiceId)} />
         </TabsContent>
       </Tabs>
 
@@ -794,7 +597,7 @@ export function InvoicesPage() {
         onIssued={(msg) => {
           toast.add({
             type: 'success',
-            title: 'Phát hành lô hóa đơn',
+            title: 'Phát hành hóa đơn',
             description: msg,
           });
           setPage(1);

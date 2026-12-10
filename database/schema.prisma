@@ -135,6 +135,7 @@ model RoomReservation {
   refundVnd Decimal? @db.Decimal(18,0)
   cancellationNote String? @db.VarChar(500)
   refundEvidenceCode String? @db.VarChar(64)
+  depositServices Json?
   createdAt  DateTime @default(now()) @db.DateTime(3)
   updatedAt  DateTime @updatedAt @db.DateTime(3)
   tenant     Organization @relation(fields:[tenantId], references:[id])
@@ -154,6 +155,8 @@ model Contract {
   rentAmountVnd Decimal @db.Decimal(18,0)
   requiredDepositVnd Decimal @db.Decimal(18,0)
   depositPaidVnd Decimal? @db.Decimal(18,0)
+  residentEmailSnapshot String? @db.VarChar(254)
+  residentPhoneSnapshot String? @db.VarChar(24)
   status String @default("active") @db.VarChar(20)
   room Room @relation(fields:[roomId,tenantId],references:[id,tenantId])
   resident Resident @relation(fields:[residentId,tenantId],references:[id,tenantId])

@@ -11,7 +11,7 @@
     "node": "^22.12.0 || >=24.0.0"
   },
   "scripts": {
-    "dev": "concurrently -k -n api,web \"npm run dev -w @hkdn/api\" \"npm run dev -w @hkdn/web\"",
+    "dev": "concurrently -k -n api,web \"npm run dev -w @hkdn/api\" \"node tools/wait-for-api.mjs && npm run dev -w @hkdn/web\"",
     "build": "npm run build --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "db:generate": "prisma generate --schema database/schema.prisma",

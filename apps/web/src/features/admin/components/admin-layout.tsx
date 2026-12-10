@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ShieldAlert } from 'lucide-react';
+import { MessageCircle, ShieldAlert } from 'lucide-react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
@@ -62,7 +62,7 @@ export function AdminLayout() {
         {
           '--sidebar-width': 'calc(var(--spacing) * 64)',
           '--sidebar-width-icon': 'calc(var(--spacing) * 12)',
-          '--header-height': 'calc(var(--spacing) * 12)',
+          '--header-height': 'calc(var(--spacing) * 16)',
         } as React.CSSProperties
       }
     >
@@ -80,12 +80,22 @@ export function AdminLayout() {
               orientation="vertical"
               className="mx-2 data-[orientation=vertical]:h-4"
             />
-            <h1 className="truncate text-base leading-none font-medium text-foreground">
+            <h1 className="min-w-0 truncate font-semibold tracking-tight text-foreground">
               {activeItem ? activeItem.label : 'Cổng quản trị'}
             </h1>
             {hasValidSessionRole && resolvedMembership && (
-              <div className="ml-auto flex items-center">
-                <AdminNotificationsBell tenantId={resolvedMembership.tenantId} />
+              <div className="ml-auto flex shrink-0 items-center">
+                <AdminNotificationsBell key={resolvedMembership.tenantId} tenantId={resolvedMembership.tenantId} />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Chat cư dân"
+                  title="Chat cư dân"
+                  onClick={() => window.dispatchEvent(new Event('hkdn:open-room-chat'))}
+                >
+                  <MessageCircle aria-hidden="true" className="size-4" />
+                </Button>
               </div>
             )}
           </div>
@@ -158,7 +168,7 @@ export function AdminLayout() {
           </div>
         </div>
       </SidebarInset>
-          <RoomChatWidget initialTenantId={resolvedMembership?.tenantId ?? ''} />
+          <RoomChatWidget hideLauncher initialTenantId={resolvedMembership?.tenantId ?? ''} />
     </SidebarProvider>
   );
 }

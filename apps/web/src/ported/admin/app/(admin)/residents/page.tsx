@@ -5,6 +5,7 @@ import Link from '@/ported/compat/link';
 import { TableSkeleton } from '@/ported/components/page-skeleton';
 import { Pencil, Plus, Trash2, Users, X } from 'lucide-react';
 import { useToast } from '@/ported/components/toast-provider';
+import { useActionConfirmation } from '@/components/ui/action-confirmation';
 
 type Resident = { id: string; displayName: string; email: string | null; phone: string | null; status: 'active' | 'inactive' | 'archived'; roomCode: string | null; startsOn?: string | null; endsOn?: string | null };
 const API = '/api/v1';
@@ -17,7 +18,7 @@ export default function ResidentsPage() {
   const [modal, setModal] = useState<'create' | 'edit' | null>(null);
   const [editing, setEditing] = useState<Resident | null>(null);
   const [form, setForm] = useState({ displayName: '', email: '', phone: '', password: '', nationalId: '' });
-  const { notify } = useToast();
+  const { notify } = useToast(); const confirmAction = useActionConfirmation();
 
   const request = useCallback(async (path: string, init: RequestInit = {}) => {
     const tenantId = localStorage.getItem('hkdn_tenant_id');
@@ -54,16 +55,15 @@ export default function ResidentsPage() {
     finally { setBusy(false); }
   }
 
-  async function archive(resident: Resident) {
-    if (!window.confirm(`Lưu trữ hồ sơ cư dân ${resident.displayName}? Lịch sử hợp đồng và giao dịch sẽ được giữ lại.`)) return;
+  async function deleteResident(resident: Resident) {
+    if (!(await confirmAction({ title: "Xóa tài khoản cư dân", description: `Xóa vĩnh viễn tài khoản đăng nhập của ${resident.displayName}? Lịch sử thuê và thanh toán sẽ được giữ lại.`, confirmLabel: "Xóa tài khoản" }))) return;
     setError('');
-    try { await request(`/me/residents/${resident.id}`, { method: 'DELETE' }); notify('Đã lưu trữ cư dân và ngừng quyền truy cập.'); await load(); }
-    catch (cause) { notify(cause instanceof Error ? cause.message : 'Không lưu trữ được hồ sơ cư dân.', 'error'); }
+    try { await request(`/me/residents/${resident.id}`, { method: 'DELETE' }); notify('Đã xóa vĩnh viễn tài khoản cư dân.'); await load(); }
+    catch (cause) { notify(cause instanceof Error ? cause.message : 'Không xóa được tài khoản cư dân.', 'error'); }
   }
 
   return <div className="mx-auto max-w-7xl space-y-5">
-    <header className="flex flex-col justify-between gap-4 border-b border-border pb-4 sm:flex-row sm:items-center">
-      <div><p className="text-xs uppercase tracking-wide text-muted">Quản lý cư dân</p><h1 className="text-2xl font-semibold text-charcoal">Cư dân</h1></div>
+    <header className="flex justify-end border-b border-border pb-4">
       <div className="flex flex-wrap gap-2"><button type="button" onClick={openCreate} className="inline-flex h-10 items-center gap-2 bg-navy px-4 text-sm font-medium text-white"><Plus className="h-4 w-4"/>Thêm cư dân</button></div>
     </header>
     {error && !modal && <p role="alert" className="border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
@@ -73,7 +73,7 @@ export default function ResidentsPage() {
         <tbody className="divide-y divide-border">{residents.map(resident => <tr key={resident.id}>
           <td className="px-4 py-3 font-medium text-charcoal">{resident.displayName}</td><td className="px-4 py-3">{resident.email || '—'}</td><td className="px-4 py-3">{resident.phone || '—'}</td>
           <td className="px-4 py-3">{resident.roomCode ? <span className="font-medium text-navy">{resident.roomCode}</span> : '—'}</td>
-          <td className="px-4 py-3 text-center"><div className="inline-flex gap-3"><button type="button" onClick={() => openEdit(resident)} aria-label={`Sửa ${resident.displayName}`} className="inline-flex items-center gap-1 text-navy"><Pencil className="h-3.5 w-3.5"/>Sửa</button>{resident.status !== 'archived' && <button type="button" onClick={() => void archive(resident)} className="inline-flex items-center gap-1 text-rose-700"><Trash2 className="h-3.5 w-3.5"/>Xóa</button>}</div></td>
+          <td className="px-4 py-3 text-center"><div className="inline-flex gap-3"><button type="button" onClick={() => openEdit(resident)} aria-label={`Sửa ${resident.displayName}`} className="inline-flex items-center gap-1 text-navy"><Pencil className="h-3.5 w-3.5"/>Sửa</button><button type="button" onClick={() => void deleteResident(resident)} className="inline-flex items-center gap-1 text-rose-700"><Trash2 className="h-3.5 w-3.5"/>Xóa</button></div></td>
         </tr>)}</tbody></table>
       {!residents.length && !busy && <p className="p-8 text-center text-sm text-muted">Chưa có hồ sơ cư dân. Thêm cư dân tại đây, hoặc tạo cùng hợp đồng trong mục Phòng.</p>}
       {busy && !residents.length && <TableSkeleton columns={5} rows={5}/>}

@@ -2,20 +2,15 @@
 
 import { useEffect, useState } from 'react';
 import {
-  AlertCircle,
-  CheckCircle2,
-  FileDown,
   FileText,
   Home,
   MapPin,
   Printer,
 } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ResidentCardSkeleton } from '@/ported/components/page-skeleton';
-import { Spinner } from '@/components/ui/spinner';
-import { toast } from '@/components/ui/toast';
+import { MonthlyServiceFees } from '@/components/monthly-service-fees';
 import { StatusIndicator } from '@/features/admin/components/status-indicator';
 import { usePortalSession } from '@/ported/resident/components/auth/PortalSessionGate';
 import { ResidentUsageCard } from '@/ported/resident/components/portal/resident-live-data';
@@ -27,184 +22,8 @@ import {
   dateLabel as formatDate,
   type ResidentDashboard as ResidentDashboardData,
 } from '@/ported/resident/lib/resident-dashboard';
-import {
-  downloadResidentInvoicePdf,
-  fetchResidentDebts,
-  resolveResidentTenantId,
-  type ResidentDebtSummary,
-} from '@/ported/resident/lib/resident-api';
-
-function ResidentDebtCard({ tenantId }: { tenantId: string }) {
-  const [debts, setDebts] = useState<ResidentDebtSummary | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [downloadingId, setDownloadingId] = useState<string | null>(null);
-
-  useEffect(() => {
-    let mounted = true;
-    const controller = new AbortController();
-    const load = async () => {
-      if (!tenantId) {
-        setLoading(false);
-        return;
-      }
-      try {
-        const data = await fetchResidentDebts(tenantId, controller.signal);
-        if (mounted && !controller.signal.aborted) {
-          setDebts(data);
-          setError('');
-        }
-      } catch (e) {
-        if (mounted && !controller.signal.aborted) {
-          setError(
-            e instanceof Error ? e.message : 'Không tải được công nợ hiện tại.',
-          );
-        }
-      } finally {
-        if (mounted && !controller.signal.aborted) setLoading(false);
-      }
-    };
-    void load();
-    return () => {
-      mounted = false;
-      controller.abort();
-    };
-  }, [tenantId]);
-
-  async function handleDownloadPdf(invoiceId: string, invoiceNumber: string) {
-    setDownloadingId(invoiceId);
-    try {
-      await downloadResidentInvoicePdf(
-        tenantId,
-        invoiceId,
-        `hoa-don-${invoiceNumber}.pdf`,
-      );
-    } catch (e) {
-      toast.add({
-        title: 'Không tải được PDF hóa đơn',
-        description: e instanceof Error ? e.message : 'Vui lòng thử lại sau.',
-        type: 'error',
-      });
-    } finally {
-      setDownloadingId(null);
-    }
-  }
-
-  return (
-    <section
-      className={`space-y-3 rounded-xl border p-4 shadow-xs ${
-        debts && debts.summary.overdueCount > 0
-          ? 'border-rose-200 bg-rose-50/40'
-          : debts && debts.summary.totalOutstandingVnd > 0
-            ? 'border-amber-200 bg-amber-50/40'
-            : 'border-border bg-white'
-      }`}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span
-            className={`flex h-7 w-7 items-center justify-center rounded-lg ${
-              debts && debts.summary.overdueCount > 0
-                ? 'bg-rose-100 text-rose-700'
-                : debts && debts.summary.totalOutstandingVnd > 0
-                  ? 'bg-amber-100 text-amber-700'
-                  : 'bg-emerald-50 text-emerald-700'
-            }`}
-          >
-            <AlertCircle className="h-4 w-4" />
-          </span>
-          <h3 className="text-sm font-semibold text-charcoal">
-            Công nợ hiện tại
-          </h3>
-        </div>
-        {debts && debts.summary.overdueCount > 0 && (
-          <Badge variant="destructive" className="text-[10px]">
-            {debts.summary.overdueCount} quá hạn
-          </Badge>
-        )}
-      </div>
-
-      {loading ? (
-        <div role="status" aria-label="Đang tải công nợ" className="space-y-3"><Skeleton className="h-10 w-full" /><Skeleton className="h-4 w-3/4" /><Skeleton className="h-4 w-1/2" /></div>
-      ) : error ? (
-        <p role="alert" className="text-xs text-red-700">
-          {error}
-        </p>
-      ) : !debts || debts.summary.totalOutstandingVnd <= 0 ? (
-        <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/80 px-3 py-2.5 text-xs font-medium text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-          <span>Bạn không có khoản công nợ tồn đọng.</span>
-        </div>
-      ) : (
-        <>
-          <div className="flex items-baseline justify-between gap-2 rounded-lg border border-white/80 bg-white/90 px-3 py-2.5">
-            <div>
-              <p className="text-xs text-muted-foreground">
-                Tổng dư nợ ({debts.summary.unpaidCount} hóa đơn)
-              </p>
-              <p
-                className={`mt-0.5 text-xl font-semibold tabular-nums ${
-                  debts.summary.overdueCount > 0
-                    ? 'text-rose-700'
-                    : 'text-amber-800'
-                }`}
-              >
-                {formatMoney(String(debts.summary.totalOutstandingVnd))}
-              </p>
-            </div>
-          </div>
-
-          <div className="divide-y divide-border">
-            {debts.items.map((item) => (
-              <div
-                key={item.invoiceId}
-                className="flex items-center justify-between gap-2 py-2.5 text-xs"
-              >
-                <div className="min-w-0">
-                  <p className="font-medium text-charcoal">
-                    Kỳ {item.periodLabel} · {item.invoiceNumber}
-                  </p>
-                  <p className="text-muted-foreground tabular-nums">
-                    Hạn {formatDate(item.dueOn)}
-                    {item.overdueDays > 0
-                      ? ` · Quá hạn ${item.overdueDays} ngày`
-                      : ''}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <span className="font-semibold tabular-nums text-charcoal">
-                    {formatMoney(String(item.outstandingVnd))}
-                  </span>
-                  <Button
-                    type="button"
-                    size="icon-xs"
-                    variant="outline"
-                    aria-label={`Tải PDF hóa đơn ${item.invoiceNumber}`}
-                    title="Tải PDF hóa đơn"
-                    isDisabled={downloadingId === item.invoiceId}
-                    onClick={() =>
-                      void handleDownloadPdf(item.invoiceId, item.invoiceNumber)
-                    }
-                  >
-                    {downloadingId === item.invoiceId ? (
-                      <Spinner />
-                    ) : (
-                      <FileDown className="h-3.5 w-3.5" />
-                    )}
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-    </section>
-  );
-}
-
 function ResidentDashboard() {
   const user = usePortalSession();
-  const tenantId = resolveResidentTenantId(user);
   const [residentData, setResidentData] = useState<ResidentDashboardData | null>(
     null,
   );
@@ -427,6 +246,7 @@ function ResidentDashboard() {
                 </div>
               ))}
             </dl>
+            {!!residentData.services?.length && <MonthlyServiceFees services={residentData.services} />}
           </>
         ) : (
           <p className="text-xs leading-5 text-muted-foreground">
@@ -460,7 +280,6 @@ function ResidentDashboard() {
           }}
         />
       )}
-      <ResidentDebtCard tenantId={tenantId} />
       </div>
 
       <div className="space-y-4 lg:col-span-7">

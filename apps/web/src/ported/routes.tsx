@@ -25,9 +25,9 @@ const ResidentAccount = lazy(() => import('./resident/app/account/page'));
 const LegacyLayout = lazy(() =>
   import('./legacy-routes').then((m) => ({ default: m.LegacyLayout })),
 );
-const AdminModulePlaceholderPage = lazy(() =>
-  import('@/features/admin/pages/admin-module-placeholder-page').then((m) => ({
-    default: m.AdminModulePlaceholderPage,
+const CheckoutHistoryPage = lazy(() =>
+  import('@/features/admin/pages/checkout-history-page').then((m) => ({
+    default: m.CheckoutHistoryPage,
   })),
 );
 const AccountPage = lazy(() =>
@@ -141,7 +141,7 @@ export function PortalRoutes() {
           <Route path="tickets" element={<TicketsPage />} />
           <Route path="notices" element={<NoticesPage />} />
           <Route path="reports" element={<ReportsPage />} />
-          <Route path="compliance" element={<AdminModulePlaceholderPage />} />
+          <Route path="compliance" element={<CheckoutHistoryPage />} />
           <Route path="accounts" element={<StaffPage />} />
           <Route path="staff" element={<Navigate to="/admin/accounts" replace />} />
           <Route path="facilities" element={<Navigate to="/admin/accounts" replace />} />

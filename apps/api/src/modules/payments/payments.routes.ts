@@ -454,13 +454,22 @@ export function createPaymentsRouter(portal: PortalContextHelpers): Router {
       ? rawStatus
       : undefined;
 
+    const dateFilter = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional();
+    const fromText = dateFilter.parse(req.query.from);
+    const toText = dateFilter.parse(req.query.to);
+    const from = fromText ? new Date(fromText + 'T00:00:00.000+07:00') : undefined;
+    const to = toText ? new Date(toText + 'T23:59:59.999+07:00') : undefined;
+    if ((from && !Number.isFinite(from.getTime())) || (to && !Number.isFinite(to.getTime())) || (from && to && from > to)) {
+      return fail(422, 'Khoảng ngày nhận webhook không hợp lệ.');
+    }
     const events = await db.bankWebhookEvent.findMany({
       where: {
         tenantId: ctx.tenantId,
         ...(statusFilter ? { status: statusFilter } : {}),
+        ...(from || to ? { receivedAt: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
       },
-      orderBy: { receivedAt: 'desc' },
-      take: 100,
+      orderBy: [{ receivedAt: 'desc' }, { id: 'desc' }],
+      ...(!from && !to ? { take: 100 } : {}),
     });
 
     const invoiceIds = Array.from(

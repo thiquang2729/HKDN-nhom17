@@ -75,6 +75,7 @@ interface TablePaginationProps {
   startIndex: number;
   endIndex: number;
   itemLabel?: string;
+  showSummary?: boolean;
   onPageChange: (page: number) => void;
 }
 
@@ -85,9 +86,10 @@ export function TablePagination({
   startIndex,
   endIndex,
   itemLabel = 'mục',
+  showSummary = true,
   onPageChange,
 }: TablePaginationProps) {
-  if (totalItems === 0) {
+  if (totalItems === 0 || (!showSummary && totalPages <= 1)) {
     return null;
   }
 
@@ -106,13 +108,15 @@ export function TablePagination({
   };
 
   return (
-    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-      <p className="text-xs text-muted-foreground tabular-nums">
-        Hiển thị <span className="font-medium text-foreground">{rangeStart}–{rangeEnd}</span> /{' '}
-        <span className="font-medium text-foreground">{totalItems}</span> {itemLabel}
-      </p>
+    <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-border pt-4">
+      {showSummary && (
+        <p className="text-xs text-muted-foreground tabular-nums">
+          Hiển thị <span className="font-medium text-foreground">{rangeStart}–{rangeEnd}</span> /{' '}
+          <span className="font-medium text-foreground">{totalItems}</span> {itemLabel}
+        </p>
+      )}
 
-      <Pagination className="mx-0 w-auto justify-end">
+      <Pagination className="mr-0 ml-auto w-auto justify-end">
         <PaginationContent>
           <PaginationItem>
             <PaginationPrevious

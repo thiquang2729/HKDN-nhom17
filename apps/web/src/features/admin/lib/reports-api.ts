@@ -37,6 +37,7 @@ export interface ApiMonthlyReportResponse {
   };
   filterOptions: {
     floors: number[];
+    monthKeys?: string[];
     rooms: Array<{ id: string; code: string; floor: number }>;
   };
   occupancy: {
@@ -66,9 +67,12 @@ export interface ApiMonthlyReportResponse {
     netCashVnd: number;
     repairExpenseVnd: number;
     depositExcludedVnd: number;
+    depositReceivedVnd: number;
+    depositRefundedVnd: number;
+    expenseBreakdown: { label: string; amountVnd: number }[];
   };
   revenueBreakdown: Array<{
-    key: 'rent' | 'electricity' | 'water' | 'services';
+    key: string;
     label: string;
     amountVnd: number;
   }>;
@@ -347,6 +351,17 @@ export function openPrintableReportPdf(payload: ApiReportPdfExportPayload): bool
       <div class="box-value">${report.utilityConsumption.totalElectricityKwh} kWh · ${report.utilityConsumption.totalWaterCubicMeters} m³</div>
     </div>
   </div>
+
+  <h2>Chi tiết thu phí, chi vận hành và tiền cọc</h2>
+  <table>
+    <thead><tr><th>Khoản mục</th><th class="num">Số tiền</th></tr></thead>
+    <tbody>
+      ${report.revenueBreakdown.map((item) => `<tr><td>${escapeHtml(item.label)}</td><td class="num">${formatMoneyForPrint(item.amountVnd)}</td></tr>`).join('')}
+      ${report.financials.expenseBreakdown.map((item) => `<tr><td>Chi vận hành – ${escapeHtml(item.label)}</td><td class="num">${formatMoneyForPrint(item.amountVnd)}</td></tr>`).join('')}
+      <tr><td>Thu cọc</td><td class="num">${formatMoneyForPrint(report.financials.depositReceivedVnd)}</td></tr>
+      <tr><td>Hoàn cọc</td><td class="num">${formatMoneyForPrint(report.financials.depositRefundedVnd)}</td></tr>
+    </tbody>
+  </table>
 
   <h2>Chi tiết theo phòng</h2>
   <table>

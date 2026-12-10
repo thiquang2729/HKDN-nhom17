@@ -194,6 +194,10 @@ async function findActiveTariff(
   });
 }
 
+const fullMonthServiceCodes = new Set([
+  'hkdn-deposit-parking', 'hkdn-deposit-trash', 'hkdn-deposit-wifi',
+]);
+
 function formatBasisUnitLabel(billingBasis: string): string {
   if (billingBasis === 'per_room') return 'phòng';
   if (billingBasis === 'per_resident') return 'người';
@@ -222,7 +226,6 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
       waterTariff,
       activeServices,
       contractSubscriptions,
-      unbilledTickets,
     ] = await Promise.all([
       db.contract.findMany({
         where: {
@@ -267,16 +270,6 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
             select: { contractId: true, serviceId: true, quantity: true },
           })
         : Promise.resolve([]),
-      db.ticket.findMany({
-        where: {
-          tenantId: ctx.tenantId,
-          costAllocation: 'surcharge',
-          surchargeStatus: 'unbilled',
-          status: { not: 'cancelled' },
-          costVnd: { gt: 0 },
-        },
-        select: { id: true, contractId: true, costVnd: true },
-      }),
     ]);
 
     const serviceById = new Map(activeServices.map((s) => [s.id, s]));
@@ -341,10 +334,7 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           period.endsOn,
         );
 
-        const baseRentVnd = roundVnd(Number(c.rentAmountVnd));
-        const rentVnd = proration.isProrated
-          ? calculateProratedAmount(baseRentVnd, proration.activeDays, proration.totalPeriodDays)
-          : baseRentVnd;
+        const rentVnd = roundVnd(Number(c.rentAmountVnd));
 
         const elecCharge = elecTariff
           ? calculateUtilityCharge(
@@ -389,7 +379,7 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           const rate = svc?.rates[0];
           if (!svc || !rate) continue;
           const baseUnitPrice = roundVnd(Number(rate.amountVnd));
-          const proratedUnitPrice = proration.isProrated
+          const proratedUnitPrice = proration.isProrated && !fullMonthServiceCodes.has(svc.code)
             ? calculateProratedAmount(
                 baseUnitPrice,
                 proration.activeDays,
@@ -408,12 +398,6 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           serviceTotalVnd += splitSharedRoomAmountVnd(rawAmount, svcSlotIndex, svcSlotCount);
         }
 
-        const contractSurcharges = unbilledTickets.filter((t) => t.contractId === c.id);
-        const unbilledSurchargeVnd = contractSurcharges.reduce(
-          (sum, t) => sum + roundVnd(Number(t.costVnd)),
-          0,
-        );
-
         ready.push({
           contractId: c.id,
           contractCode: 'HD-' + c.id.slice(0, 8).toUpperCase(),
@@ -422,7 +406,7 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           primaryPayer: c.resident.user.displayName,
           electricityConsumption: Number(elec!.consumption),
           waterConsumption: Number(water!.consumption),
-          unbilledSurchargeCount: contractSurcharges.length,
+          unbilledSurchargeCount: 0,
           coTenantSlot: slotIndex + 1,
           coTenantCount: slotCount,
           activeDays: proration.activeDays,
@@ -432,9 +416,9 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           ...(isAdmin
             ? {
                 rentAmountVnd: rentVnd,
-                unbilledSurchargeVnd,
+                unbilledSurchargeVnd: 0,
                 estimatedTotalVnd:
-                  rentVnd + elecCost + waterCost + serviceTotalVnd + unbilledSurchargeVnd,
+                  rentVnd + elecCost + waterCost + serviceTotalVnd,
               }
             : {}),
         });
@@ -617,7 +601,7 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           continue;
         }
 
-        const [elecReading, waterReading, unbilledSurchargeTickets] = await Promise.all([
+        const [elecReading, waterReading] = await Promise.all([
           tx.meterReading.findFirst({
             where: {
               tenantId: ctx.tenantId,
@@ -639,17 +623,6 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
               ...(residentId ? { readAt: { lte: new Date() } } : {}),
             },
             orderBy: { readAt: 'desc' },
-          }),
-          tx.ticket.findMany({
-            where: {
-              tenantId: ctx.tenantId,
-              contractId: c.id,
-              costAllocation: 'surcharge',
-              surchargeStatus: 'unbilled',
-              status: { not: 'cancelled' },
-              costVnd: { gt: 0 },
-            },
-            orderBy: { createdAt: 'asc' },
           }),
         ]);
 
@@ -701,10 +674,7 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           proration,
         );
 
-        const baseRentVnd = roundVnd(Number(c.rentAmountVnd));
-        const rentVnd = proration.isProrated
-          ? calculateProratedAmount(baseRentVnd, proration.activeDays, proration.totalPeriodDays)
-          : baseRentVnd;
+        const rentVnd = roundVnd(Number(c.rentAmountVnd));
 
         const linesData: Array<{
           kind: string;
@@ -718,11 +688,9 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
         }> = [
           {
             kind: 'rent',
-            description: `Tiền thuê phòng ${c.room.code} (${period.code})${prorationSuffix}`,
+            description: `Tiền thuê phòng ${c.room.code} (${period.code})`,
             quantity: new Prisma.Decimal(1),
-            unitLabel: proration.isProrated
-              ? `${proration.activeDays}/${proration.totalPeriodDays} ngày`
-              : 'tháng',
+            unitLabel: 'tháng',
             unitPriceVnd: new Prisma.Decimal(rentVnd),
             amountVnd: new Prisma.Decimal(rentVnd),
           },
@@ -806,7 +774,7 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           const rate = svc?.rates[0];
           if (!svc || !rate) continue;
           const baseUnitPrice = roundVnd(Number(rate.amountVnd));
-          const effectiveUnitPrice = proration.isProrated
+          const effectiveUnitPrice = proration.isProrated && !fullMonthServiceCodes.has(svc.code)
             ? calculateProratedAmount(
                 baseUnitPrice,
                 proration.activeDays,
@@ -827,7 +795,7 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
             svcSlotCount > 1 ? ` [chia ${svcSlotIndex + 1}/${svcSlotCount} HĐ phòng]` : '';
           linesData.push({
             kind: 'service',
-            description: `${svc.name} (${period.code})${prorationSuffix}${svcShareSuffix}`.slice(
+            description: `${svc.name} (${period.code})${fullMonthServiceCodes.has(svc.code) ? '' : prorationSuffix}${svcShareSuffix}`.slice(
               0,
               255,
             ),
@@ -840,22 +808,6 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
             amountVnd: new Prisma.Decimal(svcAmount),
           });
           usedServiceRateIds.push(rate.id);
-        }
-
-        const billedTicketIds: string[] = [];
-        for (const ticket of unbilledSurchargeTickets) {
-          const surchargeVnd = roundVnd(Number(ticket.costVnd));
-          if (surchargeVnd <= 0) continue;
-          linesData.push({
-            kind: 'surcharge',
-            description: `Phụ thu sửa chữa (${ticket.ticketNumber}): ${ticket.title}`,
-            quantity: new Prisma.Decimal(1),
-            unitLabel: 'sự cố',
-            unitPriceVnd: new Prisma.Decimal(surchargeVnd),
-            amountVnd: new Prisma.Decimal(surchargeVnd),
-            sourceTicketId: ticket.id,
-          });
-          billedTicketIds.push(ticket.id);
         }
 
         const currentTotalVnd = linesData.reduce((sum, l) => sum + Number(l.amountVnd), 0);
@@ -913,7 +865,7 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
           include: invoiceInclude,
         });
 
-        // Freeze meter readings and mark tariff/service rates & ticket surcharges as used/billed
+        // Freeze meter readings and mark tariff/service rates as used
         await tx.meterReading.updateMany({
           where: { id: { in: [elecReading.id, waterReading.id] } },
           data: { lockedForBilling: true },
@@ -928,16 +880,6 @@ export function createBillingRouter(portal: PortalContextHelpers): Router {
             data: { usedOnIssuedInvoice: true },
           });
         }
-        if (billedTicketIds.length > 0) {
-          await tx.ticket.updateMany({
-            where: { id: { in: billedTicketIds }, tenantId: ctx.tenantId },
-            data: {
-              surchargeStatus: 'billed',
-              surchargeInvoiceId: created.id,
-            },
-          });
-        }
-
         await tx.outboxJob.upsert({
           where: {
             tenantId_idempotencyKey: {

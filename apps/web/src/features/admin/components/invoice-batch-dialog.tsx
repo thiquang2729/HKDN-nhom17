@@ -4,7 +4,6 @@ import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -16,7 +15,6 @@ import {
   FieldError,
   FieldGroup,
   FieldLabel,
-  FieldSeparator,
   FieldSet,
   FieldTitle,
 } from '@/components/ui/field';
@@ -52,7 +50,6 @@ export function InvoiceBatchDialog({
     billingPeriods[0]?.id ?? '',
   );
   const [selectedKeys, setSelectedKeys] = React.useState<string[]>([]);
-  const [allowPartial, setAllowPartial] = React.useState(true);
   const [formError, setFormError] = React.useState<string | null>(null);
   const [apiPreflight, setApiPreflight] = React.useState<ApiInvoicePreflight | null>(null);
   const [loadingPreflight, setLoadingPreflight] = React.useState(false);
@@ -117,7 +114,6 @@ export function InvoiceBatchDialog({
     missingUtilities: item.missingUtilities,
   }));
 
-  const alreadyBilledRoomCodes = (apiPreflight?.alreadyIssued ?? []).map((r) => r.roomCode);
 
   const selectedEligibleItems = eligibleRows.filter((item) => selectedKeys.includes(item.key));
   const selectedTotalVnd = selectedEligibleItems.reduce(
@@ -136,12 +132,6 @@ export function InvoiceBatchDialog({
     }
     if (tariffsBlocked) {
       setFormError('Chưa cấu hình đầy đủ biểu giá điện và nước có hiệu lực cho kỳ này.');
-      return;
-    }
-    if (pendingRows.length > 0 && !allowPartial) {
-      setFormError(
-        'Vui lòng bật cho phép phát hành từng phần hoặc bổ sung đủ chỉ số các phòng còn thiếu.',
-      );
       return;
     }
     if (selectedKeys.length === 0) {
@@ -177,7 +167,7 @@ export function InvoiceBatchDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange} className="sm:max-w-2xl">
       <DialogHeader>
-        <DialogTitle>Kiểm tra dữ liệu &amp; phát hành lô hóa đơn</DialogTitle>
+        <DialogTitle>Phát hành hóa đơn</DialogTitle>
       </DialogHeader>
 
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -198,16 +188,11 @@ export function InvoiceBatchDialog({
                 ) : (
                   billingPeriods.map((period) => (
                     <option key={period.id} value={period.id}>
-                      {period.label} ({period.code}) · Hạn thu {period.dueOn}
+                      {period.label}
                     </option>
                   ))
                 )}
               </NativeSelect>
-              {alreadyBilledRoomCodes.length > 0 && (
-                <FieldDescription>
-                  Đã phát hành trước đó trong kỳ này: {alreadyBilledRoomCodes.join(', ')} (tự động loại trừ tránh phát hành trùng).
-                </FieldDescription>
-              )}
             </Field>
 
             {tariffsBlocked && (
@@ -229,8 +214,6 @@ export function InvoiceBatchDialog({
               </FieldError>
             )}
 
-            <FieldSeparator>Kiểm tra dữ liệu trước phát hành</FieldSeparator>
-
             {loadingPreflight ? (
               <div className="space-y-2 py-2">
                 <Skeleton className="h-12 w-full rounded-md" />
@@ -248,11 +231,7 @@ export function InvoiceBatchDialog({
                     )}
                   </div>
 
-                  {eligibleRows.length === 0 ? (
-                    <p className="rounded-md border border-border px-3 py-2.5 text-sm text-muted-foreground">
-                      Chưa có phòng nào đủ cả chỉ số điện và nước chưa chốt cho kỳ này.
-                    </p>
-                  ) : (
+                  {eligibleRows.length > 0 && (
                     <div className="divide-y divide-border rounded-md border border-border">
                       {eligibleRows.map((item) => {
                         const checked = selectedKeys.includes(item.key);
@@ -299,9 +278,7 @@ export function InvoiceBatchDialog({
                     <div className="text-sm font-medium text-foreground">
                       Danh sách thiếu chỉ số ({pendingRows.length})
                     </div>
-                    {pendingRows.length > 0 ? (
-                      <StatusIndicator label="Tách chờ bổ sung số" tone="expiring" />
-                    ) : (
+                    {pendingRows.length === 0 && (
                       <StatusIndicator label="Không có phòng thiếu số" tone="occupied" />
                     )}
                   </div>
@@ -343,34 +320,11 @@ export function InvoiceBatchDialog({
                     </div>
                   )}
                 </div>
-
-                {pendingRows.length > 0 && (
-                  <Field
-                    orientation="horizontal"
-                    className="items-start rounded-md border border-border px-3 py-2.5"
-                  >
-                    <input
-                      id="batch-allow-partial"
-                      type="checkbox"
-                      checked={allowPartial}
-                      onChange={(e) => setAllowPartial(e.target.checked)}
-                      className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]"
-                    />
-                    <FieldContent>
-                      <FieldLabel htmlFor="batch-allow-partial" className="cursor-pointer">
-                        Cho phép phát hành từng phần
-                      </FieldLabel>
-                      <FieldDescription>
-                        Xuất hóa đơn cho các phòng đủ dữ liệu và tách phòng thiếu chỉ số sang kỳ chờ.
-                      </FieldDescription>
-                    </FieldContent>
-                  </Field>
-                )}
               </>
             )}
 
             <div className="space-y-1 border-t border-border pt-3 text-xs text-muted-foreground">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-foreground">
+              <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 text-sm text-foreground">
                 <FieldTitle>Số hóa đơn sẽ phát hành:</FieldTitle>
                 <span className="font-semibold tabular-nums">
                   {selectedEligibleItems.length} hóa đơn
@@ -379,9 +333,6 @@ export function InvoiceBatchDialog({
                     : ''}
                 </span>
               </div>
-              <p>
-                Hóa đơn phát hành và các chỉ số điện/nước liên quan sẽ ở trạng thái bất biến (chỉ hủy khi chưa phát sinh phân bổ tiền).
-              </p>
             </div>
           </FieldGroup>
         </FieldSet>
@@ -407,7 +358,7 @@ export function InvoiceBatchDialog({
             }
           >
             {issuing && <Spinner data-icon="inline-start" aria-hidden="true" />}
-            Phát hành {selectedEligibleItems.length} hóa đơn
+            Phát hành
           </Button>
         </DialogFooter>
       </form>

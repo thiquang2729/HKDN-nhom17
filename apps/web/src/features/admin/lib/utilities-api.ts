@@ -106,6 +106,7 @@ export interface CreateBillingPeriodPayload {
 
 export interface CreateMeterReadingPayload {
   roomId: string;
+  autoBillingPeriod?: true | undefined;
   billingPeriodId?: string | undefined;
   contractId?: string | undefined;
   previousReadingId?: string | undefined;
@@ -134,7 +135,7 @@ async function resolveTenantId(): Promise<string> {
   return resolveAdminTenantId();
 }
 
-async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function apiEnvelope<T>(path: string, init: RequestInit = {}) {
   const tenantId = await resolveTenantId();
   const response = await fetchWithSessionRefresh(`${API}${path}`, {
     ...init,
@@ -149,28 +150,28 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const body =
     response.status === 204
       ? null
-      : ((await response.json().catch(() => null)) as { detail?: string; data?: T } | null);
+      : ((await response.json().catch(() => null)) as { detail?: string; data?: T; pagination?: { hasMore: boolean } } | null);
   if (!response.ok) {
     throw new Error(body?.detail || 'Không thể hoàn tất yêu cầu chỉ số điện nước.');
   }
-  return (body?.data ?? null) as T;
+  return body;
 }
 
-export async function fetchMeterReadings(params?: {
-  locked?: 'true' | 'false' | undefined;
-  utility?: 'electricity' | 'water' | undefined;
-  search?: string | undefined;
-  page?: number | undefined;
-  pageSize?: number | undefined;
-}): Promise<ApiMeterReadingItem[]> {
-  const query = new URLSearchParams();
-  if (params?.locked) query.set('locked', params.locked);
-  if (params?.utility) query.set('utility', params.utility);
-  if (params?.search?.trim()) query.set('search', params.search.trim());
-  if (params?.page) query.set('page', String(params.page));
-  if (params?.pageSize) query.set('pageSize', String(params.pageSize));
-  const suffix = query.toString() ? `?${query.toString()}` : '';
-  return apiRequest<ApiMeterReadingItem[]>(`/me/meter-readings${suffix}`);
+async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return ((await apiEnvelope<T>(path, init))?.data ?? null) as T;
+}
+
+export async function fetchMeterReadings(): Promise<ApiMeterReadingItem[]> {
+  const readings: ApiMeterReadingItem[] = [];
+  let page = 1;
+
+  while (true) {
+    const response = await apiEnvelope<ApiMeterReadingItem[]>('/me/meter-readings?pageSize=200&page=' + page);
+    if (!response?.data) throw new Error('Máy chủ không trả về danh sách chỉ số điện nước.');
+    readings.push(...response.data);
+    if (!response.pagination?.hasMore) return readings;
+    page += 1;
+  }
 }
 
 export async function fetchMeterReadingByIdApi(id: string): Promise<ApiMeterReadingItem> {

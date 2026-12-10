@@ -3,15 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
-  CheckCircle2,
   ChevronRight,
   Clock,
   ImagePlus,
   MessageSquareText,
   Plus,
-  RefreshCw,
-  RotateCcw,
-  Star,
   Trash2,
   UserCheck,
   Video,
@@ -50,14 +46,13 @@ import {
   createResidentTicket,
   fetchResidentTickets,
   resolveResidentTenantId,
-  submitResidentTicketAcceptance,
   type ResidentTicketAttachment,
   type ResidentTicketItem,
   type ResidentTicketPriority,
   type ResidentTicketStatus,
 } from '@/ported/resident/lib/resident-api';
 
-type TicketFilter = 'all' | 'active' | 'awaiting_acceptance' | 'closed';
+type TicketFilter = 'all' | 'active' | 'closed';
 
 const TICKET_CATEGORIES = [
   'Điện',
@@ -125,15 +120,12 @@ function ticketStatusMeta(status: ResidentTicketStatus): {
 } {
   switch (status) {
     case 'new':
+    case 'reopened':
       return { label: 'Mới tiếp nhận', tone: 'reserved' };
     case 'assigned':
-      return { label: 'Đã phân công', tone: 'maintenance' };
     case 'in_progress':
-      return { label: 'Đang sửa chữa', tone: 'expiring' };
     case 'awaiting_acceptance':
-      return { label: 'Chờ nghiệm thu', tone: 'expiring' };
-    case 'reopened':
-      return { label: 'Yêu cầu làm lại', tone: 'overdue' };
+      return { label: 'Đang xử lý', tone: 'maintenance' };
     case 'completed':
       return { label: 'Hoàn tất', tone: 'occupied' };
     case 'cancelled':
@@ -254,11 +246,6 @@ function ResidentTicketsContent() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [acceptBusy, setAcceptBusy] = useState(false);
-  const [acceptRating, setAcceptRating] = useState<number>(5);
-  const [reopenMode, setReopenMode] = useState(false);
-  const [reopenNote, setReopenNote] = useState('');
-  const [acceptError, setAcceptError] = useState('');
   const [previewEvidence, setPreviewEvidence] =
     useState<PreviewEvidenceItem | null>(null);
 
@@ -307,27 +294,21 @@ function ResidentTicketsContent() {
 
   const counts = useMemo(() => {
     const active = tickets.filter((t) =>
-      ['new', 'assigned', 'in_progress', 'reopened'].includes(t.status),
-    ).length;
-    const awaiting = tickets.filter(
-      (t) => t.status === 'awaiting_acceptance',
+      ['assigned', 'in_progress', 'awaiting_acceptance'].includes(t.status),
     ).length;
     const closed = tickets.filter((t) =>
-      ['completed', 'cancelled'].includes(t.status),
+      t.status === 'completed',
     ).length;
-    return { active, awaiting, closed };
+    return { active, closed };
   }, [tickets]);
 
   const filtered = useMemo(() => {
     return tickets.filter((t) => {
       if (filter === 'active') {
-        return ['new', 'assigned', 'in_progress', 'reopened'].includes(t.status);
-      }
-      if (filter === 'awaiting_acceptance') {
-        return t.status === 'awaiting_acceptance';
+        return ['assigned', 'in_progress', 'awaiting_acceptance'].includes(t.status);
       }
       if (filter === 'closed') {
-        return ['completed', 'cancelled'].includes(t.status);
+        return t.status === 'completed';
       }
       return true;
     });
@@ -486,58 +467,8 @@ function ResidentTicketsContent() {
     }
   }
 
-  async function handleAcceptance(
-    ticket: ResidentTicketItem,
-    decision: 'completed' | 'reopened',
-  ) {
-    if (acceptBusy) return;
-    const trimmedNote = reopenNote.trim();
-    if (decision === 'reopened' && trimmedNote.length < 3) {
-      setAcceptError('Vui lòng nhập lý do cần xử lý lại (tối thiểu 3 ký tự).');
-      return;
-    }
-
-    setAcceptBusy(true);
-    setAcceptError('');
-    try {
-      const updated = await submitResidentTicketAcceptance(
-        tenantId,
-        ticket.id,
-        {
-          expectedVersion: ticket.version,
-          decision,
-          ...(decision === 'completed' ? { rating: acceptRating } : {}),
-          ...(trimmedNote ? { note: trimmedNote } : {}),
-        },
-      );
-      setTickets((prev) =>
-        prev.map((t) => (t.id === updated.id ? updated : t)),
-      );
-      setReopenMode(false);
-      setReopenNote('');
-      toast.add({
-        title:
-          decision === 'completed'
-            ? 'Đã xác nhận hoàn tất sửa chữa'
-            : 'Đã gửi yêu cầu xử lý lại',
-        type: 'success',
-      });
-    } catch (err) {
-      setAcceptError(
-        err instanceof Error
-          ? err.message
-          : 'Không cập nhật được trạng thái nghiệm thu.',
-      );
-    } finally {
-      setAcceptBusy(false);
-    }
-  }
-
-  function openTicketDetail(ticket: ResidentTicketItem, startReopen = false) {
+  function openTicketDetail(ticket: ResidentTicketItem) {
     setSelectedId(ticket.id);
-    setReopenMode(startReopen);
-    setReopenNote('');
-    setAcceptError('');
   }
 
   if (loading) return <ResidentContentSkeleton />;
@@ -546,38 +477,12 @@ function ResidentTicketsContent() {
     <div className="mx-auto max-w-3xl space-y-3 pb-4">
       {/* Thanh đầu trang mobile gọn gàng */}
       <Card className="gap-3 rounded-xl border px-4 py-3.5 shadow-xs">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-50 text-amber-700">
-              <Wrench className="h-4 w-4" />
-            </span>
-            <h2 className="text-sm font-semibold text-foreground">
-              Báo cáo sự cố
-            </h2>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Tải lại danh sách sự cố"
-              onClick={() => { setLoading(true); void loadTickets(); }}
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              className="h-8 rounded-full px-3 text-xs"
-              onClick={() => {
-                setFormError('');
-                setCreateOpen(true);
-              }}
-            >
-              <Plus className="h-3.5 w-3.5" data-icon="inline-start" />
-              Báo sự cố
-            </Button>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-foreground">Báo cáo sự cố</h2>
+          <Button type="button" size="sm" onClick={() => { setFormError(''); setCreateOpen(true); }}>
+            <Plus data-icon="inline-start" aria-hidden="true" />
+            Tạo báo cáo
+          </Button>
         </div>
 
         {/* Ô gợi ý tạo nhanh giống "Bạn đang nghĩ gì?" trên Facebook Mobile */}
@@ -606,25 +511,19 @@ function ResidentTicketsContent() {
           <TabsList className="no-scrollbar flex w-full justify-start gap-1.5 overflow-x-auto bg-transparent p-0">
             <TabsTrigger
               value="all"
-              className="shrink-0 rounded-full border border-border bg-slate-100 px-3 py-1.5 text-xs data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="min-w-fit flex-1 rounded-full border border-border bg-slate-100 px-3 py-1.5 text-xs data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               Tất cả ({tickets.length})
             </TabsTrigger>
             <TabsTrigger
               value="active"
-              className="shrink-0 rounded-full border border-border bg-slate-100 px-3 py-1.5 text-xs data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="min-w-fit flex-1 rounded-full border border-border bg-slate-100 px-3 py-1.5 text-xs data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               Đang xử lý ({counts.active})
             </TabsTrigger>
             <TabsTrigger
-              value="awaiting_acceptance"
-              className="shrink-0 rounded-full border border-border bg-slate-100 px-3 py-1.5 text-xs data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
-            >
-              Nghiệm thu ({counts.awaiting})
-            </TabsTrigger>
-            <TabsTrigger
               value="closed"
-              className="shrink-0 rounded-full border border-border bg-slate-100 px-3 py-1.5 text-xs data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="min-w-fit flex-1 rounded-full border border-border bg-slate-100 px-3 py-1.5 text-xs data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               Hoàn tất ({counts.closed})
             </TabsTrigger>
@@ -685,17 +584,12 @@ function ResidentTicketsContent() {
         <div className="space-y-3">
           {filtered.map((ticket) => {
             const meta = ticketStatusMeta(ticket.status);
-            const isAwaiting = ticket.status === 'awaiting_acceptance';
             const isUrgent = ticket.priority === 'urgent';
             return (
               <Card
                 key={ticket.id}
                 className={`gap-0 overflow-hidden rounded-xl border py-0 shadow-xs ${
-                  isAwaiting
-                    ? 'border-amber-300'
-                    : isUrgent
-                      ? 'border-destructive/40'
-                      : 'border-border'
+                  isUrgent ? 'border-destructive/40' : 'border-border'
                 }`}
               >
                 {/* Header thẻ sự cố */}
@@ -750,50 +644,6 @@ function ResidentTicketsContent() {
                   ticketTitle={`${ticket.ticketNumber} · ${ticket.title}`}
                   onPreview={setPreviewEvidence}
                 />
-
-                {/* Thanh nghiệm thu nhanh khi đang chờ nghiệm thu */}
-                {isAwaiting && (
-                  <div className="space-y-2 border-t border-amber-200 bg-amber-50/70 px-4 py-3">
-                    <p className="text-xs font-medium text-amber-900">
-                      Ban quản lý đã báo sửa xong. Bạn đã kiểm tra chưa?
-                    </p>
-                    <div className="grid grid-cols-2 gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        className="h-9 text-xs"
-                        isDisabled={acceptBusy}
-                        onClick={() =>
-                          void handleAcceptance(ticket, 'completed')
-                        }
-                      >
-                        {acceptBusy ? (
-                          <Spinner data-icon="inline-start" />
-                        ) : (
-                          <CheckCircle2
-                            className="h-4 w-4"
-                            data-icon="inline-start"
-                          />
-                        )}
-                        Hoàn tất
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="h-9 bg-white text-xs"
-                        isDisabled={acceptBusy}
-                        onClick={() => openTicketDetail(ticket, true)}
-                      >
-                        <RotateCcw
-                          className="h-3.5 w-3.5"
-                          data-icon="inline-start"
-                        />
-                        Làm lại
-                      </Button>
-                    </div>
-                  </div>
-                )}
 
                 {/* Thanh chân thẻ mở chi tiết & nhật ký */}
                 <Separator />
@@ -933,7 +783,7 @@ function ResidentTicketsContent() {
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-foreground">
-                    Ảnh / video hiện trạng ({images.length}/{MAX_IMAGES + MAX_VIDEOS})
+                    Ảnh / video hiện trạng
                   </span>
                   <input
                     ref={fileInputRef}
@@ -1034,7 +884,7 @@ function ResidentTicketsContent() {
       <Sheet
         open={Boolean(selectedTicket)}
         onOpenChange={(open) => {
-          if (!open && !acceptBusy) setSelectedId(null);
+          if (!open) setSelectedId(null);
         }}
       >
         <SheetContent side={sheetSide} className={sheetClassName}>
@@ -1146,125 +996,6 @@ function ResidentTicketsContent() {
                         ) : null,
                       )}
                     </div>
-                  </div>
-                )}
-
-                {selectedTicket.status === 'awaiting_acceptance' && (
-                  <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
-                    <p className="text-xs font-semibold text-amber-900">
-                      Ban quản lý đã báo hoàn tất sửa chữa. Vui lòng đánh giá và xác nhận:
-                    </p>
-                    {!reopenMode && (
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs text-amber-900">Đánh giá:</span>
-                        {[1, 2, 3, 4, 5].map((star) => (
-                          <button
-                            key={star}
-                            type="button"
-                            aria-label={`Đánh giá ${star} sao`}
-                            disabled={acceptBusy}
-                            onClick={() => setAcceptRating(star)}
-                            className="p-0.5 text-amber-500 transition-transform hover:scale-110"
-                          >
-                            <Star
-                              className={`h-5 w-5 ${
-                                star <= acceptRating
-                                  ? 'fill-amber-400 text-amber-500'
-                                  : 'text-amber-300'
-                              }`}
-                            />
-                          </button>
-                        ))}
-                        <span className="ml-1 text-xs font-medium text-amber-900">
-                          {acceptRating}/5
-                        </span>
-                      </div>
-                    )}
-                    {reopenMode ? (
-                      <div className="space-y-2">
-                        <Textarea
-                          rows={2}
-                          placeholder="Nhập lý do cần xử lý lại..."
-                          value={reopenNote}
-                          onChange={(e) => setReopenNote(e.target.value)}
-                          disabled={acceptBusy}
-                          className="bg-white"
-                        />
-                        <div className="flex gap-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            className="flex-1 bg-white"
-                            isDisabled={acceptBusy}
-                            onClick={() => {
-                              setReopenMode(false);
-                              setReopenNote('');
-                              setAcceptError('');
-                            }}
-                          >
-                            Quay lại
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="destructive"
-                            className="flex-1"
-                            isDisabled={acceptBusy}
-                            onClick={() =>
-                              void handleAcceptance(selectedTicket, 'reopened')
-                            }
-                          >
-                            {acceptBusy && <Spinner data-icon="inline-start" />}
-                            Gửi yêu cầu làm lại
-                          </Button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex gap-2">
-                        <Button
-                          type="button"
-                          size="sm"
-                          className="flex-1"
-                          isDisabled={acceptBusy}
-                          onClick={() =>
-                            void handleAcceptance(selectedTicket, 'completed')
-                          }
-                        >
-                          {acceptBusy ? (
-                            <Spinner data-icon="inline-start" />
-                          ) : (
-                            <CheckCircle2
-                              className="h-4 w-4"
-                              data-icon="inline-start"
-                            />
-                          )}
-                          Xác nhận hoàn tất
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          className="flex-1 bg-white"
-                          isDisabled={acceptBusy}
-                          onClick={() => {
-                            setReopenMode(true);
-                            setAcceptError('');
-                          }}
-                        >
-                          <RotateCcw
-                            className="h-4 w-4"
-                            data-icon="inline-start"
-                          />
-                          Yêu cầu làm lại
-                        </Button>
-                      </div>
-                    )}
-                    {acceptError && (
-                      <p role="alert" className="text-xs text-red-700">
-                        {acceptError}
-                      </p>
-                    )}
                   </div>
                 )}
 

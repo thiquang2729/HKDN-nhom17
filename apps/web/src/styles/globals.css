@@ -25,6 +25,15 @@
   --ring: #18364c;
   --radius: 0.5rem;
 
+  --type-body: 1rem;
+  --type-title: clamp(2rem, 1.75rem + 1vw, 2.5rem);
+  --type-section: clamp(1.25rem, 1.125rem + 0.5vw, 1.5rem);
+  --type-subsection: 1.25rem;
+  --type-caption: 0.75rem;
+  --type-secondary: 0.875rem;
+  --type-control: 0.875rem;
+  --type-control-primary: 1rem;
+
   /* Trạng thái có ngữ cảnh theo docs/DESIGN.md & 08-cross-layer-contract.md */
   --status-occupied: #2e6b4f;
   --status-attention: #a66321;
@@ -51,6 +60,8 @@
 
 @theme inline {
   --font-sans: 'Be Vietnam Pro', sans-serif;
+  --text-sm: var(--type-body);
+  --text-sm--line-height: 1.5;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -93,6 +104,8 @@
 
   body {
     @apply m-0 bg-background font-sans text-foreground antialiased;
+    font-size: var(--type-body);
+    line-height: 1.5;
     caret-color: var(--primary);
   }
 
@@ -114,6 +127,66 @@
       transition-duration: 0.01ms !important;
     }
   }
+}
+
+/* Typography roles take precedence over local utility sizes in the portal. */
+:where(h1):not(:where(.rental-contract-page *)) {
+  font-size: var(--type-title);
+  line-height: 1.2;
+}
+
+:where(h2):not(:where(.rental-contract-page *)) {
+  font-size: var(--type-section);
+  line-height: 1.3;
+}
+
+:where(h3, [data-slot="dialog-title"], [data-slot="alert-dialog-title"], [data-slot="sheet-title"]) {
+  font-size: var(--type-subsection);
+  line-height: 1.35;
+}
+
+:where([data-slot="card-title"]):not(:where(.text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl)) {
+  font-size: var(--type-subsection);
+  line-height: 1.35;
+}
+
+:where(
+  small, figcaption, caption, [data-slot="badge"], [data-slot="sidebar-group-label"],
+  [class~="text-[9px]"], [class~="text-[10px]"], [class~="text-[11px]"]
+) {
+  font-size: var(--type-caption);
+  line-height: 1.4;
+}
+
+:where(
+  .text-sm.text-muted-foreground:not(button, a), [data-slot="card-description"], [data-slot="field-description"],
+  [data-slot="dialog-description"], [data-slot="alert-dialog-description"], [data-slot="sheet-description"],
+  [data-slot="table-head"]
+) {
+  font-size: var(--type-secondary);
+  line-height: 1.45;
+}
+
+:where(
+  button, nav a, [role="button"], [role="menuitem"], [role="tab"], [data-slot="sidebar-menu-button"],
+  [data-slot="dropdown-menu-item"], [data-slot="pagination-link"], [data-slot="toggle-group-item"],
+  [data-slot="select-trigger"], [data-slot="select-item"], [data-slot="native-select"], [data-slot="field-label"]
+) {
+  font-size: var(--type-control);
+  line-height: 1.4;
+}
+
+:where([data-slot="button"]:is([type="submit"], .bg-primary):not(.min-h-7)) {
+  font-size: var(--type-control-primary);
+}
+
+:where(input:not([type="checkbox"], [type="radio"]), textarea, [data-slot="table-cell"]) {
+  font-size: var(--type-body);
+  line-height: 1.5;
+}
+
+:where([data-slot="table-cell"].text-xs, [data-slot="table-head"].text-xs) {
+  font-size: var(--type-caption);
 }
 
 @layer utilities {

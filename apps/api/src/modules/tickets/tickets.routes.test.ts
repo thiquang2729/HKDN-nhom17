@@ -157,6 +157,7 @@ function createTicketsTestHarness() {
     evidenceCode: string;
   }[] = [];
   const outboxJobs: { id: string; jobType: string; idempotencyKey: string }[] = [];
+  const notices: Record<string, unknown>[] = [];
   const auditLogs: { action: string; targetId: string }[] = [];
 
   const hydrate = (t: TicketRowMock) => {
@@ -165,7 +166,7 @@ function createTicketsTestHarness() {
     return {
       ...t,
       room: { id: room.id, code: room.code, floor: room.floor },
-      resident: resident ? { user: { displayName: resident.user.displayName } } : null,
+      resident: resident ? { id: resident.id, userId: resident.userId, user: resident.user } : null,
       workLogs: workLogs
         .filter((w) => w.ticketId === t.id)
         .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()),
@@ -176,6 +177,7 @@ function createTicketsTestHarness() {
   };
 
   const dbMock = {
+    notice: { create: async ({ data }: { data: Record<string, unknown> }) => { notices.push(data); } },
     membership: {
       findMany: async () => memberships,
       findFirst: async ({ where }: { where: { userId?: string; tenantId?: string } }) =>
@@ -480,12 +482,12 @@ function createTicketsTestHarness() {
   };
   app.use(errorHandler);
 
-  return { app, dbMock, tickets, memberships, rooms, cashLedgerEntries, outboxJobs, auditLogs };
+  return { app, dbMock, tickets, memberships, rooms, cashLedgerEntries, outboxJobs, auditLogs, notices };
 }
 
 describe('tickets.routes', () => {
-  it('supports full lifecycle: resident submit -> manager dispatch/worklog/expense -> resident reopen -> complete with rating', async () => {
-    const { app, cashLedgerEntries, outboxJobs, auditLogs } = createTicketsTestHarness();
+  it('supports full lifecycle: resident submit -> manager dispatch/worklog/expense -> operator completes and notifies the reporting resident', async () => {
+    const { app, cashLedgerEntries, outboxJobs, auditLogs, notices } = createTicketsTestHarness();
 
     // 1. Resident with active contract submits ticket with 1 image
     const createRes = await request(app)
@@ -535,12 +537,12 @@ describe('tickets.routes', () => {
     expect(listRes.body.assignees).toHaveLength(2);
     expect(listRes.body.rooms).toHaveLength(2);
 
-    // 5. Manager cannot self-complete ticket (422 schema reject)
+    // 5. Cannot complete before work starts
     const selfCompleteRes = await request(app)
       .patch(`/api/v1/me/tickets/${ticketId}`)
       .set('x-test-role', 'manager')
       .send({ status: 'completed' });
-    expect(selfCompleteRes.status).toBe(422);
+    expect(selfCompleteRes.status).toBe(409);
 
     // 6. Stale If-Match rejected with 412
     const staleRes = await request(app)
@@ -594,7 +596,7 @@ describe('tickets.routes', () => {
       adjustedFromId: null,
     });
 
-    // 9. Manager appends quick work log & moves to awaiting_acceptance
+    // 9. Manager appends a quick work log
     const logRes = await request(app)
       .post(`/api/v1/me/tickets/${ticketId}/work-logs`)
       .set('x-test-role', 'manager')
@@ -602,48 +604,29 @@ describe('tickets.routes', () => {
     expect(logRes.status).toBe(201);
     expect(logRes.body.data.version).toBe(4);
 
-    const readyRes = await request(app)
+    const residentAttempt = await request(app)
       .patch(`/api/v1/me/tickets/${ticketId}`)
-      .set('x-test-role', 'manager')
-      .send({ expectedVersion: 4, status: 'awaiting_acceptance' });
-    expect(readyRes.status).toBe(200);
-    expect(readyRes.body.data.version).toBe(5);
-
-    // 10. Resident reopens with note (must not include rating)
-    const reopenRes = await request(app)
-      .post(`/api/v1/me/resident/tickets/${ticketId}/acceptance`)
       .set('x-test-role', 'resident')
-      .send({
-        expectedVersion: 5,
-        decision: 'reopened',
-        note: 'Vẫn còn rỉ nhẹ ở khớp nối phía dưới.',
-      });
-    expect(reopenRes.status).toBe(200);
-    expect(reopenRes.body.data.status).toBe('reopened');
-    expect(reopenRes.body.data.version).toBe(6);
+      .send({ expectedVersion: 4, status: 'completed' });
+    expect(residentAttempt.status).toBe(403);
 
-    // 11. Manager re-fixes and sends back to awaiting_acceptance
-    const refixRes = await request(app)
+    const complete = await request(app)
       .patch(`/api/v1/me/tickets/${ticketId}`)
-      .set('x-test-role', 'manager')
-      .send({ expectedVersion: 6, status: 'awaiting_acceptance', workLogNote: 'Đã siết lại khớp nối và bọc keo.' });
-    expect(refixRes.status).toBe(200);
-    expect(refixRes.body.data.version).toBe(7);
-
-    // 12. Resident accepts with 5-star rating -> completed
-    const acceptRes = await request(app)
-      .post(`/api/v1/me/resident/tickets/${ticketId}/acceptance`)
-      .set('x-test-role', 'resident')
-      .set('If-Match', refixRes.headers.etag)
-      .send({
-        decision: 'completed',
-        rating: 5,
-        note: 'Đã khô ráo hoàn toàn, cảm ơn ban quản lý.',
-      });
-    expect(acceptRes.status).toBe(200);
-    expect(acceptRes.body.data.status).toBe('completed');
-    expect(acceptRes.body.data.rating).toBe(5);
-    expect(acceptRes.body.data.version).toBe(8);
+      .set('x-test-role', 'landlord')
+      .send({ expectedVersion: 4, status: 'completed' });
+    expect(complete.status).toBe(200);
+    expect(complete.body.data).toMatchObject({ status: 'completed', version: 5 });
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({
+      tenantId: TENANT_ID,
+      status: 'published',
+      recipients: { create: { residentId: RES_1_ID, userId: USER_RES_1 } },
+    });
+    const residentRead = await request(app)
+      .get(`/api/v1/me/resident/tickets/${ticketId}`)
+      .set('x-test-role', 'resident');
+    expect(residentRead.body.data.status).toBe('completed');
+    expect(cashLedgerEntries).toHaveLength(3);
 
     // 13. Operator cannot mutate completed ticket (409)
     const afterDoneRes = await request(app)
@@ -651,20 +634,18 @@ describe('tickets.routes', () => {
       .set('x-test-role', 'landlord')
       .send({ workLogNote: 'Ghi thêm sau khi xong' });
     expect(afterDoneRes.status).toBe(409);
+    expect(notices).toHaveLength(1);
 
     expect(auditLogs.map((a) => a.action)).toEqual([
       'tickets.created',
       'tickets.updated',
       'tickets.cost.recorded',
       'tickets.work_log.added',
-      'tickets.updated',
-      'tickets.reopened',
-      'tickets.updated',
       'tickets.completed',
     ]);
   });
 
-  it('supports admin operational ticket creation, contract surcharge attribution, cancellation ledger offset (H15), and actor guard (H18)', async () => {
+  it('supports admin operational ticket creation, blocked resident surcharge, cancellation ledger offset (H15), and actor guard (H18)', async () => {
     const { app, dbMock, cashLedgerEntries } = createTicketsTestHarness();
 
     // Resident without active contract -> 409
@@ -692,10 +673,10 @@ describe('tickets.routes', () => {
         assigneeId: USER_MANAGER,
       });
     expect(occupiedRes.status).toBe(201);
-    expect(occupiedRes.body.data.status).toBe('assigned');
+    expect(occupiedRes.body.data.status).toBe('new');
     expect(occupiedRes.body.data.contractId).toBe(CONTRACT_101_ID);
 
-    // Record surcharge cost -> marks surchargeStatus = 'unbilled' on contract
+    // Reject attempts to allocate costs to the resident
     const costRes = await request(app)
       .post(`/api/v1/me/tickets/${occupiedRes.body.data.id}/costs`)
       .set('x-test-role', 'manager')
@@ -705,9 +686,7 @@ describe('tickets.routes', () => {
         costVnd: 450_000,
         note: 'Cư dân đồng ý phụ thu thay kính vào kỳ hóa đơn tới.',
       });
-    expect(costRes.status).toBe(201);
-    expect(costRes.body.data.costAllocation).toBe('surcharge');
-    expect(costRes.body.data.surchargeStatus).toBe('unbilled');
+    expect(costRes.status).toBe(422);
 
     // Public interface returns unbilled surcharge for Billing / Settlement (requires operator actor - H18)
     await expect(
@@ -725,8 +704,8 @@ describe('tickets.routes', () => {
       TENANT_ID,
       CONTRACT_101_ID,
     );
-    expect(unbilled.totalUnbilledSurchargeVnd).toBe(450_000);
-    expect(unbilled.items).toHaveLength(1);
+    expect(unbilled.totalUnbilledSurchargeVnd).toBe(0);
+    expect(unbilled.items).toHaveLength(0);
 
     // Admin creates operational ticket for vacant room P.102 -> allowed, surcharge blocked (409), cancelling posted expense offsets ledger (H15)
     const vacantRes = await request(app)
@@ -748,7 +727,7 @@ describe('tickets.routes', () => {
         costAllocation: 'surcharge',
         costVnd: 150_000,
       });
-    expect(vacantSurchargeRes.status).toBe(409);
+    expect(vacantSurchargeRes.status).toBe(422);
 
     const vacantExpenseRes = await request(app)
       .post(`/api/v1/me/tickets/${vacantRes.body.data.id}/costs`)
@@ -837,16 +816,16 @@ describe('tickets.routes', () => {
       .send({ status: 'in_progress' });
     expect(moveWithoutHandler.status).toBe(422);
 
-    // Assigning active staff on 'new' ticket (even when client sends status: 'new') auto-advances to 'assigned'
+    // Assign active staff and start work in one update
     const assignOk = await request(app)
       .patch(`/api/v1/me/tickets/${ticketId}`)
       .set('x-test-role', 'landlord')
-      .send({ status: 'new', assigneeId: USER_MANAGER });
+      .send({ status: 'in_progress', assigneeId: USER_MANAGER });
     expect(assignOk.status).toBe(200);
-    expect(assignOk.body.data.status).toBe('assigned');
+    expect(assignOk.body.data.status).toBe('in_progress');
     expect(assignOk.body.data.assigneeId).toBe(USER_MANAGER);
 
-    // Cannot clear assignee to null while 'assigned' without external contractor -> 422
+    // Cannot clear assignee to null while 'in_progress' without external contractor -> 422
     const clearHandler = await request(app)
       .patch(`/api/v1/me/tickets/${ticketId}`)
       .set('x-test-role', 'landlord')

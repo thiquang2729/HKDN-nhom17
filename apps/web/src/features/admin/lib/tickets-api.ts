@@ -23,7 +23,7 @@ export type OperatorTicketStatus =
   | 'new'
   | 'assigned'
   | 'in_progress'
-  | 'awaiting_acceptance'
+  | 'completed'
   | 'cancelled';
 
 export type TicketSurchargeStatus = 'none' | 'unbilled' | 'billed';

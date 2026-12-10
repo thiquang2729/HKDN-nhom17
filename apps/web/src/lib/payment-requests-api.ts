@@ -106,11 +106,15 @@ export const loadApiPayInvoiceStatus = (tenantId: string, invoiceId: string) =>
     `/me/resident/invoices/${invoiceId}/apipay-payment`,
   );
 
-export const loadAdminApiPayWebhooks = (tenantId: string, status = 'all') =>
-  paymentApi<ApiPayWebhooksResponse>(
-    tenantId,
-    `/me/apipay-webhooks${status && status !== 'all' ? `?status=${encodeURIComponent(status)}` : ''}`,
-  );
+export function loadAdminApiPayWebhooks(tenantId: string, status = 'all', dates?: { from: string; to: string }) {
+  const query = new URLSearchParams();
+  if (status !== 'all') query.set('status', status);
+  if (dates) {
+    query.set('from', dates.from);
+    query.set('to', dates.to);
+  }
+  return paymentApi<ApiPayWebhooksResponse>(tenantId, '/me/apipay-webhooks' + (query.size ? '?' + query : ''));
+}
 
 export type SandboxPayment={channel:'bank_test'|'zalopay_test'|'zalopay_sandbox'|'vnpay_test';id:string;invoiceId:string;amountVnd:number;status:'sandbox_pending'|'sandbox_paid'|'sandbox_failed';orderUrl?:string|null;createdAt:string};
 export type SandboxReview=SandboxPayment&{invoiceNumber:string;roomCode:string};

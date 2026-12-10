@@ -1,11 +1,11 @@
 import * as React from 'react';
-import { Bell, CalendarDays, CheckCircle2, Ellipsis, FileText, Plus, Printer, RefreshCw, Search, Settings2, Trash2, UserPlus, X } from 'lucide-react';
+import { CalendarDays, CheckCircle2, FileText, Printer, Search } from 'lucide-react';
 import { useOutletContext } from 'react-router-dom';
 import { Dialog, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { toast } from '@/components/ui/toast';
+import { MonthlyServiceFees } from '@/components/monthly-service-fees';
 import { StatusIndicator, type StatusTone } from '@/features/admin/components/status-indicator';
 import { fetchWithSessionRefresh, resolveAdminTenantId } from '@/features/admin/lib/tenant-context';
 import { TableSkeleton } from '@/ported/components/page-skeleton';
@@ -18,6 +18,7 @@ type ContractServiceSub = {
   name: string;
   billingBasis: string;
   quantity: number;
+  monthlyVnd: number | null;
 };
 
 type ContractParticipantItem = {
@@ -41,7 +42,7 @@ type Contract = {
   capacity: number;
   residentId: string;
   residentName: string;
-  residentEmail: string;
+  residentEmail: string | null;
   residentPhone: string | null;
   participants?: ContractParticipantItem[];
   daysRemaining?: number;
@@ -57,40 +58,8 @@ type Contract = {
   status: string;
 };
 
-type RoomOption = {
-  id: string;
-  code: string;
-  floor: number;
-  capacity: number;
-  occupants: number;
-  rentAmountVnd: string;
-  requiredDepositVnd: string;
-  operationalStatus: string;
-};
-
-type ResidentOption = {
-  id: string;
-  displayName: string;
-  email: string;
-  phone: string | null;
-};
-
-type ServiceOption = {
-  id: string;
-  code: string;
-  name: string;
-  billingBasis: string;
-  currentRateVnd: number;
-};
-
-type ContractOptions = {
-  rooms: RoomOption[];
-  residents: ResidentOption[];
-  services?: ServiceOption[];
-};
-
 type ContractState = 'active' | 'pending_activation' | 'upcoming' | 'expired' | 'terminated';
-type ContractFilter = 'all' | ContractState | 'expiring_30' | 'expiring_15';
+type ContractFilter = 'all' | 'active' | 'terminated';
 
 const API = '/api/v1';
 
@@ -105,13 +74,6 @@ const dateLabel = (value: string) =>
 
 const moneyLabel = (value: string | number) =>
   `${new Intl.NumberFormat('vi-VN').format(Number(value) || 0)} đ`;
-
-function basisLabel(basis: string): string {
-  if (basis === 'per_room') return 'phòng';
-  if (basis === 'per_resident') return 'người';
-  if (basis === 'per_vehicle') return 'xe';
-  return 'đơn vị';
-}
 
 function stateOf(contract: Contract): ContractState {
   if (contract.status === 'terminated') return 'terminated';
@@ -132,44 +94,18 @@ const stateMeta: Record<ContractState, { label: string; tone: StatusTone }> = {
 export function ContractsPage() {
   const { role } = useOutletContext<AdminOutletContext>();
   const [contracts, setContracts] = React.useState<Contract[]>([]);
-  const [options, setOptions] = React.useState<ContractOptions>({
-    rooms: [],
-    residents: [],
-    services: [],
-  });
   const [selectedId, setSelectedId] = React.useState(() => new URLSearchParams(window.location.search).get('settle') ?? '');
   const [query, setQuery] = React.useState('');
   const [filter, setFilter] = React.useState<ContractFilter>('all');
-  const [addingParticipantId, setAddingParticipantId] = React.useState('');
   const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState('');
-  const [createOpen, setCreateOpen] = React.useState(false);
-  const [servicesDialogOpen, setServicesDialogOpen] = React.useState(false);
   const [previewOpen, setPreviewOpen] = React.useState(false);
-  const [renewOpen,setRenewOpen]=React.useState(false);
-  const [renewDate,setRenewDate]=React.useState('');
-  const [settlementOpen,setSettlementOpen]=React.useState(false);
-  const [settlementPreview,setSettlementPreview]=React.useState<{eligible:false;reason:string}|{eligible:true;month:string;rentVnd:number;electricityVnd:number;waterVnd:number;otherVnd:number;totalPaidVnd:number;refundVnd:number;depositConfirmed:boolean;previewKey:string}|null>(null);
-  const [settlementLoading,setSettlementLoading]=React.useState(false);
-  const [settlementContractId,setSettlementContractId]=React.useState('');
-  const settlementRequest=React.useRef(0);
-  const [paidDeposit,setPaidDeposit]=React.useState('');
-  const [finalCharges,setFinalCharges]=React.useState('');
-  const [settlementEvidence,setSettlementEvidence]=React.useState('');
-  const [settlementNote,setSettlementNote]=React.useState('');
-  const [settlementConfirmed,setSettlementConfirmed]=React.useState(false);
-  const [roomId, setRoomId] = React.useState('');
-  const [residentId, setResidentId] = React.useState('');
-  const [startsOn, setStartsOn] = React.useState(today());
-  const [endsOn, setEndsOn] = React.useState(() => {
-    const date = new Date();
-    date.setFullYear(date.getFullYear() + 1);
-    date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
-    return date.toISOString().slice(0, 10);
-  });
-  const [serviceQtyMap, setServiceQtyMap] = React.useState<Record<string, number>>({});
-
+  const [checkout, setCheckout] = React.useState<{
+    contractId: string;
+    previewKey: string;
+    refundVnd: number;
+  } | null>(null);
   const request = React.useCallback(async (path: string, init: RequestInit = {}) => {
     const tenantId = await resolveAdminTenantId();
     const response = await fetchWithSessionRefresh(`${API}${path}`, {
@@ -191,13 +127,9 @@ export function ContractsPage() {
     setLoading(true);
     setError('');
     try {
-      const [contractResult, optionResult] = await Promise.all([
-        request('/me/contracts'),
-        request('/me/contracts/options'),
-      ]);
+      const contractResult = await request('/me/contracts');
       const nextContracts = (contractResult?.data ?? []) as Contract[];
       setContracts(nextContracts);
-      setOptions(optionResult?.data ?? { rooms: [], residents: [], services: [] });
       setSelectedId((current) =>
         nextContracts.some((item) => item.id === current) ? current : nextContracts[0]?.id ?? '',
       );
@@ -216,14 +148,7 @@ export function ContractsPage() {
     const term = query.trim().toLocaleLowerCase('vi');
     return contracts.filter((contract) => {
       const state = stateOf(contract);
-      const matchFilter =
-        filter === 'all' ||
-        (filter === 'expiring_30'
-          ? contract.expiryReminderStage === 'within_30_days' ||
-            contract.expiryReminderStage === 'within_15_days'
-          : filter === 'expiring_15'
-            ? contract.expiryReminderStage === 'within_15_days'
-            : filter === state);
+      const matchFilter = filter === 'all' || filter === state;
       const matchText =
         !term ||
         [
@@ -231,123 +156,47 @@ export function ContractsPage() {
           contract.roomCode,
           contract.residentName,
           contract.residentEmail,
-        ].some((value) => value.toLocaleLowerCase('vi').includes(term));
+        ].some((value) => value?.toLocaleLowerCase('vi').includes(term));
       return matchFilter && matchText;
     });
   }, [contracts, filter, query]);
 
   const selected = contracts.find((item) => item.id === selectedId) ?? null;
-  const createRoom = options.rooms.find((room) => room.id === roomId);
-  const availableServices = options.services ?? [];
-
-  function openCreate() {
-    setRoomId(options.rooms.find((room) => room.operationalStatus === 'available')?.id ?? '');
-    setResidentId(options.residents[0]?.id ?? '');
-    setStartsOn(today());
-    const date = new Date();
-    date.setFullYear(date.getFullYear() + 1);
-    date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
-    setEndsOn(date.toISOString().slice(0, 10));
-    const defaults: Record<string, number> = {};
-    for (const svc of availableServices) {
-      if (svc.billingBasis === 'per_room') defaults[svc.id] = 1;
-    }
-    setServiceQtyMap(defaults);
-    setError('');
-    setCreateOpen(true);
-  }
-
-  function openEditServices(contract: Contract) {
-    const map: Record<string, number> = {};
-    for (const item of contract.services ?? []) {
-      map[item.serviceId] = item.quantity;
-    }
-    setServiceQtyMap(map);
-    setError('');
-    setServicesDialogOpen(true);
-  }
-
-  function toggleServiceSelection(serviceId: string, checked: boolean) {
-    setServiceQtyMap((prev) => {
-      const next = { ...prev };
-      if (checked) {
-        next[serviceId] = next[serviceId] && next[serviceId] > 0 ? next[serviceId] : 1;
-      } else {
-        delete next[serviceId];
-      }
-      return next;
+  async function completeCheckout(contractId: string, previewKey: string) {
+    await request('/me/contracts/' + contractId + '/settlement', {
+      method: 'POST',
+      body: JSON.stringify({ mode: 'paid_invoice', previewKey, confirmed: true }),
     });
+    setCheckout(null);
+    toast.add({ type: 'success', title: 'Trả phòng thành công. Hợp đồng đã kết thúc.' });
+    await load();
   }
-
-  function updateServiceQuantity(serviceId: string, rawValue: string) {
-    const parsed = Math.max(1, Math.min(100, Number.parseInt(rawValue, 10) || 1));
-    setServiceQtyMap((prev) => ({ ...prev, [serviceId]: parsed }));
-  }
-
-  async function createContract(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setSaving(true);
-    setError('');
-    try {
-      const services = Object.entries(serviceQtyMap)
-        .filter(([, qty]) => qty >= 1)
-        .map(([serviceId, quantity]) => ({ serviceId, quantity }));
-      const result = await request('/me/contracts', {
-        method: 'POST',
-        body: JSON.stringify({ roomId, residentId, startsOn, endsOn, services }),
-      });
-      setCreateOpen(false);
-      toast.add({ type: 'success', title: `Đã tạo hợp đồng ${result?.data?.contractNumber ?? ''}.` });
-      await load();
-      if (result?.data?.id) setSelectedId(result.data.id);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Không tạo được hợp đồng.');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function saveContractServices(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!selected) return;
-    setSaving(true);
-    setError('');
-    try {
-      const items = Object.entries(serviceQtyMap)
-        .filter(([, qty]) => qty >= 1)
-        .map(([serviceId, quantity]) => ({ serviceId, quantity }));
-      await request(`/me/contracts/${selected.id}/services`, {
-        method: 'PUT',
-        body: JSON.stringify({ items }),
-      });
-      setServicesDialogOpen(false);
-      toast.add({ type: 'success', title: `Đã cập nhật dịch vụ đăng ký cho ${selected.contractNumber}.` });
-      await load();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Không lưu được dịch vụ hợp đồng.');
-    } finally {
-      setSaving(false);
-    }
-  }
-
 
   async function terminateContract(contract: Contract) {
-    if(role!=='admin')return;
-    const seq=++settlementRequest.current;
-    setSettlementContractId(contract.id);setSettlementPreview(null);setSettlementLoading(true);
-    setPaidDeposit(contract.depositPaidVnd??'');
-    setFinalCharges('');setSettlementEvidence('');setSettlementNote('');setSettlementConfirmed(false);setError('');setSettlementOpen(true);
-    try{
-      const result=await request('/me/contracts/'+contract.id+'/settlement-preview');
-      if(seq===settlementRequest.current)setSettlementPreview(result.data);
-    }catch(cause){if(seq===settlementRequest.current)setError(cause instanceof Error?cause.message:'Không tải được thông tin quyết toán. Vui lòng mở lại.');}
-    finally{if(seq===settlementRequest.current)setSettlementLoading(false);}
+    if (role !== 'admin' || saving) return;
+    setSaving(true);
+    try {
+      const { data } = await request('/me/contracts/' + contract.id + '/settlement-preview');
+      if (!data.eligible) {
+        toast.add({ type: 'error', title: 'Chưa thể trả phòng.', description: data.reason });
+        return;
+      }
+      if (data.refundVnd > 0) {
+        setCheckout({ contractId: contract.id, previewKey: data.previewKey, refundVnd: data.refundVnd });
+        return;
+      }
+      await completeCheckout(contract.id, data.previewKey);
+    } catch (cause) {
+      toast.add({
+        type: 'error',
+        title: 'Chưa thể trả phòng.',
+        description: cause instanceof Error ? cause.message : 'Vui lòng thử lại.',
+      });
+    } finally {
+      setSaving(false);
+    }
   }
-  async function submitRenew(e:React.FormEvent){
-    e.preventDefault();if(!selected)return;setSaving(true);setError('');
-    try{await request('/me/contracts/'+selected.id+'/renew',{method:'PATCH',body:JSON.stringify({endsOn:renewDate})});setRenewOpen(false);toast.add({ type: 'success', title: 'Đã gia hạn hợp đồng.' });await load();}
-    catch(cause){setError(cause instanceof Error?cause.message:'Không gia hạn được.');}finally{setSaving(false);}
-  }
+
   async function activateContract(contract: Contract) {
     setSaving(true);
     setError('');
@@ -362,85 +211,22 @@ export function ContractsPage() {
     }
   }
 
-  async function sendExpiryReminders() {
+  async function confirmCheckout(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!checkout || saving) return;
     setSaving(true);
-    setError('');
     try {
-      const res = await request('/me/contracts/expiry-reminders', { method: 'POST' });
-      const sent = Number(res?.data?.sentCount ?? 0);
-      const checked = Number(res?.data?.checkedCount ?? 0);
+      await completeCheckout(checkout.contractId, checkout.previewKey);
+    } catch (cause) {
+      setCheckout(null);
       toast.add({
-        type: sent > 0 ? 'success' : 'info',
-        title:
-          sent > 0
-            ? `Đã gửi ${sent}/${checked} nhắc nhở sắp hết hạn (30/15 ngày).`
-            : `Đã kiểm tra ${checked} hợp đồng sắp hết hạn; tất cả đã được nhắc trước đó.`,
+        type: 'error',
+        title: 'Chưa thể trả phòng.',
+        description: cause instanceof Error ? cause.message : 'Vui lòng thử lại.',
       });
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Không gửi được nhắc hết hạn.');
     } finally {
       setSaving(false);
     }
-  }
-
-  async function addParticipant(contract: Contract) {
-    if (!addingParticipantId) return;
-    setSaving(true);
-    setError('');
-    try {
-      await request(`/me/contracts/${contract.id}/participants`, {
-        method: 'POST',
-        body: JSON.stringify({ residentId: addingParticipantId }),
-      });
-      setAddingParticipantId('');
-      toast.add({ type: 'success', title: 'Đã thêm thành viên ở cùng vào hợp đồng.' });
-      await load();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Không thêm được thành viên.');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function setPrimaryPayer(contract: Contract, participantId: string) {
-    setSaving(true);
-    setError('');
-    try {
-      await request(`/me/contracts/${contract.id}/participants/${participantId}/primary-payer`, {
-        method: 'PATCH',
-      });
-      toast.add({ type: 'success', title: 'Đã cập nhật người đại diện thanh toán.' });
-      await load();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Không cập nhật được người đại diện.');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function removeParticipant(contract: Contract, participantId: string) {
-    setSaving(true);
-    setError('');
-    try {
-      await request(`/me/contracts/${contract.id}/participants/${participantId}`, {
-        method: 'DELETE',
-      });
-      toast.add({ type: 'success', title: 'Đã gỡ thành viên khỏi hợp đồng.' });
-      await load();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Không gỡ được thành viên.');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function submitSettlement(e:React.FormEvent){
-    e.preventDefault();
-    if(!selected||selected.id!==settlementContractId||settlementLoading||!settlementPreview||saving||(!settlementPreview.eligible&&!settlementConfirmed))return;
-    setSaving(true);setError('');
-    const body=settlementPreview.eligible?{mode:'paid_invoice',previewKey:settlementPreview.previewKey,confirmed:true}:{depositPaidVnd:Number(paidDeposit),finalChargesVnd:Number(finalCharges),evidenceCode:settlementEvidence,note:settlementNote,confirmed:true};
-    try{await request('/me/contracts/'+selected.id+'/settlement',{method:'POST',body:JSON.stringify(body)});setSettlementOpen(false);toast.add({ type: 'success', title: 'Đã xác nhận trả phòng và kết thúc hợp đồng.' });await load();}
-    catch(cause){setError(cause instanceof Error?cause.message:'Không quyết toán được.');}finally{setSaving(false);}
   }
 
   const previewRoom: RentalContractRoom | null = selected
@@ -461,7 +247,7 @@ export function ContractsPage() {
 
   return (
     <div className="mx-auto max-w-7xl space-y-5">
-      {error && !createOpen && !servicesDialogOpen && (
+      {error && (
         <p
           role="alert"
           className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
@@ -491,31 +277,8 @@ export function ContractsPage() {
             >
               <option value="all">Tất cả trạng thái</option>
               <option value="active">Đang hiệu lực</option>
-              <option value="expiring_30">Sắp hết hạn ≤ 30 ngày</option>
-              <option value="expiring_15">Sắp hết hạn ≤ 15 ngày</option>
-              <option value="pending_activation">Chờ duyệt kích hoạt</option>
-              <option value="upcoming">Sắp bắt đầu</option>
-              <option value="expired">Đã hết hạn</option>
               <option value="terminated">Đã kết thúc</option>
             </select>
-            <DropdownMenuTrigger>
-              <Button type="button" variant="outline" size="icon" aria-label="Thao tác hợp đồng" title="Thao tác hợp đồng" className="self-end sm:self-auto">
-                <Ellipsis className="h-4 w-4" />
-              </Button>
-              <DropdownMenu aria-label="Thao tác hợp đồng">
-                <DropdownMenuItem id="create" onAction={openCreate} textValue="Tạo hợp đồng">
-                  <Plus className="h-4 w-4" /> Tạo hợp đồng
-                </DropdownMenuItem>
-                <DropdownMenuItem id="refresh" isDisabled={loading} onAction={() => void load()} textValue="Làm mới">
-                  <RefreshCw className="h-4 w-4" /> Làm mới
-                </DropdownMenuItem>
-                {role === 'admin' && (
-                  <DropdownMenuItem id="remind" isDisabled={saving || loading} onAction={() => void sendExpiryReminders()} textValue="Nhắc hết hạn 30/15 ngày">
-                    <Bell className="h-4 w-4" /> Nhắc hết hạn 30/15 ngày
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenu>
-            </DropdownMenuTrigger>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-left text-sm">
@@ -557,7 +320,7 @@ export function ContractsPage() {
                         <td className="px-4 py-3">
                           <div className="font-medium text-foreground">{contract.residentName}</div>
                           <div className="text-xs text-muted-foreground">
-                            {contract.residentEmail}
+                            {contract.residentEmail ?? '—'}
                           </div>
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap text-muted-foreground tabular-nums">
@@ -588,9 +351,7 @@ export function ContractsPage() {
                   {contracts.length ? 'Không có hợp đồng phù hợp' : 'Chưa có hợp đồng'}
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {contracts.length
-                    ? 'Thử đổi từ khóa hoặc trạng thái lọc.'
-                    : 'Tạo hợp đồng từ phòng và cư dân đang hoạt động.'}
+                  {contracts.length && 'Thử đổi từ khóa hoặc trạng thái lọc.'}
                 </p>
               </div>
             )}
@@ -615,7 +376,7 @@ export function ContractsPage() {
               <dl className="divide-y divide-border px-5">
                 {[
                   ['Cư dân', selected.residentName],
-                  ['Email', selected.residentEmail],
+                  ['Email', selected.residentEmail ?? '—'],
                   ['Điện thoại', selected.residentPhone || '—'],
                   ['Ngày bắt đầu', dateLabel(selected.startsOn)],
                   ['Ngày hết hạn', dateLabel(selected.endsOn)],
@@ -633,120 +394,11 @@ export function ContractsPage() {
                 ))}
               </dl>
 
-              <div className="border-t border-border px-5 py-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-foreground">
-                    Thành viên ở cùng ({selected.participants?.length ?? 1}/{selected.capacity})
-                  </span>
+              {!!selected.services?.length && (
+                <div className="border-t border-border px-5 py-4">
+                  <MonthlyServiceFees services={selected.services} />
                 </div>
-                <ul className="mt-2 space-y-2 text-xs">
-                  {(selected.participants ?? []).map((p) => (
-                    <li key={p.id} className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="truncate font-medium text-foreground">{p.displayName}</p>
-                        <p className="truncate text-[11px] text-muted-foreground">{p.email}</p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {p.isPrimaryPayer ? (
-                          <Badge variant="default" className="text-[10px]">
-                            Đại diện thanh toán
-                          </Badge>
-                        ) : (
-                          role === 'admin' &&
-                          selected.status !== 'terminated' && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={saving}
-                                onClick={() => void setPrimaryPayer(selected, p.id)}
-                                className="rounded border border-border px-1.5 py-0.5 text-[11px] text-primary hover:bg-accent"
-                              >
-                                Đặt đại diện
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={`Gỡ ${p.displayName}`}
-                                disabled={saving}
-                                onClick={() => void removeParticipant(selected, p.id)}
-                                className="rounded p-1 text-destructive hover:bg-destructive/10"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </>
-                          )
-                        )}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-                {role === 'admin' &&
-                  selected.status !== 'terminated' &&
-                  (selected.participants?.length ?? 1) < selected.capacity && (
-                    <div className="mt-2.5 flex gap-1.5">
-                      <select
-                        aria-label="Chọn cư dân ở cùng"
-                        value={addingParticipantId}
-                        onChange={(e) => setAddingParticipantId(e.target.value)}
-                        className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs"
-                      >
-                        <option value="">Thêm thành viên ở cùng...</option>
-                        {options.residents
-                          .filter(
-                            (r) =>
-                              !(selected.participants ?? []).some((p) => p.residentId === r.id),
-                          )
-                          .map((r) => (
-                            <option key={r.id} value={r.id}>
-                              {r.displayName} ({r.email})
-                            </option>
-                          ))}
-                      </select>
-                      <button
-                        type="button"
-                        disabled={saving || !addingParticipantId}
-                        onClick={() => void addParticipant(selected)}
-                        className="inline-flex h-8 items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
-                      >
-                        <UserPlus className="h-3.5 w-3.5" />
-                        Thêm
-                      </button>
-                    </div>
-                  )}
-              </div>
-
-              <div className="border-t border-border px-5 py-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-foreground">
-                    Dịch vụ đăng ký ({selected.services?.length ?? 0})
-                  </span>
-                  {role === 'admin' && selected.status !== 'terminated' && (
-                    <button
-                      type="button"
-                      onClick={() => openEditServices(selected)}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                    >
-                      <Settings2 className="h-3.5 w-3.5" />
-                      Cấu hình
-                    </button>
-                  )}
-                </div>
-                {!selected.services || selected.services.length === 0 ? (
-                  <p className="mt-1.5 text-xs text-muted-foreground">
-                    Chưa đăng ký dịch vụ định kỳ trên hợp đồng này.
-                  </p>
-                ) : (
-                  <ul className="mt-2 space-y-1.5 text-xs">
-                    {selected.services.map((svc) => (
-                      <li key={svc.serviceId} className="flex items-center justify-between gap-2">
-                        <span className="text-foreground">{svc.name}</span>
-                        <Badge variant="secondary" className="tabular-nums">
-                          {svc.quantity} {basisLabel(svc.billingBasis)}
-                        </Badge>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+              )}
 
               <div className="flex flex-wrap gap-2 border-t border-border p-4">
                 <button
@@ -768,7 +420,6 @@ export function ContractsPage() {
                     Duyệt kích hoạt
                   </button>
                 )}
-                {role === 'admin' && selected.status === 'active' && (<button type="button" disabled={saving} onClick={()=>{setRenewDate('');setError('');setRenewOpen(true)}} className="h-9 rounded-md border border-border px-3 text-sm">Gia hạn</button>)}
                 {role === 'admin' && selected.status === 'active' && selected.startsOn <= today() && (
                   <button
                     type="button"
@@ -776,13 +427,13 @@ export function ContractsPage() {
                     onClick={() => void terminateContract(selected)}
                     className="h-9 rounded-md border border-destructive/30 px-3 text-sm text-destructive hover:bg-destructive/10 disabled:opacity-50"
                   >
-                    Quyết toán trả phòng
+                    Trả phòng
                   </button>
                 )}
               </div>
               {role === 'manager' && (
                 <p className="border-t border-border px-5 py-3 text-xs leading-5 text-muted-foreground">
-                  Manager có thể xem và tạo hợp đồng mới (kèm dịch vụ ban đầu). Chỉ Admin được sửa dịch vụ hoặc kết thúc hợp đồng đã lưu.
+                  Chỉ Admin được kết thúc hợp đồng.
                 </p>
               )}
             </>
@@ -798,352 +449,19 @@ export function ContractsPage() {
         </aside>
       </section>
 
-      {createOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/40 p-4"
-          role="presentation"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setCreateOpen(false);
-          }}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="create-contract-title"
-            className="my-auto w-full max-w-2xl rounded-lg border border-border bg-card p-5 shadow-xl"
-          >
-            <div className="mb-4 flex items-start justify-between">
-              <div>
-                <h2 id="create-contract-title" className="text-lg font-semibold text-foreground">
-                  Tạo hợp đồng thuê
-                </h2>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Chọn phòng, cư dân, thời hạn và các dịch vụ đăng ký sử dụng theo hợp đồng.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCreateOpen(false)}
-                aria-label="Đóng"
-                className="p-1 text-muted-foreground"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={createContract} className="grid gap-4 sm:grid-cols-2">
-              <label className="text-sm text-foreground sm:col-span-2">
-                Phòng
-                <select
-                  required
-                  value={roomId}
-                  onChange={(event) => setRoomId(event.target.value)}
-                  className="mt-1 h-9 w-full rounded-md border border-border bg-background px-3"
-                >
-                  <option value="">Chọn phòng</option>
-                  {options.rooms.map((room) => (
-                    <option
-                      key={room.id}
-                      value={room.id}
-                      disabled={room.operationalStatus !== 'available'}
-                    >
-                      {room.code} · Tầng {room.floor} · Hiện ở {room.occupants}/{room.capacity}{' '}
-                      người{room.operationalStatus !== 'available' ? ' · Bảo trì' : ''}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="text-sm text-foreground sm:col-span-2">
-                Cư dân
-                <select
-                  required
-                  value={residentId}
-                  onChange={(event) => setResidentId(event.target.value)}
-                  className="mt-1 h-9 w-full rounded-md border border-border bg-background px-3"
-                >
-                  <option value="">Chọn cư dân</option>
-                  {options.residents.map((resident) => (
-                    <option key={resident.id} value={resident.id}>
-                      {resident.displayName} · {resident.email}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="text-sm text-foreground">
-                Ngày bắt đầu
-                <input
-                  required
-                  type="date"
-                  value={startsOn}
-                  onChange={(event) => setStartsOn(event.target.value)}
-                  className="mt-1 h-9 w-full rounded-md border border-border bg-background px-3"
-                />
-              </label>
-              <label className="text-sm text-foreground">
-                Ngày hết hạn
-                <input
-                  required
-                  type="date"
-                  min={startsOn}
-                  value={endsOn}
-                  onChange={(event) => setEndsOn(event.target.value)}
-                  className="mt-1 h-9 w-full rounded-md border border-border bg-background px-3"
-                />
-              </label>
-
-              {createRoom && (
-                <div className="rounded-md border border-border bg-muted/40 p-3 text-sm sm:col-span-2">
-                  <p className="font-medium text-foreground">
-                    Điều khoản theo phòng {createRoom.code}
-                  </p>
-                  <p className="mt-1 text-muted-foreground tabular-nums">
-                    Tiền thuê: {moneyLabel(createRoom.rentAmountVnd)}/tháng · Tiền cọc:{' '}
-                    {moneyLabel(createRoom.requiredDepositVnd)} · Sức chứa: {createRoom.capacity}{' '}
-                    người
-                  </p>
-                </div>
-              )}
-
-              {availableServices.length > 0 && (
-                <div className="space-y-2 sm:col-span-2">
-                  <div className="text-sm font-medium text-foreground">
-                    Dịch vụ đăng ký theo hợp đồng (FR.09.3.1)
-                  </div>
-                  <div className="divide-y divide-border rounded-md border border-border">
-                    {availableServices.map((svc) => {
-                      const checked = svc.id in serviceQtyMap;
-                      const qty = serviceQtyMap[svc.id] ?? 1;
-                      return (
-                        <div
-                          key={svc.id}
-                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
-                        >
-                          <label className="flex items-center gap-2.5">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={(e) => toggleServiceSelection(svc.id, e.target.checked)}
-                              className="size-4 accent-[var(--primary)]"
-                            />
-                            <div>
-                              <span className="font-medium text-foreground">{svc.name}</span>
-                              <span className="ml-2 text-xs text-muted-foreground tabular-nums">
-                                {moneyLabel(svc.currentRateVnd)} / {basisLabel(svc.billingBasis)}
-                              </span>
-                            </div>
-                          </label>
-                          {checked && (
-                            <div className="flex items-center gap-1.5 text-xs">
-                              <span className="text-muted-foreground">SL:</span>
-                              <input
-                                type="number"
-                                min={1}
-                                max={100}
-                                value={qty}
-                                onChange={(e) => updateServiceQuantity(svc.id, e.target.value)}
-                                aria-label={`Số lượng ${svc.name}`}
-                                className="h-7 w-16 rounded border border-border bg-background px-2 text-right tabular-nums"
-                              />
-                              <span className="text-muted-foreground">
-                                {basisLabel(svc.billingBasis)}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {!options.residents.length && (
-                <p className="text-sm text-[var(--status-attention)] sm:col-span-2">
-                  Chưa có cư dân đang hoạt động. Hãy tạo hồ sơ cư dân trước.
-                </p>
-              )}
-              {!options.rooms.some((room) => room.operationalStatus === 'available') && (
-                <p className="text-sm text-[var(--status-attention)] sm:col-span-2">
-                  Hiện không có phòng sẵn sàng cho thuê.
-                </p>
-              )}
-              {error && (
-                <p role="alert" className="text-sm text-destructive sm:col-span-2">
-                  {error}
-                </p>
-              )}
-              <div className="flex justify-end gap-2 sm:col-span-2">
-                <button
-                  type="button"
-                  onClick={() => setCreateOpen(false)}
-                  className="h-9 rounded-md border border-border px-4 text-sm"
-                >
-                  Hủy
-                </button>
-                <button
-                  disabled={
-                    saving ||
-                    !options.residents.length ||
-                    !options.rooms.some((room) => room.operationalStatus === 'available')
-                  }
-                  className="h-9 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-60"
-                >
-                  {saving ? 'Đang lưu…' : 'Tạo hợp đồng'}
-                </button>
-              </div>
-            </form>
-          </section>
-        </div>
-      )}
-
-      {servicesDialogOpen && selected && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/40 p-4"
-          role="presentation"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setServicesDialogOpen(false);
-          }}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-contract-services-title"
-            className="my-auto w-full max-w-lg rounded-lg border border-border bg-card p-5 shadow-xl"
-          >
-            <div className="mb-4 flex items-start justify-between">
-              <div>
-                <h2
-                  id="edit-contract-services-title"
-                  className="text-base font-semibold text-foreground"
-                >
-                  Dịch vụ đăng ký · {selected.contractNumber}
-                </h2>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Chỉ các dịch vụ được chọn và số lượng dưới đây mới tính vào hóa đơn kỳ tiếp theo.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setServicesDialogOpen(false)}
-                aria-label="Đóng"
-                className="p-1 text-muted-foreground"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={saveContractServices} className="space-y-4">
-              {availableServices.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  Chưa có dịch vụ nào đang bật trong mục Cấu hình cơ sở.
-                </p>
-              ) : (
-                <div className="divide-y divide-border rounded-md border border-border">
-                  {availableServices.map((svc) => {
-                    const checked = svc.id in serviceQtyMap;
-                    const qty = serviceQtyMap[svc.id] ?? 1;
-                    return (
-                      <div
-                        key={svc.id}
-                        className="flex items-center justify-between gap-2 px-3 py-2.5 text-sm"
-                      >
-                        <label className="flex items-center gap-2.5">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) => toggleServiceSelection(svc.id, e.target.checked)}
-                            className="size-4 accent-[var(--primary)]"
-                          />
-                          <div>
-                            <div className="font-medium text-foreground">{svc.name}</div>
-                            <div className="text-xs text-muted-foreground tabular-nums">
-                              {moneyLabel(svc.currentRateVnd)} / {basisLabel(svc.billingBasis)}
-                            </div>
-                          </div>
-                        </label>
-                        {checked && (
-                          <div className="flex items-center gap-1.5 text-xs">
-                            <span className="text-muted-foreground">SL:</span>
-                            <input
-                              type="number"
-                              min={1}
-                              max={100}
-                              value={qty}
-                              onChange={(e) => updateServiceQuantity(svc.id, e.target.value)}
-                              aria-label={`Số lượng ${svc.name}`}
-                              className="h-7 w-16 rounded border border-border bg-background px-2 text-right tabular-nums"
-                            />
-                            <span className="text-muted-foreground">
-                              {basisLabel(svc.billingBasis)}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {error && (
-                <p role="alert" className="text-sm text-destructive">
-                  {error}
-                </p>
-              )}
-
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setServicesDialogOpen(false)}
-                  className="h-9 rounded-md border border-border px-4 text-sm"
-                >
-                  Đóng
-                </button>
-                <button
-                  disabled={saving}
-                  className="h-9 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-60"
-                >
-                  {saving ? 'Đang lưu…' : 'Lưu dịch vụ'}
-                </button>
-              </div>
-            </form>
-          </section>
-        </div>
-      )}
-
-
-      <Dialog open={renewOpen} onOpenChange={setRenewOpen}>
-        <DialogHeader><DialogTitle>Gia hạn hợp đồng</DialogTitle><DialogDescription>Hạn hiện tại: {selected ? dateLabel(selected.endsOn) : '—'}</DialogDescription></DialogHeader>
-        <form className="grid gap-3" onSubmit={submitRenew}>
-          <label className="text-sm">Ngày hết hạn mới<input required type="date" value={renewDate} onChange={e=>setRenewDate(e.target.value)} className="mt-1 h-10 w-full rounded border border-border px-3"/></label>
-          {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
-          <button type="submit" disabled={saving} className="h-10 rounded bg-primary text-primary-foreground">Xác nhận gia hạn</button>
-        </form>
-      </Dialog>
-      <Dialog open={settlementOpen} onOpenChange={setSettlementOpen}>
-        <DialogHeader><DialogTitle>Quyết toán trả phòng</DialogTitle><DialogDescription>{settlementPreview?.eligible?'Hóa đơn tháng này đã được thanh toán đầy đủ.':'Kiểm tra hóa đơn, công nợ và tiền cọc trước khi trả phòng.'}</DialogDescription></DialogHeader>
-        <form className="grid gap-3" onSubmit={submitSettlement}>
-          {settlementLoading ? <div role="status" className="rounded border border-border p-4 text-sm text-muted-foreground">Đang kiểm tra hóa đơn và tiền cọc…</div> : settlementPreview?.eligible ? <>
-            <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800"><span>Kỳ thanh toán {settlementPreview.month}</span><Badge variant="outline" className="border-emerald-300 text-emerald-700">Đã thanh toán</Badge></div>
-            <dl className="divide-y divide-border rounded-lg border border-border px-4 text-sm">
-              <div className="flex justify-between gap-3 py-3"><dt>Tiền phòng đã đóng</dt><dd className="font-medium">{moneyLabel(settlementPreview.rentVnd)}</dd></div>
-              <div className="flex justify-between gap-3 py-3"><dt>Tiền điện đã đóng</dt><dd className="font-medium">{moneyLabel(settlementPreview.electricityVnd)}</dd></div>
-              <div className="flex justify-between gap-3 py-3"><dt>Tiền nước đã đóng</dt><dd className="font-medium">{moneyLabel(settlementPreview.waterVnd)}</dd></div>
-              {settlementPreview.otherVnd!==0&&<div className="flex justify-between gap-3 py-3"><dt>Khoản khác</dt><dd>{moneyLabel(settlementPreview.otherVnd)}</dd></div>}
-              <div className="flex justify-between gap-3 py-3 font-semibold"><dt>Tổng đã thanh toán</dt><dd>{moneyLabel(settlementPreview.totalPaidVnd)}</dd></div>
-              <div className="flex justify-between gap-3 py-3"><dt>Còn phải thu</dt><dd className="font-semibold text-emerald-700">{moneyLabel(0)}</dd></div>
-            </dl>
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-emerald-800"><p className="text-sm font-medium">Tiền cọc hoàn trả cho cư dân</p><strong className="mt-1 block text-2xl">{moneyLabel(settlementPreview.refundVnd)}</strong><p className="mt-2 text-xs">{settlementPreview.depositConfirmed?'Theo tiền cọc thực nhận đã ghi trong hợp đồng.':'Theo mức cọc hợp đồng (chưa có xác nhận thực nhận). Chỉ xác nhận nếu đã thực nhận đúng số cọc này.'}</p></div>
-            <p className="text-sm text-muted-foreground">Chỉ bấm xác nhận sau khi đã hoàn cọc thực tế (nếu có). Hợp đồng sẽ kết thúc và khoản hoàn cọc được ghi vào sổ thu chi.</p>
-            <button type="submit" disabled={saving} className="h-10 rounded bg-primary text-primary-foreground disabled:opacity-50">{saving?'Đang xác nhận…':'Xác nhận trả phòng'}</button>
-          </> : settlementPreview ? <>
-            <p className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">{settlementPreview.reason} Vui lòng xử lý theo luồng quyết toán đầy đủ bên dưới.</p>
-            <label className="text-sm">Tiền cọc thực nhận (đ)<input required type="number" min="0" step="1" value={paidDeposit} readOnly={selected?.depositPaidVnd!=null} onChange={e=>setPaidDeposit(e.target.value)} className="mt-1 h-10 w-full rounded border border-border px-3"/></label>
-            <label className="text-sm">Phí cuối kỳ chưa lập hóa đơn (đ)<input required type="number" min="0" step="1" value={finalCharges} onChange={e=>setFinalCharges(e.target.value)} className="mt-1 h-10 w-full rounded border border-border px-3"/></label>
-            <div className="grid grid-cols-2 gap-3 rounded border border-border p-3 text-sm"><div>Hoàn cọc<strong className="block">{moneyLabel(Math.max(0,Number(paidDeposit)-Number(finalCharges)))}</strong></div><div>Thu thêm<strong className="block">{moneyLabel(Math.max(0,Number(finalCharges)-Number(paidDeposit)))}</strong></div></div>
-            <label className="text-sm">Mã chứng từ<input required maxLength={64} value={settlementEvidence} onChange={e=>setSettlementEvidence(e.target.value)} className="mt-1 h-10 w-full rounded border border-border px-3"/></label>
-            <label className="text-sm">Chi tiết phí và xử lý cọc<textarea required minLength={5} maxLength={500} value={settlementNote} onChange={e=>setSettlementNote(e.target.value)} className="mt-1 w-full rounded border border-border p-3"/></label>
-            <label className="flex items-start gap-2 text-sm"><input type="checkbox" required checked={settlementConfirmed} onChange={e=>setSettlementConfirmed(e.target.checked)}/>Tôi xác nhận đã thực thu/hoàn số tiền hiển thị và kết thúc hợp đồng.</label>
-            <button type="submit" disabled={saving||!settlementConfirmed} className="h-10 rounded bg-primary text-primary-foreground disabled:opacity-50">Xác nhận quyết toán</button>
-          </> : null}
-          {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
-        </form>
+      <Dialog open={checkout !== null} onOpenChange={open => { if (!open && !saving) setCheckout(null); }}>
+        <DialogHeader>
+          <DialogTitle>Xác nhận trả phòng</DialogTitle>
+          <DialogDescription>Cư dân đã thanh toán đầy đủ. Xác nhận sau khi đã hoàn cọc cho cư dân.</DialogDescription>
+        </DialogHeader>
+        {checkout && (
+          <form className="grid gap-3" onSubmit={confirmCheckout}>
+            <p className="flex justify-between gap-3 rounded-lg border border-border p-3 text-sm">
+              Tiền cọc cần hoàn <strong className="tabular-nums">{moneyLabel(checkout.refundVnd)}</strong>
+            </p>
+            <Button type="submit" disabled={saving}>{saving ? 'Đang xác nhận…' : 'Xác nhận đã hoàn cọc'}</Button>
+          </form>
+        )}
       </Dialog>
       {previewOpen && previewRoom && (
 

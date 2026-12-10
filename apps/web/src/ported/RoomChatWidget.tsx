@@ -89,8 +89,10 @@ export default function RoomChatWidget({
   resident = false,
   initialTenantId = '',
   onUnreadChange,
+  hideLauncher = false,
 }: {
   resident?: boolean;
+  hideLauncher?: boolean;
   initialTenantId?: string;
   onUnreadChange?: (count: number) => void;
 }) {
@@ -914,29 +916,30 @@ export default function RoomChatWidget({
         )}
       </Dialog>
 
-      {/* Floating launcher for Admin */}
-      <button
-        onClick={() => {
-          if (!open) {
-            setExpanded(false);
-            setShowConversation(false);
-            setQuery('');
-            void loadRooms();
+      {!hideLauncher && (
+        <button
+          onClick={() => {
+            if (!open) {
+              setExpanded(false);
+              setShowConversation(false);
+              setQuery('');
+              void loadRooms();
+            }
+            setOpen((v) => !v);
+          }}
+          type="button"
+          aria-label="Chat cư dân"
+          title="Chat cư dân"
+          aria-expanded={open}
+          className={
+            resident
+              ? 'hidden'
+              : 'flex h-13 w-13 items-center justify-center rounded-full border border-primary/20 bg-primary text-primary-foreground shadow-lg transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary'
           }
-          setOpen((v) => !v);
-        }}
-        type="button"
-        aria-label="Chat cư dân"
-        title="Chat cư dân"
-        aria-expanded={open}
-        className={
-          resident
-            ? 'hidden'
-            : 'flex h-13 w-13 items-center justify-center rounded-full border border-primary/20 bg-primary text-primary-foreground shadow-lg transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary'
-        }
-      >
-        <MessageCircle aria-hidden="true" className="h-6 w-6" strokeWidth={2} />
-      </button>
+        >
+          <MessageCircle aria-hidden="true" className="h-6 w-6" strokeWidth={2} />
+        </button>
+      )}
     </div>
   );
 }

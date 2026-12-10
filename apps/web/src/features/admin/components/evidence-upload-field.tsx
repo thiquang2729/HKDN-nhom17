@@ -33,6 +33,7 @@ interface EvidenceUploadFieldProps {
   required?: boolean;
   hint?: string;
   minimalLabels?: boolean;
+  hideAttachmentDetails?: boolean;
   accept?: string;
   variant?: 'compact' | 'preview-card' | undefined;
   allowSample?: boolean | undefined;
@@ -114,6 +115,7 @@ export function EvidenceUploadField({
   required = false,
   hint,
   minimalLabels = false,
+  hideAttachmentDetails = false,
   accept = 'image/png,image/jpeg,image/webp,application/pdf',
   variant = 'compact',
   allowSample = false,
@@ -321,21 +323,23 @@ export function EvidenceUploadField({
               <span className="truncate text-sm font-medium text-foreground">
                 {value.fileName ?? value.evidenceCode}
               </span>
-              {typeof value.byteSize === 'number' && (
+              {!hideAttachmentDetails && typeof value.byteSize === 'number' && (
                 <span className="text-xs text-muted-foreground tabular-nums">
                   ({Math.max(1, Math.round(value.byteSize / 1024))} KB)
                 </span>
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--status-occupied)]">
-              <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
-              <span>
-                {value.file
-                  ? `Sẵn sàng tải lên khi xác nhận · Mã ${value.evidenceCode}`
-                  : `Đã đính kèm chứng từ · Mã ${value.evidenceCode}`}
-              </span>
-            </div>
+            {!hideAttachmentDetails && (
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--status-occupied)]">
+                <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
+                <span>
+                  {value.file
+                    ? `Sẵn sàng tải lên khi xác nhận · Mã ${value.evidenceCode}`
+                    : `Đã đính kèm chứng từ · Mã ${value.evidenceCode}`}
+                </span>
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <Button

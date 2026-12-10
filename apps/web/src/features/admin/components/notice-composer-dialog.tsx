@@ -4,9 +4,7 @@ import {
   Check,
   FileText,
   Image as ImageIcon,
-  Paperclip,
   Save,
-  Search,
   Send,
   Trash2,
   Upload,
@@ -15,12 +13,11 @@ import { Button } from '@/components/ui/button';
 import { DateTimePicker } from '@/components/ui/date-picker';
 import {
   Dialog,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
+import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
@@ -97,7 +94,6 @@ export function NoticeComposerDialog({
   const [audience, setAudience] = React.useState<NoticeAudience>('all_residents');
   const [selectedResidentIds, setSelectedResidentIds] = React.useState<string[]>([]);
   const [targetFilter, setTargetFilter] = React.useState('');
-  const [residentSearch, setResidentSearch] = React.useState('');
   const [attachments, setAttachments] = React.useState<EvidenceAttachmentValue[]>([]);
   const [attachmentError, setAttachmentError] = React.useState<string | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -112,7 +108,6 @@ export function NoticeComposerDialog({
     if (!open) return;
     setErrorMessage(null);
     setAttachmentError(null);
-    setResidentSearch('');
     setChangeNote('');
 
     if (editingNotice) {
@@ -151,16 +146,19 @@ export function NoticeComposerDialog({
     }
   }, [open, editingNotice]);
 
-  const filteredResidents = React.useMemo(() => {
-    const query = residentSearch.trim().toLowerCase();
-    if (!query) return residentDirectory;
-    return residentDirectory.filter(
-      (item) =>
-        item.roomCode.toLowerCase().includes(query) ||
-        item.fullName.toLowerCase().includes(query) ||
-        item.floorName.toLowerCase().includes(query),
-    );
-  }, [residentSearch, residentDirectory]);
+  const selectedTargets = targetFilter.split(',').map((value) => value.trim()).filter(Boolean);
+  const directoryTargets = residentDirectory.map((resident) =>
+    audience === 'floor'
+      ? String(resident.floor ?? resident.floorName.match(/\d+/)?.[0] ?? '')
+      : resident.roomCode,
+  );
+  const targetOptions = [
+    ...new Map(
+      [...directoryTargets, ...selectedTargets]
+        .filter((value) => value && value !== 'Chưa gán phòng')
+        .map((value) => [value.toLowerCase(), value]),
+    ).values(),
+  ].sort((a, b) => a.localeCompare(b, 'vi', { numeric: true }));
 
   const toggleResident = (residentId: string) => {
     setSelectedResidentIds((prev) =>
@@ -379,11 +377,6 @@ export function NoticeComposerDialog({
               ? 'Sửa bản nháp'
               : 'Soạn thông báo'}
         </DialogTitle>
-        <DialogDescription>
-          {isRevisingPublished
-            ? 'Lưu thành phiên bản mới trong lịch sử chỉnh sửa.'
-            : 'Gửi tới bảng tin cư dân trong cơ sở.'}
-        </DialogDescription>
       </DialogHeader>
 
       <form onSubmit={handleFormSubmit} className="max-h-[75vh] space-y-4 overflow-y-auto pr-1">
@@ -412,9 +405,13 @@ export function NoticeComposerDialog({
                   nextValue === 'rooms'
                 ) {
                   setAudience(nextValue);
+                  if (audience !== nextValue) setTargetFilter('');
                 }
               }}
-              className="grid-cols-2 gap-2 sm:grid-cols-4"
+              className={cn(
+                'grid-cols-1 gap-2',
+                editingNotice?.audience === 'selected_residents' ? 'sm:grid-cols-4' : 'sm:grid-cols-3',
+              )}
             >
               {(
                 [
@@ -426,10 +423,7 @@ export function NoticeComposerDialog({
                   {
                     value: 'selected_residents',
                     id: 'audience-selected',
-                    label:
-                      selectedResidentIds.length > 0
-                        ? `Chọn (${selectedResidentIds.length})`
-                        : 'Chọn cư dân',
+                    label: 'Cư dân đã chọn',
                   },
                   {
                     value: 'floor',
@@ -442,6 +436,8 @@ export function NoticeComposerDialog({
                     label: 'Theo phòng',
                   },
                 ] as const
+              ).filter((opt) =>
+                opt.value !== 'selected_residents' || editingNotice?.audience === 'selected_residents',
               ).map((opt) => (
                 <Label
                   key={opt.value}
@@ -461,71 +457,38 @@ export function NoticeComposerDialog({
           </Field>
 
           {(audience === 'floor' || audience === 'rooms') && (
-            <Field>
-              <FieldLabel htmlFor="notice-target-filter">
-                {audience === 'floor'
-                  ? 'Các tầng nhận thông báo (ngăn cách bằng dấu phẩy)'
-                  : 'Các mã phòng nhận thông báo (ngăn cách bằng dấu phẩy)'}
-              </FieldLabel>
-              <Input
-                id="notice-target-filter"
-                value={targetFilter}
-                onChange={(e) => setTargetFilter(e.target.value)}
-                placeholder={audience === 'floor' ? 'Ví dụ: 1, 2, 3' : 'Ví dụ: P.101, P.203'}
-                maxLength={500}
-              />
-              {residentDirectory.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {Array.from(
-                    new Set(
-                      audience === 'floor'
-                        ? residentDirectory
-                            .map((r) => {
-                              if (typeof r.floor === 'number') return String(r.floor);
-                              const m = r.floorName.match(/\d+/);
-                              return m?.[0] ?? '';
-                            })
-                            .filter(Boolean)
-                        : residentDirectory
-                            .map((r) => r.roomCode)
-                            .filter((code) => code && code !== 'Chưa gán phòng'),
-                    ),
-                  ).map((tokenValue) => {
-                    const currentTokens = targetFilter
-                      .split(',')
-                      .map((s) => s.trim().toLowerCase())
-                      .filter(Boolean);
-                    const active = currentTokens.includes(tokenValue.toLowerCase());
-                    return (
-                      <button
-                        key={tokenValue}
-                        type="button"
-                        onClick={() => {
-                          const rawList = targetFilter
-                            .split(',')
-                            .map((s) => s.trim())
-                            .filter(Boolean);
-                          const nextList = active
-                            ? rawList.filter(
-                                (s) => s.toLowerCase() !== tokenValue.toLowerCase(),
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">
+                {audience === 'floor' ? 'Chọn tầng' : 'Chọn phòng'}
+              </legend>
+              <div className="grid max-h-40 grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3">
+                {targetOptions.map((token) => {
+                  const checked = selectedTargets.some(
+                    (value) => value.toLowerCase() === token.toLowerCase(),
+                  );
+                  return (
+                    <label key={token} className="flex items-center gap-2 rounded-md border p-2">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => {
+                          const next = checked
+                            ? selectedTargets.filter(
+                                (value) => value.toLowerCase() !== token.toLowerCase(),
                               )
-                            : [...rawList, tokenValue];
-                          setTargetFilter(nextList.join(', '));
+                            : [...selectedTargets, token];
+                          setTargetFilter(next.join(', '));
                         }}
-                        className={cn(
-                          'rounded-md border px-2 py-0.5 text-xs transition-colors',
-                          active
-                            ? 'border-primary bg-primary text-primary-foreground'
-                            : 'border-border bg-card text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        {audience === 'floor' ? `Tầng ${tokenValue}` : tokenValue}
-                      </button>
-                    );
-                  })}
-                </div>
+                      />
+                      {audience === 'floor' ? `Tầng ${token}` : token}
+                    </label>
+                  );
+                })}
+              </div>
+              {targetOptions.length === 0 && (
+                <p className="text-sm text-muted-foreground">Chưa có lựa chọn.</p>
               )}
-            </Field>
+            </fieldset>
           )}
 
           <Field>
@@ -560,21 +523,7 @@ export function NoticeComposerDialog({
 
         {audience === 'selected_residents' && (
           <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="relative flex-1">
-                <Search
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
-                />
-                <Input
-                  type="search"
-                  value={residentSearch}
-                  onChange={(event) => setResidentSearch(event.target.value)}
-                  placeholder="Tìm phòng hoặc tên..."
-                  aria-label="Lọc cư dân"
-                  className="h-8 bg-card pl-8 text-xs"
-                />
-              </div>
+            <div className="flex items-center justify-end gap-2">
               <Button
                 type="button"
                 variant="outline"
@@ -595,7 +544,7 @@ export function NoticeComposerDialog({
 
             <ScrollArea className="h-36">
               <div className="grid gap-1.5 pr-3 sm:grid-cols-2">
-                {filteredResidents.map((resident) => {
+                {residentDirectory.map((resident) => {
                   const checked = selectedResidentIds.includes(resident.id);
                   return (
                     <button
@@ -630,7 +579,7 @@ export function NoticeComposerDialog({
                     </button>
                   );
                 })}
-                {filteredResidents.length === 0 && (
+                {residentDirectory.length === 0 && (
                   <div className="col-span-full py-3 text-center text-xs text-muted-foreground">
                     Không tìm thấy cư dân.
                   </div>
@@ -715,14 +664,9 @@ export function NoticeComposerDialog({
               Tệp đính kèm ({attachments.length}/10)
             </FieldLabel>
             {attachments.length < 10 && (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={() => fileInputRef.current?.click()}
-              >
+              <Button type="button" variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
                 <Upload data-icon="inline-start" aria-hidden="true" />
-                Thêm tệp
+                Chọn tệp
               </Button>
             )}
           </div>
@@ -737,25 +681,7 @@ export function NoticeComposerDialog({
             className="sr-only"
           />
 
-          {attachments.length === 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-dashed border-input bg-card px-3 py-2.5">
-              <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                <Paperclip aria-hidden="true" className="size-4 shrink-0" />
-                <span className="truncate">
-                  Chưa có tệp đính kèm (hỗ trợ PNG, JPG, WebP hoặc PDF · tối đa 5 MB/tệp)
-                </span>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <Upload data-icon="inline-start" aria-hidden="true" />
-                Chọn tệp
-              </Button>
-            </div>
-          ) : (
+          {attachments.length > 0 && (
             <div className="space-y-2">
               {attachments.map((att, idx) => {
                 const isPdf = Boolean(
@@ -811,7 +737,6 @@ export function NoticeComposerDialog({
             </div>
           )}
 
-          <FieldDescription>Ảnh hoặc PDF, tối đa 5 MB mỗi tệp (tối đa 10 tệp).</FieldDescription>
           {attachmentError && <FieldError>{attachmentError}</FieldError>}
         </Field>
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { dateYear, YearFilter } from '@/features/admin/components/month-filter';
 import { useMemo, useState } from 'react';
 import {
   AlertCircle,
@@ -414,6 +415,7 @@ function NoticeFeedPost({
 function ResidentNoticesFeed() {
   const { notices, unreadCount, loading, noticeError, refresh, markRead } =
     useResidentLive();
+  const [year, setYear] = useState('all');
   const [filter, setFilter] = useState<NoticeFilter>('all');
   const [search, setSearch] = useState('');
   const [markingId, setMarkingId] = useState<string | null>(null);
@@ -432,6 +434,7 @@ function ResidentNoticesFeed() {
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
     return notices.filter((n) => {
+      if (year !== 'all' && dateYear(n.publishedAt) !== year) return false;
       if (filter === 'unread' && n.readAt !== null) return false;
       if (
         filter === 'important' &&
@@ -447,7 +450,7 @@ function ResidentNoticesFeed() {
         (n.publishedByName ?? '').toLowerCase().includes(query)
       );
     });
-  }, [notices, filter, search]);
+  }, [notices, filter, search, year]);
 
   async function handleMarkSingle(id: string) {
     if (markingId) return;
@@ -558,6 +561,7 @@ function ResidentNoticesFeed() {
             </button>
           )}
         </div>
+        <YearFilter value={year} dates={notices.map((row) => row.publishedAt)} onChange={setYear} />
 
         <Tabs
           value={filter}

@@ -4,7 +4,7 @@ import type {
   ManualPaymentRecord,
   PaymentChannel,
 } from '@/features/admin/data/sample-portal-data';
-import { formatVnd } from './format';
+import { formatNumber, formatVnd } from './format';
 import { fetchWithSessionRefresh, resolveAdminTenantId } from './tenant-context';
 
 const API = '/api/v1';
@@ -174,7 +174,7 @@ async function resolveTenantId(): Promise<string> {
   return resolveAdminTenantId();
 }
 
-async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function apiEnvelope<T>(path: string, init: RequestInit = {}) {
   const tenantId = await resolveTenantId();
   const response = await fetchWithSessionRefresh(`${API}${path}`, {
     ...init,
@@ -189,11 +189,15 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const body =
     response.status === 204
       ? null
-      : ((await response.json().catch(() => null)) as { detail?: string; data?: T } | null);
+      : ((await response.json().catch(() => null)) as { detail?: string; data?: T; pagination?: { hasMore: boolean } } | null);
   if (!response.ok) {
     throw new Error(body?.detail || 'Không thể hoàn tất yêu cầu hóa đơn thu phí.');
   }
-  return (body?.data ?? null) as T;
+  return body;
+}
+
+async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  return ((await apiEnvelope<T>(path, init))?.data ?? null) as T;
 }
 
 function formatApiDateTime(isoValue: string): string {
@@ -284,8 +288,14 @@ export async function fetchInvoicesApi(params?: {
   if (params?.status) query.set('status', params.status);
   if (params?.search?.trim()) query.set('search', params.search.trim());
   query.set('pageSize', '200');
-  const suffix = query.toString() ? `?${query.toString()}` : '';
-  return apiRequest<ApiInvoiceItem[]>(`/me/invoices${suffix}`);
+  const invoices: ApiInvoiceItem[] = [];
+  for (let page = 1; ; page += 1) {
+    query.set('page', String(page));
+    const result = await apiEnvelope<ApiInvoiceItem[]>('/me/invoices?' + query);
+    if (!result?.data) throw new Error('Máy chủ không trả về danh sách hóa đơn.');
+    invoices.push(...result.data);
+    if (!result.pagination?.hasMore) return invoices;
+  }
 }
 
 export async function fetchInvoiceByIdApi(invoiceId: string): Promise<ApiInvoiceItem> {
@@ -346,21 +356,85 @@ function escapeHtml(value: string | number | null | undefined): string {
     .replace(/'/g, '&#39;');
 }
 
+export function formatInvoiceLineForDisplay(line: Pick<ApiInvoiceLine, 'description' | 'kind' | 'quantity' | 'unitLabel'>) {
+  return {
+    description: line.description
+      .replace(/\s*\[\d+\s*\/\s*\d+\s+ngày\]/gu, '')
+      .replace(/\s*\(\s*[-\d.,]+\s*→\s*[-\d.,]+\s*\)/gu, '')
+      .replace(/,\s*số\s*[-\d.,]+\s*→\s*[-\d.,]+(?=\))/gu, ''),
+    quantity: line.kind === 'rent' ? '30 ngày' : formatNumber(line.quantity) + ' ' + line.unitLabel,
+  };
+}
+
 export function buildSafePrintableInvoiceHtml(payload: ApiInvoicePdfPayload): string {
   const inv = payload.invoice;
-  const linesHtml = inv.lines
-    .map(
-      (l) =>
-        `<tr><td style="padding:8px 6px;border-bottom:1px solid #e4e8ea">${escapeHtml(l.description)}</td><td style="padding:8px 6px;border-bottom:1px solid #e4e8ea;text-align:right;font-variant-numeric:tabular-nums">${escapeHtml(l.quantity)} ${escapeHtml(l.unitLabel)}</td><td style="padding:8px 6px;border-bottom:1px solid #e4e8ea;text-align:right;font-variant-numeric:tabular-nums">${escapeHtml(formatVnd(l.unitPriceVnd))}</td><td style="padding:8px 6px;border-bottom:1px solid #e4e8ea;text-align:right;font-variant-numeric:tabular-nums"><strong>${escapeHtml(formatVnd(l.amountVnd))}</strong></td></tr>`,
-    )
-    .join('');
+  const status = {
+    paid: 'Đã thanh toán', partially_paid: 'Thanh toán một phần',
+    issued: 'Chờ thu tiền', overdue: 'Quá hạn', void: 'Đã hủy (Void)',
+  }[inv.status];
 
-  const priorDebtRow =
-    inv.priorDebtDisplayVnd > 0
-      ? `<p style="text-align:right;color:#6e7b84;margin:4px 0">Nợ cũ tham chiếu (thuộc hóa đơn gốc): ${escapeHtml(formatVnd(inv.priorDebtDisplayVnd))}</p>`
+  const lines = inv.lines.map(line => {
+    const display = formatInvoiceLineForDisplay(line);
+    const evidence = line.meterEvidence
+      ? '<div class="evidence">' + escapeHtml(line.meterEvidence.evidenceCode) + '</div>'
       : '';
+    return '<tr><td>' + escapeHtml(display.description) + evidence
+      + '</td><td>' + escapeHtml(display.quantity)
+      + '</td><td>' + escapeHtml(formatVnd(line.unitPriceVnd))
+      + '</td><td><strong>' + escapeHtml(formatVnd(line.amountVnd)) + '</strong></td></tr>';
+  }).join('');
+  const totalRows: Array<[string, number]> = [
+    ['Tổng nghĩa vụ kỳ mới', inv.currentTotalVnd],
+    ['Nợ cũ tham chiếu (thuộc hóa đơn gốc)', inv.priorDebtDisplayVnd],
+    ['Đã thu phân bổ', inv.paidVnd],
+    ['Còn nợ hóa đơn này', inv.outstandingVnd],
+  ];
+  const totals = totalRows.map(([label, value]) =>
+    '<div><dt>' + escapeHtml(label) + '</dt><dd>' + escapeHtml(formatVnd(value)) + '</dd></div>',
+  ).join('');
 
-  return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${escapeHtml(inv.invoiceNumber)}</title></head><body style="font-family:'Be Vietnam Pro',system-ui,sans-serif;max-width:740px;margin:28px auto;padding:0 16px;color:#26343d"><h2 style="margin:0;color:#18364c">${escapeHtml(payload.organizationName)}</h2><p style="color:#6e7b84;margin:4px 0 16px">${escapeHtml(payload.organizationAddress)}</p><hr style="border:none;border-top:1px solid #e4e8ea"/><h3>HÓA ĐƠN THU PHÍ · ${escapeHtml(inv.invoiceNumber)}</h3><p style="margin:6px 0">Phòng: <strong>${escapeHtml(inv.roomCode)}</strong> · Hợp đồng: <strong>${escapeHtml(inv.contractCode)}</strong> · Cư dân: <strong>${escapeHtml(inv.primaryPayer)}</strong></p><p style="margin:6px 0;color:#6e7b84">Kỳ: ${escapeHtml(inv.periodLabel)} · Hạn thanh toán: <strong>${escapeHtml(formatApiDate(inv.dueOn))}</strong></p><table style="width:100%;border-collapse:collapse;margin-top:14px;font-size:14px"><thead><tr style="background:#f6f7f8"><th style="padding:8px 6px;text-align:left">Khoản mục</th><th style="padding:8px 6px;text-align:right">SL</th><th style="padding:8px 6px;text-align:right">Đơn giá</th><th style="padding:8px 6px;text-align:right">Thành tiền</th></tr></thead><tbody>${linesHtml}</tbody></table><p style="text-align:right;font-size:16px;margin:16px 0 4px"><strong>Tổng nghĩa vụ kỳ mới: ${escapeHtml(formatVnd(inv.currentTotalVnd))}</strong></p>${priorDebtRow}<p style="text-align:right;color:#6e7b84;margin:4px 0">Đã thu phân bổ: ${escapeHtml(formatVnd(inv.paidVnd))} · Còn nợ hóa đơn này: <strong style="color:#26343d">${escapeHtml(formatVnd(inv.outstandingVnd))}</strong></p><script>window.addEventListener('load',function(){window.focus();window.print();});</script></body></html>`;
+  const payments = inv.payments.map(payment => {
+    const channel = payment.channel === 'cash' ? 'Tiền mặt'
+      : payment.channel === 'bank_apipay' ? 'Chuyển khoản ngân hàng (ApiPay)' : 'Chuyển khoản thủ công';
+    return '<p><strong>' + escapeHtml(channel + ' · ' + formatVnd(payment.amountVnd))
+      + '</strong><br>' + escapeHtml(payment.receivedAt + ' · ' + payment.actorName + ' · ' + payment.evidenceCode)
+      + '</p>';
+  }).join('') || '<p>Chưa có giao dịch thu tiền nào được ghi nhận cho hóa đơn này.</p>';
+
+  return `<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"><title>${escapeHtml(inv.invoiceNumber)}</title>
+<style>
+  @page { margin: 16mm; }
+  body { font: 14px/1.45 system-ui,sans-serif; color: #26343d; max-width: 740px; margin: auto; }
+  header { display: flex; justify-content: space-between; gap: 16px; }
+  h1 { font: 700 16px/1.3 ui-monospace,monospace; margin: 0; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  p { margin: 5px 0; }
+  section { border-top: 1px solid #dce2e5; margin-top: 16px; padding-top: 12px; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { text-align: right; padding: 6px; border-bottom: 1px solid #e4e8ea; }
+  td:first-child, th:first-child { text-align: left; }
+  td:not(:first-child) { white-space: nowrap; }
+  tr { break-inside: avoid; }
+  .evidence { font-size: 11px; color: #466174; }
+  dl { margin: 0; }
+  dl div { display: flex; justify-content: space-between; gap: 16px; padding: 3px 0; }
+  dl div:last-child { border-top: 1px solid #e4e8ea; font-weight: 700; margin-top: 5px; padding-top: 6px; }
+  dd { margin: 0; text-align: right; white-space: nowrap; }
+</style>
+</head>
+<body>
+<header><div><h1>${escapeHtml(inv.invoiceNumber)}</h1><p>Phòng ${escapeHtml(inv.roomCode)}</p></div><span>${escapeHtml(status)}</span></header>
+<section><h2>Bảng kê chi tiết</h2>
+<table><thead><tr><th>Khoản mục</th><th>SL</th><th>Đơn giá</th><th>Thành tiền</th></tr></thead>
+<tbody>${lines}</tbody></table></section>
+<section><dl>${totals}</dl></section>
+<section><h2>Lịch sử thu tiền</h2>${payments}</section>
+<script>window.addEventListener('load',function(){window.focus();window.print();});</script>
+</body>
+</html>`;
 }
 
 export function openPrintableInvoicePdf(

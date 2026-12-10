@@ -206,7 +206,28 @@ describe('reports.domain (FR.07.1.1)', () => {
     expect(summary.depositExcludedVnd).toBe(4_000_000);
     expect(summary.cashOutflowVnd).toBe(450_000);
     expect(summary.repairExpenseVnd).toBe(450_000);
+    expect(summary.depositReceivedVnd).toBe(4_000_000);
+    expect(summary.depositRefundedVnd).toBe(0);
+    expect(summary.expenseBreakdown.map((item) => item.amountVnd)).toEqual([450_000]);
     expect(summary.netCashVnd).toBe(4_850_000);
+  });
+
+  it('tách hoàn cọc và các loại dịch vụ khỏi nhóm còn lại', () => {
+    const refund: ReportCashLedgerInput = {
+      ...ledger[1]!, id: 'refund', direction: 'out', category: 'Hoàn cọc', amountVnd: 500_000,
+    };
+    const summary = buildFinancialSummary(invoices, payments, [...ledger, refund]);
+    expect(summary.depositRefundedVnd).toBe(500_000);
+    expect(summary.cashOutflowVnd).toBe(450_000);
+
+    const lines = [
+      { kind: 'service', description: 'Tiền giữ xe (2026-10) [chia 1/2 HĐ phòng]', amountVnd: 50_000 },
+      { kind: 'service', description: 'Tiền giữ xe (2026-11)', amountVnd: 100_000 },
+      { kind: 'service', description: 'Tiền WiFi (2026-11)', amountVnd: 100_000 },
+    ];
+    const breakdown = buildRevenueBreakdown([{ ...invoices[0]!, lines }]);
+    expect(breakdown.filter((item) => item.amountVnd > 0).map(({ label, amountVnd }) => [label, amountVnd]))
+      .toEqual([['Tiền giữ xe', 150_000], ['Tiền WiFi', 100_000]]);
   });
 
   it('tổng hợp đúng cơ cấu hóa đơn, chuỗi 6 tháng đối soát/dòng tiền/điện nước và chi tiết phòng', () => {

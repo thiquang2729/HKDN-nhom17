@@ -3,22 +3,20 @@ import { Button } from '@/components/ui/button';
 import { DateTimePicker } from '@/components/ui/date-picker';
 import {
   Dialog,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
 import {
   Field,
-  FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
-  FieldSeparator,
   FieldSet,
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/ui/native-select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import {
@@ -193,7 +191,7 @@ export function ManualReadingDialog({
     const nextRoomId = firstRoom?.id ?? '';
     const nextRoomCode = firstRoom?.code ?? '';
     const nextUtility = preset?.utility ?? 'electricity';
-    const nextPeriod = preset?.billingPeriodId ?? options?.billingPeriods[0]?.id ?? '';
+    const nextPeriod = preset?.billingPeriodId ?? '';
     const matchedContract = options?.contracts.find((c) => c.roomId === nextRoomId);
 
     setRoomId(nextRoomId);
@@ -220,8 +218,11 @@ export function ManualReadingDialog({
     setRoomId(nextRoomId);
     const room = options?.rooms.find((r) => r.id === nextRoomId);
     setRoomCode(room?.code ?? '');
-    const matchedContract = options?.contracts.find((c) => c.roomId === nextRoomId);
-    setContractId(matchedContract?.id ?? '');
+    if (nextRoomId !== roomId) {
+      const matchedContract = options?.contracts.find((c) => c.roomId === nextRoomId);
+      setContractId(matchedContract?.id ?? '');
+      if (!matchedContract) setPurpose('period_close');
+    }
     void loadLatestApiSuggestion(nextRoomId, nextUtility);
   };
 
@@ -241,7 +242,7 @@ export function ManualReadingDialog({
   React.useEffect(() => { const onFocus = () => setPriceRefresh(n => n + 1); window.addEventListener('focus', onFocus); return () => window.removeEventListener('focus', onFocus); }, []);
   React.useEffect(() => {
     setEstimate(null); setEstimateError('');
-    if (!open || previewConsumption === null || previewConsumption < 0 || (purpose === 'period_close' && !billingPeriodId)) { setEstimateLoading(false); return; }
+    if (!open || previewConsumption === null || previewConsumption < 0) { setEstimateLoading(false); return; }
     let active = true; setEstimateLoading(true);
     const timer = window.setTimeout(() => {
       void fetchUtilityEstimate(utility, previewConsumption, purpose === 'period_close' ? billingPeriodId : undefined, localDateTimeInputToIso(readAt)).then(value => { if (active) setEstimate(value); }).catch((e: unknown) => { if (active) setEstimateError(e instanceof Error ? e.message : 'Không tính được giá.'); }).finally(() => { if (active) setEstimateLoading(false); });
@@ -265,10 +266,6 @@ export function ManualReadingDialog({
 
     if (!isEditMode && !evidence.file && !evidence.fileId) {
       setFormError('Vui lòng chọn ảnh đồng hồ hợp lệ (JPEG, PNG hoặc WebP).');
-      return;
-    }
-    if (!isEditMode && purpose === 'period_close' && !billingPeriodId) {
-      setFormError('Chưa có kỳ tính phí. Vui lòng tạo kỳ tính phí trước khi chốt số.');
       return;
     }
     if (!isEditMode && purpose === 'move_out' && !contractId) {
@@ -318,7 +315,8 @@ export function ManualReadingDialog({
           roomId,
           utility,
           purpose,
-          billingPeriodId: purpose === 'period_close' ? billingPeriodId : undefined,
+          billingPeriodId: purpose === 'period_close' ? billingPeriodId || undefined : undefined,
+          autoBillingPeriod: purpose === 'period_close' && !billingPeriodId ? true : undefined,
           contractId: purpose === 'move_out' ? contractId : undefined,
           previousReadingId,
           previousValue: prevNumber,
@@ -359,22 +357,22 @@ export function ManualReadingDialog({
             <div className="grid gap-4 sm:grid-cols-2">
               <Field>
                 <FieldLabel htmlFor="mr-room">Phòng</FieldLabel>
-                <NativeSelect
-                  id="mr-room"
+                <Select
                   value={roomId}
-                  disabled={isEditMode}
-                  onChange={(e) => handleRoomOrUtilityChange(e.target.value, utility)}
+                  disabled={isEditMode || !options?.rooms.length}
+                  onValueChange={value => handleRoomOrUtilityChange(value, utility)}
                 >
-                  {(options?.rooms ?? []).length === 0 ? (
-                    <option value="">Chưa có phòng nào</option>
-                  ) : (
-                    (options?.rooms ?? []).map((item) => (
-                      <option key={item.id} value={item.id}>
+                  <SelectTrigger id="mr-room">
+                    <SelectValue placeholder="Chưa có phòng nào" />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-[min(16rem,var(--radix-select-content-available-height))] [&_[data-radix-select-viewport]]:[scrollbar-width:thin]!">
+                    {options?.rooms.map(item => (
+                      <SelectItem key={item.id} value={item.id}>
                         {item.code} · Tầng {item.floor}
-                      </option>
-                    ))
-                  )}
-                </NativeSelect>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </Field>
 
               <Field>
@@ -393,64 +391,23 @@ export function ManualReadingDialog({
               </Field>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field>
-                <FieldLabel htmlFor="mr-purpose">Mục đích chốt số</FieldLabel>
-                <NativeSelect
-                  id="mr-purpose"
-                  value={purpose}
-                  disabled={isEditMode}
-                  onChange={(e) => setPurpose(e.target.value as ReadingPurpose)}
-                >
-                  <option value="period_close">Chốt kỳ tính phí</option>
-                  <option value="move_out">Trả phòng / quyết toán</option>
-                </NativeSelect>
-              </Field>
-
-              {purpose === 'period_close' ? (
-                <Field>
-                  <FieldLabel htmlFor="mr-period">Kỳ tính phí</FieldLabel>
-                  <NativeSelect
-                    id="mr-period"
-                    value={billingPeriodId}
-                    disabled={isEditMode}
-                    onChange={(e) => setBillingPeriodId(e.target.value)}
-                  >
-                    {(options?.billingPeriods ?? []).length === 0 ? (
-                      <option value="">Chưa có kỳ tính phí</option>
-                    ) : (
-                      (options?.billingPeriods ?? []).map((period) => (
-                        <option key={period.id} value={period.id}>
-                          {period.label} ({period.code})
-                        </option>
-                      ))
-                    )}
+            {!isEditMode && roomContracts.length > 0 && (
+              <div className="flex flex-wrap items-center gap-3">
+                <Button type="button" size="xs" variant="outline"
+                  aria-pressed={purpose === 'move_out'}
+                  onClick={() => setPurpose(purpose === 'move_out' ? 'period_close' : 'move_out')}>
+                  {purpose === 'move_out' ? 'Quay về chốt định kỳ' : 'Chốt khi trả phòng'}
+                </Button>
+                {purpose === 'move_out' && roomContracts.length > 1 && (
+                  <NativeSelect aria-label="Hợp đồng trả phòng" value={contractId}
+                    onChange={event => setContractId(event.target.value)}>
+                    {roomContracts.map(contract => (
+                      <option key={contract.id} value={contract.id}>{contract.contractCode} · {contract.residentName}</option>
+                    ))}
                   </NativeSelect>
-                </Field>
-              ) : (
-                <Field>
-                  <FieldLabel htmlFor="mr-contract">Hợp đồng trả phòng</FieldLabel>
-                  <NativeSelect
-                    id="mr-contract"
-                    value={contractId}
-                    disabled={isEditMode || roomContracts.length === 0}
-                    onChange={(e) => setContractId(e.target.value)}
-                  >
-                    {roomContracts.length === 0 ? (
-                      <option value="">Phòng này chưa có hợp đồng hiệu lực</option>
-                    ) : (
-                      roomContracts.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.contractCode} · {item.roomCode} ({item.residentName})
-                        </option>
-                      ))
-                    )}
-                  </NativeSelect>
-                </Field>
-              )}
-            </div>
-
-            <FieldSeparator>Chỉ số &amp; thời gian ghi nhận</FieldSeparator>
+                )}
+              </div>
+            )}
 
             <div className="grid items-start gap-4 sm:grid-cols-2">
               <Field>
@@ -522,8 +479,12 @@ export function ManualReadingDialog({
             </div>
 
             <div className="rounded-md border border-border bg-slate-50 px-3 py-2 text-sm">
-              <div className="flex justify-between gap-2"><span>Tiền điện/nước dự kiến của phòng</span><strong>{estimateLoading ? "Đang tính..." : estimate ? formatNumber(estimate.amountVnd) + " đ" : previewConsumption === null || previewConsumption < 0 ? "Nhập đủ chỉ số" : "Chưa có đơn giá"}</strong></div>
-              {estimate?.unitPriceVnd != null && <p className="text-xs text-muted-foreground mt-1">Đơn giá: {formatNumber(estimate.unitPriceVnd)} đ/{unitLabel}</p>}
+              <div className="flex justify-between gap-2"><span>Tiền {utility === 'electricity' ? 'điện' : 'nước'} dự kiến của phòng</span><strong>{estimateLoading ? "Đang tính..." : estimate ? formatNumber(estimate.amountVnd) + " đ" : previewConsumption === null || previewConsumption < 0 ? "Nhập đủ chỉ số" : "Chưa có đơn giá"}</strong></div>
+              {estimate?.unitPriceVnd != null && previewConsumption !== null && (
+                <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+                  {formatNumber(previewConsumption)} {unitLabel} × {formatNumber(estimate.unitPriceVnd)} đ/{unitLabel}
+                </p>
+              )}
               {estimateError && <p className="text-xs text-destructive">{estimateError}</p>}
               {!estimate && previewConsumption !== null && previewConsumption >= 0 && !estimateLoading && !estimateError && <p className="text-xs text-muted-foreground">Chưa có biểu giá phù hợp. <a href="/admin/settings?tab=pricing" target="_blank" rel="noreferrer" className="underline text-blue-700">Thiết lập đơn giá</a> rồi quay lại form.</p>}
             </div>
@@ -535,7 +496,7 @@ export function ManualReadingDialog({
               value={evidence}
               sampleCodePrefix={utility === 'electricity' ? 'IMG_E' : 'IMG_W'}
               sampleTitle={`Ảnh đồng hồ ${utility === 'electricity' ? 'điện' : 'nước'} ${roomCode}`}
-              hint="Bắt buộc đính kèm ảnh đồng hồ (JPEG/PNG/WebP); sau khi lên hóa đơn chỉ số sẽ khóa bất biến."
+              minimalLabels
               onChange={setEvidence}
             />
 

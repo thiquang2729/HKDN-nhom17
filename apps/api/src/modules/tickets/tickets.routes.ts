@@ -14,7 +14,6 @@ import {
   buildTicketEtag,
   buildTicketNumber,
   canOperatorTransition,
-  canResidentAcceptOrReopen,
   checkTicketVersionMatch,
   isTerminalTicketStatus,
   summarizeTickets,
@@ -29,7 +28,6 @@ import {
   createResidentTicketSchema,
   listTicketsQuerySchema,
   recordTicketCostSchema,
-  residentTicketAcceptanceSchema,
   updateTicketSchema,
 } from './tickets.schemas.js';
 
@@ -312,10 +310,10 @@ export interface TicketSurchargeActor {
 }
 
 export async function getContractUnbilledTicketSurcharges(
-  db: Pick<Tx, 'ticket'>,
+  _db: Pick<Tx, 'ticket'>,
   actor: TicketSurchargeActor,
-  tenantId: string,
-  contractId: string,
+  _tenantId: string,
+  _contractId: string,
 ) {
   if (
     (actor.status && actor.status !== 'active') ||
@@ -324,35 +322,9 @@ export async function getContractUnbilledTicketSurcharges(
     return fail(403, 'Bạn không có quyền truy vấn phụ thu sửa chữa của hợp đồng.');
   }
 
-  const tickets = await db.ticket.findMany({
-    where: {
-      tenantId,
-      contractId,
-      costAllocation: 'surcharge',
-      surchargeStatus: 'unbilled',
-      status: { not: 'cancelled' },
-    },
-    select: {
-      id: true,
-      ticketNumber: true,
-      title: true,
-      costVnd: true,
-      createdAt: true,
-    },
-    orderBy: [{ createdAt: 'asc' }],
-  });
-
-  const items = tickets.map((t) => ({
-    ticketId: t.id,
-    ticketNumber: t.ticketNumber,
-    title: t.title,
-    amountVnd: Number(t.costVnd),
-    createdAt: t.createdAt.toISOString(),
-  }));
-
   return {
-    items,
-    totalUnbilledSurchargeVnd: items.reduce((sum, item) => sum + item.amountVnd, 0),
+    items: [] as { ticketId: string; ticketNumber: string; title: string; amountVnd: number; createdAt: string }[],
+    totalUnbilledSurchargeVnd: 0,
   };
 }
 
@@ -530,7 +502,6 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
       const activeContract = pickCurrentStartedContract(room.contracts, today);
       const ticketNumber = await generateNextTicketNumber(tx, ctx.tenantId);
       const trimmedContractor = input.externalContractorNote?.trim() || null;
-      const initialStatus = assigneeId || trimmedContractor ? 'assigned' : 'new';
       const { rows: attachmentRows, primaryEvidenceFileId } = await resolveTicketAttachmentRows(
         tx,
         ctx.tenantId,
@@ -549,7 +520,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
           description: input.description,
           category: input.category,
           priority: input.priority,
-          status: initialStatus,
+          status: 'new',
           assigneeId,
           assigneeName,
           externalContractorNote: trimmedContractor,
@@ -568,7 +539,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
             create: {
               actorId: ctx.user.id,
               actorName: ctx.user.displayName,
-              action: initialStatus === 'assigned' ? 'assigned' : 'created',
+              action: 'created',
               note: assigneeId
                 ? `Tạo yêu cầu vận hành và phân công cho ${assigneeName}.`
                 : trimmedContractor
@@ -643,7 +614,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
         return fail(
           409,
           existing.status === 'completed'
-            ? 'Yêu cầu đã được cư dân nghiệm thu hoàn tất.'
+            ? 'Yêu cầu đã hoàn tất.'
             : 'Yêu cầu đã bị hủy, không thể cập nhật thêm.',
         );
       }
@@ -678,15 +649,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
           : existing.externalContractorNote;
       const hasHandler = Boolean(nextAssigneeId || nextExternalContractorNote);
 
-      // M9: Tự chuyển new -> assigned khi gán người xử lý/thợ ngoài; không để ticket đã gán nằm ở cột Mới
-      let effectiveStatus = input.status;
-      if (
-        existing.status === 'new' &&
-        hasHandler &&
-        (effectiveStatus === undefined || effectiveStatus === 'new')
-      ) {
-        effectiveStatus = 'assigned';
-      }
+      const effectiveStatus = input.status;
 
       if (effectiveStatus) {
         const transitionCheck = canOperatorTransition(
@@ -698,9 +661,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
 
       const targetStatus = (effectiveStatus ?? existing.status) as TicketStatus;
       if (
-        (targetStatus === 'assigned' ||
-          targetStatus === 'in_progress' ||
-          targetStatus === 'awaiting_acceptance') &&
+        (targetStatus === 'assigned' || targetStatus === 'in_progress') &&
         !hasHandler
       ) {
         return fail(
@@ -710,6 +671,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
       }
 
       const isCancelling = targetStatus === 'cancelled';
+      const isCompleting = targetStatus === 'completed';
       if (isCancelling && existing.surchargeStatus === 'billed') {
         return fail(
           409,
@@ -722,7 +684,9 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
       const { activeEntry: activeExpenseEntry, nextSeq: nextTicketLedgerSeq } =
         await resolveActiveTicketExpenseLedger(tx, ctx.tenantId, existing.id);
 
-      let nextAllocation = (input.costAllocation ?? existing.costAllocation) as TicketCostAllocation;
+      const legacyUnbilled = existing.costAllocation === 'surcharge' && existing.surchargeStatus === 'unbilled';
+      const requestedAllocation = input.costAllocation ?? (isCompleting && legacyUnbilled ? 'expense' : undefined);
+      let nextAllocation = (requestedAllocation ?? existing.costAllocation) as TicketCostAllocation;
       let nextCostVnd =
         input.costVnd !== undefined
           ? input.costVnd
@@ -740,7 +704,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
         nextCostVnd = 0;
         nextSurchargeStatus = 'none';
         shouldOffsetExistingLedger = Boolean(activeExpenseEntry);
-      } else if (input.costAllocation !== undefined || input.costVnd !== undefined) {
+      } else if (requestedAllocation !== undefined || input.costVnd !== undefined) {
         const costCheck = validateCostUpdate({
           existingAllocation: existing.costAllocation,
           existingCostVnd: Number(existing.costVnd),
@@ -765,7 +729,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
       // Build work log entry automatically if no explicit note was supplied
       const autoLogParts: string[] = [];
       if (effectiveStatus && effectiveStatus !== existing.status) {
-        autoLogParts.push(`Chuyển trạng thái sang ${effectiveStatus}`);
+        autoLogParts.push(effectiveStatus === 'completed' ? 'Đã hoàn tất sửa chữa' : effectiveStatus === 'in_progress' ? 'Bắt đầu xử lý' : 'Cập nhật trạng thái');
       }
       if (input.assigneeId !== undefined && input.assigneeId !== existing.assigneeId) {
         autoLogParts.push(
@@ -780,7 +744,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
       }
       if (
         !isCancelling &&
-        (input.costAllocation !== undefined || input.costVnd !== undefined) &&
+        (requestedAllocation !== undefined || input.costVnd !== undefined) &&
         (nextAllocation !== existing.costAllocation || nextCostVnd !== Number(existing.costVnd))
       ) {
         autoLogParts.push(`Ghi nhận chi phí (${nextAllocation}: ${nextCostVnd.toLocaleString('vi-VN')} đ)`);
@@ -795,10 +759,10 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
             : null);
 
       const shouldPersistCostFields =
-        isCancelling || input.costAllocation !== undefined || input.costVnd !== undefined;
+        isCancelling || requestedAllocation !== undefined || input.costVnd !== undefined;
 
       const saved = await tx.ticket.update({
-        where: { id },
+        where: { id, version: existing.version },
         data: {
           version: { increment: 1 },
           ...(effectiveStatus ? { status: effectiveStatus } : {}),
@@ -882,10 +846,36 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
         });
       }
 
+      if (isCompleting && saved.resident) {
+        const publishedAt = new Date();
+        await tx.notice.create({
+          data: {
+            tenantId: ctx.tenantId,
+            title: `Đã hoàn tất sửa chữa · ${saved.ticketNumber}`,
+            body: `Phòng ${saved.room.code} · ${saved.title}\nChủ nhà đã xử lý xong sự cố. Chi phí do chủ nhà chi trả.`,
+            importance: 'normal',
+            targetScope: 'selected_residents',
+            recipientSnapshotted: true,
+            status: 'published',
+            publishedAt,
+            visibleFrom: publishedAt,
+            publishedById: ctx.user.id,
+            publishedByName: ctx.user.displayName,
+            recipients: { create: {
+              residentId: saved.resident.id,
+              userId: saved.resident.userId,
+              residentName: saved.resident.user.displayName,
+              roomCode: saved.room.code,
+              floor: saved.room.floor,
+            } },
+          },
+        });
+      }
+
       await audit(
         tx,
         ctx,
-        input.status === 'cancelled' ? 'tickets.cancelled' : 'tickets.updated',
+        isCompleting ? 'tickets.completed' : isCancelling ? 'tickets.cancelled' : 'tickets.updated',
         id,
       );
       return saved;
@@ -1019,9 +1009,6 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
           surchargeStatus: costCheck.nextSurchargeStatus,
           ...(input.evidenceFileId !== undefined
             ? { evidenceFileId: verifiedCostEvidence?.id ?? null }
-            : {}),
-          ...(input.costAllocation === 'surcharge' && resolvedContractId && !existing.contractId
-            ? { contractId: resolvedContractId }
             : {}),
           workLogs: {
             create: {
@@ -1239,65 +1226,6 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
 
     res.setHeader('ETag', buildTicketEtag(created.id, created.version));
     res.status(201).json({ data: await serializeTicket(created as unknown as TicketRow) });
-  });
-
-  // Resident: accept (completed + 1-5 rating) or reopen ticket awaiting acceptance
-  router.post('/me/resident/tickets/:id/acceptance', async (req, res) => {
-    const id = uuid.parse(req.params.id);
-    const input = residentTicketAcceptanceSchema.parse(req.body);
-    const ifMatchHeader = req.get('If-Match') ?? undefined;
-
-    const updated = await mutate(req, 'resident.tickets.manage', async (tx, ctx) => {
-      const resident = await tx.resident.findFirst({
-        where: { tenantId: ctx.tenantId, userId: ctx.user.id },
-      });
-      if (!resident) return fail(404, 'Chưa có hồ sơ cư dân.');
-
-      const ticket = await tx.ticket.findFirst({
-        where: { id, tenantId: ctx.tenantId, residentId: resident.id },
-      });
-      if (!ticket) return fail(404, 'Không tìm thấy yêu cầu sửa chữa của bạn.');
-
-      const versionCheck = checkTicketVersionMatch({
-        currentVersion: ticket.version,
-        expectedVersion: input.expectedVersion,
-        ifMatchHeader,
-        ticketId: ticket.id,
-      });
-      if (!versionCheck.ok) return fail(versionCheck.status, versionCheck.message);
-
-      const acceptanceCheck = canResidentAcceptOrReopen(ticket.status);
-      if (!acceptanceCheck.ok) return fail(409, acceptanceCheck.message);
-
-      const saved = await tx.ticket.update({
-        where: { id },
-        data: {
-          version: { increment: 1 },
-          status: input.decision,
-          rating: input.decision === 'completed' ? (input.rating ?? null) : null,
-          acceptanceNote: input.note?.trim() || null,
-          workLogs: {
-            create: {
-              actorId: ctx.user.id,
-              actorName: ctx.user.displayName,
-              action: input.decision,
-              note:
-                input.note?.trim() ||
-                (input.decision === 'completed'
-                  ? 'Cư dân nghiệm thu hoàn tất.'
-                  : 'Cư dân yêu cầu xử lý lại.'),
-            },
-          },
-        },
-        include: ticketInclude,
-      });
-
-      await audit(tx, ctx, `tickets.${input.decision}`, id);
-      return saved;
-    });
-
-    res.setHeader('ETag', buildTicketEtag(updated.id, updated.version));
-    res.json({ data: await serializeTicket(updated as unknown as TicketRow) });
   });
 
   return router;

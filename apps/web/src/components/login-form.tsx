@@ -44,8 +44,8 @@ export function LoginForm({
       {...props}
     >
       <FieldGroup>
-        <div className="flex flex-col items-center gap-1 text-center">
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+        <div className="w-full text-center [container-type:inline-size]">
+          <h1 className="text-[clamp(1rem,8cqi,2rem)]! font-bold tracking-tight whitespace-nowrap text-foreground">
             Đăng nhập tài khoản
           </h1>
         </div>

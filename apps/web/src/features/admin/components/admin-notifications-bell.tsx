@@ -3,8 +3,7 @@ import { Bell, CreditCard, Wrench } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Popover, PopoverTrigger } from '@/components/ui/popover';
-import { ScrollArea } from '@/components/ui/scroll-area';
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/toast';
 import { fetchWithSessionRefresh } from '@/features/admin/lib/tenant-context';
@@ -188,7 +187,7 @@ export function AdminNotificationsBell({ tenantId }: { tenantId: string }) {
   };
 
   return (
-    <PopoverTrigger isOpen={open} onOpenChange={handleOpenChange}>
+    <>
       <Button
         type="button"
         variant="ghost"
@@ -200,6 +199,7 @@ export function AdminNotificationsBell({ tenantId }: { tenantId: string }) {
             : 'Xem thông báo'
         }
         title="Thông báo"
+        onClick={() => handleOpenChange(true)}
       >
         <Bell className="size-4" aria-hidden="true" />
         {unreadCount > 0 && (
@@ -212,10 +212,12 @@ export function AdminNotificationsBell({ tenantId }: { tenantId: string }) {
         )}
       </Button>
 
-      <Popover placement="bottom end" className="w-80 p-0 sm:w-96">
-        <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
-          <span className="text-sm font-medium text-foreground">Thông báo</span>
-          {unreadCount > 0 && (
+      <Dialog open={open} onOpenChange={handleOpenChange} className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Thông báo</DialogTitle>
+        </DialogHeader>
+        {unreadCount > 0 && (
+          <div className="flex justify-end">
             <Button
               type="button"
               variant="ghost"
@@ -225,10 +227,10 @@ export function AdminNotificationsBell({ tenantId }: { tenantId: string }) {
             >
               Đánh dấu đã đọc
             </Button>
-          )}
-        </div>
+          </div>
+        )}
 
-        <ScrollArea className="max-h-80">
+        <div className="max-h-[55dvh] overflow-y-auto rounded-lg border border-border">
           {loading ? (
             <div className="space-y-2 p-3">
               <Skeleton className="h-12 w-full rounded-md" />
@@ -237,7 +239,7 @@ export function AdminNotificationsBell({ tenantId }: { tenantId: string }) {
             </div>
           ) : items.length === 0 ? (
             <p className="px-4 py-8 text-center text-xs text-muted-foreground">
-              Chưa có thông báo thanh toán hoặc báo cáo nào.
+              Chưa có thông báo.
             </p>
           ) : (
             <div className="divide-y divide-border">
@@ -297,8 +299,8 @@ export function AdminNotificationsBell({ tenantId }: { tenantId: string }) {
               })}
             </div>
           )}
-        </ScrollArea>
-      </Popover>
-    </PopoverTrigger>
+        </div>
+      </Dialog>
+    </>
   );
 }

@@ -8,12 +8,8 @@ import {
   Pencil,
   PlayCircle,
   Plus,
-  RefreshCw,
-  RotateCcw,
-  Search,
   ShieldCheck,
   Trash2,
-  UserPlus,
 } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
@@ -77,7 +73,6 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { toast } from '@/components/ui/toast';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import {
   StatusIndicator,
   type StatusTone,
@@ -98,8 +93,6 @@ import {
 } from '@/features/admin/lib/staff-api';
 import { cn } from '@/lib/utils';
 
-type StatusFilter = 'all' | StaffMemberStatus;
-type RoleFilter = 'all' | string;
 
 interface StaffFormState {
   displayName: string;
@@ -116,13 +109,6 @@ const STATUS_META: Record<StaffMemberStatus, { label: string; tone: StatusTone }
   revoked: { label: 'Đã thu hồi', tone: 'neutral' },
 };
 
-const STATUS_FILTER_OPTIONS: ReadonlyArray<{ value: StatusFilter; label: string }> = [
-  { value: 'all', label: 'Tất cả' },
-  { value: 'active', label: 'Hoạt động' },
-  { value: 'invited', label: 'Chờ mời' },
-  { value: 'suspended', label: 'Đình chỉ' },
-  { value: 'revoked', label: 'Đã thu hồi' },
-];
 
 export function StaffPage() {
   const [members, setMembers] = React.useState<StaffMemberItem[]>([]);
@@ -131,12 +117,8 @@ export function StaffPage() {
   const [canManage, setCanManage] = React.useState(false);
 
   const [isLoading, setIsLoading] = React.useState(true);
-  const [isRefreshing, setIsRefreshing] = React.useState(false);
   const [loadError, setLoadError] = React.useState<string | null>(null);
 
-  const [searchQuery, setSearchQuery] = React.useState('');
-  const [statusFilter, setStatusFilter] = React.useState<StatusFilter>('all');
-  const [roleFilter, setRoleFilter] = React.useState<RoleFilter>('all');
 
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [formMode, setFormMode] = React.useState<'create' | 'edit' | null>(null);
@@ -155,8 +137,7 @@ export function StaffPage() {
   const [revokeTarget, setRevokeTarget] = React.useState<StaffMemberItem | null>(null);
   const [isRevoking, setIsRevoking] = React.useState(false);
 
-  const loadData = React.useCallback(async (showSpinner = false) => {
-    if (showSpinner) setIsRefreshing(true);
+  const loadData = React.useCallback(async () => {
     setLoadError(null);
     try {
       const overview = await fetchStaffOverviewApi();
@@ -170,12 +151,11 @@ export function StaffPage() {
       );
     } finally {
       setIsLoading(false);
-      setIsRefreshing(false);
     }
   }, []);
 
   React.useEffect(() => {
-    void loadData(false);
+    void loadData();
   }, [loadData]);
 
   const roleNameMap = React.useMemo(() => {
@@ -201,44 +181,6 @@ export function StaffPage() {
 
   const defaultAssignableRoleCode = assignableRoles[0]?.code ?? 'manager';
 
-  const summary = React.useMemo(() => {
-    let active = 0;
-    let invited = 0;
-    let restricted = 0;
-    let adminCount = 0;
-    let managerCount = 0;
-
-    for (const item of members) {
-      if (item.status === 'active') active += 1;
-      else if (item.status === 'invited') invited += 1;
-      else restricted += 1;
-
-      if (item.role === 'landlord') adminCount += 1;
-      else if (item.role === 'manager') managerCount += 1;
-    }
-
-    return {
-      total: members.length,
-      active,
-      invited,
-      restricted,
-      adminCount,
-      managerCount,
-    };
-  }, [members]);
-
-  const filteredMembers = React.useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    return members.filter((item) => {
-      if (statusFilter !== 'all' && item.status !== statusFilter) return false;
-      if (roleFilter !== 'all' && item.role !== roleFilter) return false;
-      if (!query) return true;
-      const inName = item.displayName.toLowerCase().includes(query);
-      const inEmail = (item.email ?? '').toLowerCase().includes(query);
-      return inName || inEmail;
-    });
-  }, [members, searchQuery, statusFilter, roleFilter]);
-
   const {
     currentPage,
     totalPages,
@@ -247,10 +189,7 @@ export function StaffPage() {
     endIndex,
     pageItems,
     setPage,
-  } = usePagination(filteredMembers, 10);
-
-  const hasActiveFilters =
-    searchQuery.trim() !== '' || statusFilter !== 'all' || roleFilter !== 'all';
+  } = usePagination(members, 10);
 
   const selectedMember = React.useMemo(
     () => members.find((item) => item.id === selectedId) ?? null,
@@ -261,13 +200,6 @@ export function StaffPage() {
     (item: StaffMemberItem) => canManage && item.role === 'manager',
     [canManage],
   );
-
-  const handleResetFilters = () => {
-    setSearchQuery('');
-    setStatusFilter('all');
-    setRoleFilter('all');
-    setPage(1);
-  };
 
   const openCreateDialog = () => {
     setEditingMember(null);
@@ -367,7 +299,7 @@ export function StaffPage() {
       }
       setFormMode(null);
       setEditingMember(null);
-      await loadData(false);
+      await loadData();
     } catch (error) {
       setFormError(
         error instanceof Error ? error.message : 'Không lưu được thông tin nhân sự.',
@@ -393,7 +325,7 @@ export function StaffPage() {
             : 'Đã đình chỉ nhân sự',
         description: item.displayName,
       });
-      await loadData(false);
+      await loadData();
     } catch (error) {
       toast.add({
         type: 'error',
@@ -417,7 +349,7 @@ export function StaffPage() {
         description: target.displayName,
       });
       setRevokeTarget(null);
-      await loadData(false);
+      await loadData();
     } catch (error) {
       toast.add({
         type: 'error',
@@ -430,43 +362,9 @@ export function StaffPage() {
     }
   };
 
-  const primaryFacilityName = facilities[0]?.name;
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <h2 className="text-xl font-semibold tracking-tight text-foreground">
-            Nhân sự{primaryFacilityName ? ` · ${primaryFacilityName}` : ''}
-          </h2>
-          {!isLoading && !canManage && (
-            <Badge variant="outline">Chỉ xem</Badge>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            isDisabled={isRefreshing}
-            onClick={() => void loadData(true)}
-          >
-            {isRefreshing ? (
-              <Spinner data-icon="inline-start" aria-hidden="true" />
-            ) : (
-              <RefreshCw data-icon="inline-start" aria-hidden="true" />
-            )}
-            Làm mới
-          </Button>
-          {canManage && (
-            <Button type="button" size="sm" onClick={openCreateDialog}>
-              <Plus data-icon="inline-start" aria-hidden="true" />
-              Thêm nhân sự
-            </Button>
-          )}
-        </div>
-      </div>
 
       {loadError && (
         <Alert variant="destructive">
@@ -478,134 +376,13 @@ export function StaffPage() {
               type="button"
               variant="outline"
               size="xs"
-              onClick={() => void loadData(true)}
+              onClick={() => void loadData()}
             >
               Thử lại
             </Button>
           </AlertDescription>
         </Alert>
       )}
-
-      {isLoading ? (
-        <div className="grid grid-cols-2 divide-x divide-y divide-border rounded-xl border border-border bg-card sm:grid-cols-4 sm:divide-y-0">
-          {Array.from({ length: 4 }).map((_, index) => (
-            <div key={index} className="space-y-2 p-4">
-              <Skeleton className="h-3.5 w-24" />
-              <Skeleton className="h-7 w-14" />
-              <Skeleton className="h-3 w-28" />
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div className="grid grid-cols-2 divide-x divide-y divide-border rounded-xl border border-border bg-card sm:grid-cols-4 sm:divide-y-0">
-          <div className="p-4">
-            <p className="text-xs font-medium text-muted-foreground">Tổng nhân sự</p>
-            <p className="mt-1 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-              {summary.total}
-            </p>
-            <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-              {summary.adminCount} Admin · {summary.managerCount} Manager
-            </p>
-          </div>
-
-          <div className="p-4">
-            <p className="text-xs font-medium text-muted-foreground">Đang hoạt động</p>
-            <p className="mt-1 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-              {summary.active}
-            </p>
-            <p className="mt-0.5 text-xs text-muted-foreground">Có quyền truy cập</p>
-          </div>
-
-          <div className="p-4">
-            <p className="text-xs font-medium text-muted-foreground">Chờ lời mời</p>
-            <p className="mt-1 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-              {summary.invited}
-            </p>
-            <p className="mt-0.5 text-xs text-muted-foreground">Chưa xác nhận</p>
-          </div>
-
-          <div className="p-4">
-            <p className="text-xs font-medium text-muted-foreground">Đình chỉ / Thu hồi</p>
-            <p className="mt-1 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-              {summary.restricted}
-            </p>
-            <p className="mt-0.5 text-xs text-muted-foreground">Đã khóa phiên</p>
-          </div>
-        </div>
-      )}
-
-      <div className="flex flex-wrap items-center gap-2.5">
-        <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
-          <Search
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <Input
-            value={searchQuery}
-            onChange={(event) => {
-              setSearchQuery(event.target.value);
-              setPage(1);
-            }}
-            placeholder="Tìm theo họ tên hoặc email..."
-            aria-label="Tìm kiếm nhân sự"
-            className="h-9 pl-9"
-          />
-        </div>
-
-        <ToggleGroup
-          variant="outline"
-          size="sm"
-          spacing={0}
-          value={[statusFilter]}
-          onValueChange={(values) => {
-            const next = (values[0] as StatusFilter | undefined) ?? 'all';
-            setStatusFilter(next);
-            setPage(1);
-          }}
-        >
-          {STATUS_FILTER_OPTIONS.map((option) => (
-            <ToggleGroupItem
-              key={option.value}
-              value={option.value}
-              className="h-9 px-3 text-xs font-medium"
-            >
-              {option.label}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-
-        <Select
-          value={roleFilter}
-          onValueChange={(value) => {
-            setRoleFilter(value);
-            setPage(1);
-          }}
-        >
-          <SelectTrigger className="h-9 w-[160px]" aria-label="Lọc theo vai trò">
-            <SelectValue placeholder="Tất cả vai trò" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">Tất cả vai trò</SelectItem>
-            {roles.map((role) => (
-              <SelectItem key={role.code} value={role.code}>
-                {role.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        {hasActiveFilters && (
-          <Button
-            type="button"
-            variant="ghost"
-            className="h-9 px-3 text-xs text-muted-foreground hover:text-foreground"
-            onClick={handleResetFilters}
-          >
-            <RotateCcw data-icon="inline-start" aria-hidden="true" />
-            Đặt lại
-          </Button>
-        )}
-      </div>
 
       <Card className="gap-0 py-0">
         <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-border px-5 py-3.5 [.border-b]:pb-3.5">
@@ -615,6 +392,12 @@ export function StaffPage() {
           <span className="text-xs text-muted-foreground tabular-nums">
             {totalItems} tài khoản
           </span>
+          {canManage && (
+            <Button type="button" size="sm" onClick={openCreateDialog}>
+              <Plus data-icon="inline-start" aria-hidden="true" />
+              Thêm nhân sự
+            </Button>
+          )}
         </CardHeader>
 
         <CardContent className="px-5 py-0">
@@ -632,41 +415,8 @@ export function StaffPage() {
               ))}
             </div>
           ) : pageItems.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-12 text-center">
-              <UserPlus className="size-6 text-muted-foreground" aria-hidden="true" />
-              <p className="mt-2.5 text-sm font-medium text-foreground">
-                {hasActiveFilters
-                  ? 'Không tìm thấy nhân sự phù hợp'
-                  : 'Chưa có nhân sự trong cơ sở'}
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {hasActiveFilters
-                  ? 'Thử thay đổi từ khóa hoặc xóa bộ lọc đang chọn.'
-                  : 'Thêm nhân sự Manager để phối hợp vận hành phòng, cư dân và hóa đơn.'}
-              </p>
-              {hasActiveFilters ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="mt-4"
-                  onClick={handleResetFilters}
-                >
-                  Đặt lại bộ lọc
-                </Button>
-              ) : (
-                canManage && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    className="mt-4"
-                    onClick={openCreateDialog}
-                  >
-                    <Plus data-icon="inline-start" aria-hidden="true" />
-                    Thêm nhân sự
-                  </Button>
-                )
-              )}
+            <div className="py-10 text-center text-sm text-muted-foreground">
+              Chưa có nhân sự trong cơ sở.
             </div>
           ) : (
             <>

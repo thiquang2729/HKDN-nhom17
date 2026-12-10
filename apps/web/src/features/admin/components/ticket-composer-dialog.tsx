@@ -1,14 +1,14 @@
 import * as React from 'react';
 import { Film, Image as ImageIcon, Trash2, Upload } from 'lucide-react';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
+import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/ui/native-select';
 import { Spinner } from '@/components/ui/spinner';
@@ -266,31 +266,24 @@ export function TicketComposerDialog({
     <Dialog open={open} onOpenChange={onOpenChange} className="sm:max-w-lg">
       <DialogHeader>
         <DialogTitle>Tạo yêu cầu sửa chữa</DialogTitle>
-        <DialogDescription>
-          Ghi nhận sự cố vận hành theo phòng và phân công xử lý.
-        </DialogDescription>
       </DialogHeader>
 
       <form onSubmit={handleSubmit} className="max-h-[75vh] space-y-4 overflow-y-auto pr-1">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field>
             <FieldLabel htmlFor="ticket-room">Phòng</FieldLabel>
-            <NativeSelect
-              id="ticket-room"
-              value={roomId}
-              onChange={(event) => setRoomId(event.target.value)}
-              disabled={isSubmitting || rooms.length === 0}
-            >
-              {rooms.length === 0 ? (
-                <option value="">Chưa có phòng trong cơ sở</option>
-              ) : (
-                rooms.map((item) => (
-                  <option key={item.id} value={item.id}>
+            <Select value={roomId} onValueChange={setRoomId} disabled={isSubmitting || !rooms.length}>
+              <SelectTrigger id="ticket-room">
+                <SelectValue placeholder="Chưa có phòng" />
+              </SelectTrigger>
+              <SelectContent className="max-h-[min(16rem,var(--radix-select-content-available-height))]">
+                {rooms.map((item) => (
+                  <SelectItem key={item.id} value={item.id}>
                     {item.code} — {item.residentName ?? 'Phòng trống'}
-                  </option>
-                ))
-              )}
-            </NativeSelect>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </Field>
 
           <Field>
@@ -387,7 +380,7 @@ export function TicketComposerDialog({
         <Field>
           <div className="flex items-center justify-between gap-2">
             <FieldLabel>
-              Ảnh / video hiện trạng ({imageCount}/{MAX_IMAGES} ảnh, {videoCount}/{MAX_VIDEOS} video)
+              Ảnh / video hiện trạng
             </FieldLabel>
             <Button
               type="button"
@@ -410,9 +403,6 @@ export function TicketComposerDialog({
             className="hidden"
             onChange={(event) => void handleSelectFiles(event)}
           />
-          <FieldDescription>
-            Hỗ trợ tối đa 5 ảnh (≤ 5 MB/ảnh) và 1 video ngắn ≤ 30 giây (≤ 15 MB).
-          </FieldDescription>
 
           {attachments.length > 0 && (
             <ul className="mt-2 divide-y divide-border rounded-md border border-border">

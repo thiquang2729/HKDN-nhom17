@@ -15,6 +15,8 @@ import {
   listRemindersQuerySchema,
 } from './debts.schemas.js';
 
+const REMINDER_COOLDOWN_MS = 3 * 24 * 60 * 60 * 1000;
+
 export function createDebtsRouter(portal: PortalContextHelpers): Router {
   const router = Router();
   const { db, context, mutate, audit } = portal;
@@ -81,6 +83,9 @@ export function createDebtsRouter(portal: PortalContextHelpers): Router {
           : {}),
         reminderCount: inv.reminders.length,
         lastRemindedAt: inv.reminders[0]?.sentAt.toISOString() ?? null,
+        nextReminderAt: inv.reminders[0]
+          ? new Date(inv.reminders[0].sentAt.getTime() + REMINDER_COOLDOWN_MS).toISOString()
+          : null,
         reminders: inv.reminders.map((r) => ({
           id: r.id,
           channel: r.channel,
@@ -339,8 +344,38 @@ export function createDebtsRouter(portal: PortalContextHelpers): Router {
         }
       }
 
+      const now = new Date();
+      const recent = await tx.debtReminder.findMany({
+        where: {
+          tenantId: ctx.tenantId,
+          invoiceId: { in: targets.map(invoice => invoice.id) },
+          sentAt: { gt: new Date(now.getTime() - REMINDER_COOLDOWN_MS) },
+        },
+        select: { invoiceId: true },
+      });
+      const coolingDown = new Set(recent.map(reminder => reminder.invoiceId));
+      const ready = targets.filter(invoice => !coolingDown.has(invoice.id));
+      if (!ready.length) return fail(429, 'Chỉ có thể gửi lại nhắc nợ sau 3 ngày kể từ lần gửi gần nhất.');
+
+      const recipients = input.channel === 'in_app'
+        ? await tx.resident.findMany({
+            where: {
+              tenantId: ctx.tenantId,
+              id: { in: ready.map(invoice => invoice.residentId) },
+              status: 'active',
+              user: { status: 'active', memberships: { some: { tenantId: ctx.tenantId, role: 'resident', status: 'active' } } },
+            },
+            select: { id: true, userId: true, user: { select: { displayName: true } } },
+          })
+        : [];
+      const recipientById = new Map(recipients.map(resident => [resident.id, resident]));
+      const availableTargets = input.channel === 'in_app'
+        ? ready.filter(invoice => recipientById.has(invoice.residentId))
+        : ready;
+      if (!availableTargets.length) return fail(409, 'Cư dân chưa có tài khoản hoạt động để nhận thông báo.');
+
       const createdReminders = [];
-      for (const inv of targets) {
+      for (const inv of availableTargets) {
         const reminder = await tx.debtReminder.create({
           data: {
             tenantId: ctx.tenantId,
@@ -350,8 +385,39 @@ export function createDebtsRouter(portal: PortalContextHelpers): Router {
             reason: input.reason,
             sentById: ctx.user.id,
             sentByName: ctx.user.displayName,
+            sentAt: now,
           },
         });
+        const recipient = recipientById.get(inv.residentId);
+        if (recipient) {
+          const title = 'Nhắc thanh toán hóa đơn ' + inv.invoiceNumber;
+          const amount = Number(inv.outstandingVnd).toLocaleString('vi-VN') + ' đ';
+          const due = inv.dueOn.toISOString().slice(0, 10).split('-').reverse().join('/');
+          const body = 'Hóa đơn ' + inv.invoiceNumber + ' còn phải thanh toán ' + amount
+            + '. Hạn thanh toán: ' + due + '. Vui lòng xem chi tiết trong mục Hóa đơn.';
+          await tx.notice.create({
+            data: {
+              tenantId: ctx.tenantId,
+              title,
+              body,
+              status: 'published',
+              targetScope: 'selected_residents',
+              recipientSnapshotted: true,
+              publishedAt: now,
+              publishedById: ctx.user.id,
+              publishedByName: ctx.user.displayName,
+              recipients: {
+                create: { residentId: recipient.id, userId: recipient.userId, residentName: recipient.user.displayName },
+              },
+              revisions: {
+                create: {
+                  version: 1, title, body, importance: 'normal', targetScope: 'selected_residents',
+                  changeNote: 'Gửi nhắc nợ hóa đơn.', actorId: ctx.user.id, actorName: ctx.user.displayName,
+                },
+              },
+            },
+          });
+        }
         await tx.outboxJob.create({
           data: {
             tenantId: ctx.tenantId,
@@ -439,6 +505,7 @@ export function createDebtsRouter(portal: PortalContextHelpers): Router {
       roomCode: p.invoice.room.code,
       primaryPayer: p.invoice.primaryPayerName,
       periodLabel: p.invoice.billingPeriod.label,
+      periodCode: p.invoice.billingPeriod.code,
       channel: p.channel,
       amountVnd: Number(p.amountVnd),
       allocatedVnd: Number(p.allocatedVnd),

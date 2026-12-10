@@ -1,6 +1,5 @@
 import * as React from 'react';
 import { RefreshCw } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -15,6 +14,7 @@ import {
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { StatusIndicator, type StatusTone } from '@/features/admin/components/status-indicator';
 import { TablePagination, usePagination } from '@/features/admin/components/table-pagination';
+import { monthDateRange, type MonthSelection } from '@/features/admin/components/month-filter';
 import { formatVnd } from '@/features/admin/lib/format';
 import { resolveAdminTenantId } from '@/features/admin/lib/tenant-context';
 import {
@@ -44,13 +44,13 @@ function formatDateTime(iso: string): string {
 }
 
 export function ApiPayWebhooksPanel({
+  period,
   onOpenInvoice,
 }: {
+  period?: MonthSelection;
   onOpenInvoice?: (invoiceId: string) => void;
 }) {
   const [items, setItems] = React.useState<ApiPayWebhookItem[]>([]);
-  const [configured, setConfigured] = React.useState(false);
-  const [webhookConfigured, setWebhookConfigured] = React.useState(false);
   const [filter, setFilter] = React.useState<FilterStatus>('all');
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -60,10 +60,8 @@ export function ApiPayWebhooksPanel({
     setError(null);
     try {
       const tenantId = await resolveAdminTenantId();
-      const res = await loadAdminApiPayWebhooks(tenantId, filter);
+      const res = await loadAdminApiPayWebhooks(tenantId, filter, period ? monthDateRange(period) : undefined);
       setItems(res.items);
-      setConfigured(res.configured);
-      setWebhookConfigured(res.webhookConfigured);
     } catch (e) {
       setError(
         e instanceof Error ? e.message : 'Không tải được lịch sử webhook ngân hàng.',
@@ -71,7 +69,7 @@ export function ApiPayWebhooksPanel({
     } finally {
       setLoading(false);
     }
-  }, [filter]);
+  }, [filter, period]);
 
   React.useEffect(() => {
     void load();

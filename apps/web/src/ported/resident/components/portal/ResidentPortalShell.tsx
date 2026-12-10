@@ -1,5 +1,6 @@
 'use client';
 
+import { dateYear, YearFilter } from '@/features/admin/components/month-filter';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -11,8 +12,6 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Spinner } from '@/components/ui/spinner';
-import { toast } from '@/components/ui/toast';
 import Link from '@/ported/compat/link';
 import { usePathname } from '@/ported/compat/navigation';
 import {
@@ -21,9 +20,7 @@ import {
   MessageCircle,
   History,
   User,
-  Megaphone,
   Wrench,
-  FileDown,
 } from 'lucide-react';
 import { usePortalSession } from '@/ported/resident/components/auth/PortalSessionGate';
 import { useResidentLive, ResidentNoticesCard } from './resident-live-data';
@@ -37,7 +34,6 @@ import {
   type SandboxPayment,
 } from '@/lib/payment-requests-api';
 import {
-  downloadResidentInvoicePdf,
   resolveResidentTenantId,
 } from '@/ported/resident/lib/resident-api';
 
@@ -92,7 +88,7 @@ function ResidentPaymentHistory({ tenantId }: { tenantId: string }) {
   const [testError, setTestError] = useState('');
   const [revision, setRevision] = useState(0);
   const [period, setPeriod] = useState('');
-  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [year, setYear] = useState('all');
 
   useEffect(() => {
     let active = true;
@@ -137,25 +133,6 @@ function ResidentPaymentHistory({ tenantId }: { tenantId: string }) {
     };
   }, [tenantId, revision]);
 
-  async function handleDownloadPdf(invoice: ApiInvoiceItem) {
-    setDownloadingId(invoice.id);
-    try {
-      await downloadResidentInvoicePdf(
-        tenantId,
-        invoice.id,
-        `hoa-don-${invoice.invoiceNumber || invoice.periodLabel}.pdf`,
-      );
-    } catch (e) {
-      toast.add({
-        title: 'Không tải được PDF hóa đơn',
-        description: e instanceof Error ? e.message : 'Vui lòng thử lại sau.',
-        type: 'error',
-      });
-    } finally {
-      setDownloadingId(null);
-    }
-  }
-
   const paid = invoices
     .filter(
       (i) => i.paidVnd > 0 || i.payments.length > 0 || i.status === 'paid',
@@ -177,12 +154,13 @@ function ResidentPaymentHistory({ tenantId }: { tenantId: string }) {
       ),
     ),
   ].sort((a, b) => b.localeCompare(a));
-  const selectedPeriod = periods.includes(period) ? period : '';
+  const visiblePeriods = periods.filter((value) => year === 'all' || dateYear(value) === year);
+  const selectedPeriod = visiblePeriods.includes(period) ? period : '';
   const visiblePaid = paid.filter(
-    (i) => !selectedPeriod || i.periodLabel === selectedPeriod,
+    (i) => (year === 'all' || dateYear(i.periodLabel) === year) && (!selectedPeriod || i.periodLabel === selectedPeriod),
   );
   const visibleTests = successfulTests.filter(
-    (test) => !selectedPeriod || testPeriod(test) === selectedPeriod,
+    (test) => (year === 'all' || dateYear(testPeriod(test) || test.createdAt) === year) && (!selectedPeriod || testPeriod(test) === selectedPeriod),
   );
   const periodLabel = (value: string) =>
     /^\d{4}-\d{2}$/.test(value)
@@ -214,6 +192,8 @@ function ResidentPaymentHistory({ tenantId }: { tenantId: string }) {
         </div>
       )}
       <div className="space-y-1.5 rounded-md border border-border bg-white p-3">
+        <YearFilter value={year} dates={[...periods, ...successfulTests.map((test) => test.createdAt)]}
+          onChange={(value) => { setYear(value); setPeriod(''); }} />
         <label
           htmlFor="resident-history-period"
           className="block text-xs font-medium text-charcoal"
@@ -227,7 +207,7 @@ function ResidentPaymentHistory({ tenantId }: { tenantId: string }) {
           className="h-10 w-full rounded-md border border-border bg-white px-3 text-sm text-charcoal focus-visible:outline-2 focus-visible:outline-navy"
         >
           <option value="">Tất cả các tháng</option>
-          {periods.map((value) => (
+          {visiblePeriods.map((value) => (
             <option key={value} value={value}>
               {periodLabel(value)}
             </option>
@@ -308,22 +288,6 @@ function ResidentPaymentHistory({ tenantId }: { tenantId: string }) {
                     </span>
                   </div>
                 )}
-              </div>
-              <div className="flex justify-end">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  isDisabled={downloadingId === invoice.id}
-                  onClick={() => void handleDownloadPdf(invoice)}
-                >
-                  {downloadingId === invoice.id ? (
-                    <Spinner data-icon="inline-start" />
-                  ) : (
-                    <FileDown className="h-3.5 w-3.5" data-icon="inline-start" />
-                  )}
-                  Tải PDF
-                </Button>
               </div>
               {invoice.payments.length > 0 && (
                 <div className="divide-y divide-border">
@@ -473,20 +437,6 @@ export function ResidentPortalShell({
       badge: 0,
     },
     {
-      href: '/resident/notices',
-      label: 'Bảng tin',
-      icon: Megaphone,
-      active: pathname.startsWith('/resident/notices'),
-      badge: unreadCount,
-    },
-    {
-      href: '/resident/tickets',
-      label: 'Sửa chữa',
-      icon: Wrench,
-      active: pathname.startsWith('/resident/tickets'),
-      badge: 0,
-    },
-    {
       href: profileUrl,
       label: 'Tài khoản',
       icon: User,
@@ -521,32 +471,6 @@ export function ResidentPortalShell({
             <Home className="h-4 w-4" />
             <span>Trang chủ</span>
           </Link>
-
-          {/* Thanh điều hướng ngang cho Desktop (>= lg) */}
-          <nav
-            aria-label="Điều hướng cư dân desktop"
-            className="hidden items-center gap-1 lg:absolute lg:left-1/2 lg:flex lg:-translate-x-1/2"
-          >
-            {navItems.filter(({ href }) => href !== profileUrl && href !== '/resident').map(({ href, label, icon: Icon, active, badge }) => (
-              <Link
-                key={label}
-                href={href}
-                className={`relative inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
-                  active
-                    ? 'bg-white/15 text-white'
-                    : 'text-white/80 hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                <span>{label}</span>
-                {badge > 0 && (
-                  <span className="min-w-5 rounded-full bg-rose-500 px-1.5 text-center text-[10px] font-semibold leading-5 text-white">
-                    {badge > 99 ? '99+' : badge}
-                  </span>
-                )}
-              </Link>
-            ))}
-          </nav>
 
           <div className="flex shrink-0 items-center gap-1 lg:ml-auto">
             <button
@@ -590,6 +514,15 @@ export function ResidentPortalShell({
               <History className="h-4 w-4" />
             </button>
             <Link
+              href="/resident/tickets"
+              aria-label="Sửa chữa"
+              title="Sửa chữa"
+              aria-current={pathname.startsWith('/resident/tickets') ? 'page' : undefined}
+              className="flex h-9 w-9 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white aria-[current=page]:bg-white/15"
+            >
+              <Wrench className="h-4 w-4" aria-hidden="true" />
+            </Link>
+            <Link
               href={profileUrl}
               aria-label="Mở hồ sơ cá nhân"
               className="ml-0.5 flex items-center gap-2 rounded-full pr-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white lg:rounded-lg lg:px-2 lg:py-1 lg:hover:bg-white/10"
@@ -620,7 +553,7 @@ export function ResidentPortalShell({
       </main>
       <nav
         aria-label="Điều hướng cư dân"
-        className="sticky bottom-0 z-40 grid shrink-0 grid-cols-4 border-t border-border bg-white/95 px-2 py-1.5 text-center text-[11px] backdrop-blur-md shadow-[0_-2px_10px_rgba(24,54,76,0.06)] lg:hidden"
+        className="sticky bottom-0 z-40 grid shrink-0 grid-cols-2 border-t border-border bg-white/95 px-2 py-1.5 text-center text-[11px] backdrop-blur-md shadow-[0_-2px_10px_rgba(24,54,76,0.06)] lg:hidden"
       >
         {navItems.map(({ href, label, icon: Icon, active, badge }) => (
           <Link

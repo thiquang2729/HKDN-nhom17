@@ -9,6 +9,7 @@ export interface ReportRoomInput {
 
 export interface ReportInvoiceLineInput {
   kind: string;
+  description?: string;
   amountVnd: number;
 }
 
@@ -91,10 +92,13 @@ export interface FinancialSummaryData {
   netCashVnd: number;
   repairExpenseVnd: number;
   depositExcludedVnd: number;
+  depositReceivedVnd: number;
+  depositRefundedVnd: number;
+  expenseBreakdown: { label: string; amountVnd: number }[];
 }
 
 export interface RevenueBreakdownItem {
-  key: 'rent' | 'electricity' | 'water' | 'services';
+  key: string;
   label: string;
   amountVnd: number;
 }
@@ -149,6 +153,7 @@ export interface MonthlyManagementReport {
   };
   filterOptions: {
     floors: number[];
+    monthKeys?: string[];
     rooms: Array<{ id: string; code: string; floor: number }>;
   };
   occupancy: OccupancyReportData;
@@ -404,6 +409,10 @@ export function buildFinancialSummary(
   let cashOutflowVnd = 0;
   let repairExpenseVnd = 0;
   let depositInflowNetVnd = 0;
+  let depositRefundedVnd = 0;
+  const expenses = new Map<string, number>();
+  const addExpense = (label: string, amount: number) =>
+    expenses.set(label, (expenses.get(label) ?? 0) + amount);
   let refundedExcessVnd = 0;
 
   for (const entry of enrichWithLedgerChain(ledgerEntries)) {
@@ -416,6 +425,10 @@ export function buildFinancialSummary(
         depositInflowNetVnd += entry.amountVnd;
       } else if (entry.direction === 'out' && isOffset) {
         depositInflowNetVnd -= entry.amountVnd;
+      } else if (entry.direction === 'out') {
+        depositRefundedVnd += entry.amountVnd;
+      } else if (isOffset) {
+        depositRefundedVnd -= entry.amountVnd;
       }
       continue;
     }
@@ -430,6 +443,7 @@ export function buildFinancialSummary(
     if (entry.direction === 'in') {
       if (isOffset) {
         cashOutflowVnd -= entry.amountVnd;
+        addExpense(entry.originalCategory ?? entry.category, -entry.amountVnd);
         if (entry.sourceTicketId || entry.originalSourceTicketId) {
           repairExpenseVnd -= entry.amountVnd;
         }
@@ -441,6 +455,7 @@ export function buildFinancialSummary(
         cashInflowVnd -= entry.amountVnd;
       } else {
         cashOutflowVnd += entry.amountVnd;
+        addExpense(entry.category, entry.amountVnd);
         if (entry.sourceTicketId) {
           repairExpenseVnd += entry.amountVnd;
         }
@@ -478,6 +493,12 @@ export function buildFinancialSummary(
     netCashVnd: cashInflowVnd - cashOutflowVnd,
     repairExpenseVnd: safeRepairExpenseVnd,
     depositExcludedVnd,
+    depositReceivedVnd: depositInflowNetVnd,
+    depositRefundedVnd,
+    expenseBreakdown: [...expenses]
+      .filter(([, amount]) => amount !== 0)
+      .map(([label, amountVnd]) => ({ label, amountVnd }))
+      .sort((a, b) => b.amountVnd - a.amountVnd || a.label.localeCompare(b.label, 'vi')),
   };
 }
 
@@ -491,13 +512,17 @@ export function buildRevenueBreakdown(
     services: 0,
   };
 
+  const serviceFees = new Map<string, number>();
   for (const inv of invoices) {
     if (!isReportableInvoiceStatus(inv.status)) continue;
     for (const line of inv.lines) {
       if (line.kind === 'rent') totals.rent += line.amountVnd;
       else if (line.kind === 'electricity') totals.electricity += line.amountVnd;
       else if (line.kind === 'water') totals.water += line.amountVnd;
-      else totals.services += line.amountVnd;
+      else if (line.kind === 'service' && line.description) {
+        const name = line.description.replace(/\s*\(\d{4}-\d{2}\).*$/, '').trim();
+        serviceFees.set(name || 'Dịch vụ', (serviceFees.get(name || 'Dịch vụ') ?? 0) + line.amountVnd);
+      } else totals.services += line.amountVnd;
     }
   }
 
@@ -505,7 +530,8 @@ export function buildRevenueBreakdown(
     { key: 'rent', label: 'Tiền thuê phòng', amountVnd: totals.rent },
     { key: 'electricity', label: 'Tiền điện', amountVnd: totals.electricity },
     { key: 'water', label: 'Tiền nước', amountVnd: totals.water },
-    { key: 'services', label: 'Dịch vụ & phụ thu', amountVnd: totals.services },
+    { key: 'services', label: serviceFees.size ? 'Dịch vụ khác & phụ thu' : 'Dịch vụ & phụ thu', amountVnd: totals.services },
+    ...[...serviceFees].map(([label, amountVnd], index) => ({ key: 'service-' + index, label, amountVnd })),
   ];
 }
 
@@ -759,6 +785,11 @@ export function buildReportCsv(report: MonthlyManagementReport): string {
   lines.push(csvRow(['Tổng chi sổ quỹ (VND)', report.financials.cashOutflowVnd]));
   lines.push(csvRow(['Trong đó chi sửa chữa (VND)', report.financials.repairExpenseVnd]));
   lines.push(csvRow(['Dòng tiền ròng (VND)', report.financials.netCashVnd]));
+  lines.push(csvRow(['Thu cọc (VND)', report.financials.depositReceivedVnd]));
+  lines.push(csvRow(['Hoàn cọc (VND)', report.financials.depositRefundedVnd]));
+  for (const item of report.financials.expenseBreakdown) {
+    lines.push(csvRow(['Chi vận hành – ' + item.label, item.amountVnd]));
+  }
   lines.push(csvRow(['Tổng điện tiêu thụ thủ công (kWh)', report.utilityConsumption.totalElectricityKwh]));
   lines.push(csvRow(['Tổng nước tiêu thụ thủ công (m3)', report.utilityConsumption.totalWaterCubicMeters]));
   lines.push('');

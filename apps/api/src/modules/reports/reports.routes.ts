@@ -82,7 +82,7 @@ export function createReportsRouter(portal: PortalContextHelpers): Router {
         include: {
           billingPeriod: { select: { code: true } },
           room: { select: { id: true, code: true, floor: true } },
-          lines: { select: { kind: true, amountVnd: true } },
+          lines: { select: { kind: true, description: true, amountVnd: true } },
         },
         orderBy: { issuedAt: 'asc' },
       }),
@@ -181,7 +181,7 @@ export function createReportsRouter(portal: PortalContextHelpers): Router {
         currentTotalVnd: totalVnd,
         paidVnd,
         outstandingVnd,
-        lines: inv.lines.map((l) => ({ kind: l.kind, amountVnd: Number(l.amountVnd) })),
+        lines: inv.lines.map((l) => ({ kind: l.kind, description: l.description, amountVnd: Number(l.amountVnd) })),
       };
     });
 
@@ -285,7 +285,9 @@ export function createReportsRouter(portal: PortalContextHelpers): Router {
 
     const billingReconciliation = buildBillingReconciliationSeries(seriesInvoices);
     const cashFlow = buildCashFlowSeries(seriesLedger);
-    const utilityConsumption = buildUtilityConsumptionSeries(seriesReadings);
+    const utilityConsumption = buildUtilityConsumptionSeries(
+      seriesReadings.map((reading) => ({ ...reading, billingPeriodCode: null })),
+    );
     const roomBreakdown = buildRoomPerformanceBreakdown(
       scopedRooms,
       filteredInvoices,
@@ -307,6 +309,12 @@ export function createReportsRouter(portal: PortalContextHelpers): Router {
       filterOptions: {
         floors,
         rooms: roomOptions,
+        monthKeys: [...new Set([
+          ...rawInvoices.map((row) => toVietnamDateIso(row.issuedAt).slice(0, 7)),
+          ...rawPayments.map((row) => toVietnamDateIso(row.receivedAt).slice(0, 7)),
+          ...rawLedgerEntries.map((row) => toVietnamDateIso(row.occurredAt).slice(0, 7)),
+          ...rawMeterReadings.map((row) => toVietnamDateIso(row.readAt).slice(0, 7)),
+        ])],
       },
       occupancy,
       financials,
