@@ -1,29 +1,37 @@
-# Async processing and resilience — internal v2
+# Async processing, Realtime & Resilience — HKDN
 
-## Các tác vụ hiện hành
+**Cập nhật:** 2026-12-10.
 
-- Lập hóa đơn/PDF, gửi thông báo/bảng tin, xuất cư trú/báo cáo và nhắc hết hạn hợp đồng/công nợ.
-- Outbox được ghi cùng transaction nghiệp vụ; consumer chống trùng, retry/backoff, trạng thái lỗi và khả năng xử lý lại.
-- Chỉ số và thanh toán được nhập thủ công; không phụ thuộc network của công tơ/ngân hàng/cổng vân tay.
+## 1. Tác vụ nền (`OutboxWorker` in-process)
 
-## Tiền và concurrency
+- Triển khai tại `apps/api/src/modules/outbox/outbox.worker.ts`, khởi chạy trực tiếp trong `apps/api/src/portal/server.ts` (poll bảng MySQL `OutboxJob` mỗi 5 giây, batch 25 job, tối đa 3 lần thử).
+- Các loại job đang xử lý gửi email qua Nodemailer (`MAIL_TRANSPORT=smtp`, hoặc bỏ qua SMTP ở `MAIL_TRANSPORT=local`):
+  1. `invoice_pdf`: gửi email thông báo phát hành hóa đơn (bản PDF binary được tạo on-the-fly tại `billing.pdf.ts`).
+  2. `contract_expiry_reminder`: gửi email nhắc hợp đồng sắp hết hạn 30/15 ngày.
+  3. `debt_reminder`: gửi email nhắc nợ khi kênh là `email`.
+  4. `notice_delivery`: gửi email bảng tin tới danh sách `NoticeRecipient` (hoãn nếu chưa tới `visibleFrom`).
+  5. `ticket_notification`: gửi email cập nhật tiến độ sự cố cho cư dân.
+  6. `residency_export`: hiện là stub no-op (chờ triển khai `FR.08.1.1`).
+- Ngoài ra worker định kỳ chạy `sweepExpiredPublishedNotices` để tự động chuyển `Notice` quá hạn `expiresAt` sang `withdrawn` và ghi `AuditEvent('notices.auto_withdrawn')`.
+- Admin có thể kích hoạt/thử lại job qua `POST /api/v1/me/jobs/process` và `POST /api/v1/me/jobs/:id/retry`.
 
-Thu tiền khóa invoice, kiểm tra version trước ghi; cùng idempotency key/payload trả lại payment cũ; key khác nội dung bị từ chối. Payment/allocation/sổ quỹ ghi nguyên khối, không tự gạch nợ vì upload ảnh. Chi phí ticket ghi nguyên khối thành sổ chi hoặc phụ thu đúng hợp đồng. Không tạo job webhook/reconciliation tự động.
+## 2. Tiền, Webhook ApiPay & Concurrency
 
-## Identity và worker
+- Mọi thao tác ghi qua `mutate()` khóa `SELECT id FROM Organization WHERE id=? FOR UPDATE` trong MySQL transaction (`maxWait: 10s, timeout: 20s`).
+- Thu tiền thủ công (`cash`/`bank_manual`) bắt buộc `If-Match` + `expectedVersion` + `idempotencyKey` (kiểm tra trùng cả `externalReference`); phân bổ vào hóa đơn và ghi sổ quỹ nguyên khối; tiền thừa (`excessVnd`) chờ `admin` xử lý.
+- **Đối soát tự động ApiPay (`POST /api/v1/webhooks/apipay`):** xác thực HMAC-SHA256 header `ApiPay-Signature` trên raw body, rate limit `120 req/phút`, bỏ qua sandbox, chống trùng theo `(provider, transactionId)` trên `BankWebhookEvent` và `idempotencyKey = 'apipay:<transactionId>'` trên `Payment`, khóa `Organization FOR UPDATE`, tự động gạch nợ, ghi sổ quỹ, cập nhật `PaymentRequest` và phát thông báo realtime SSE lên Admin. Nếu tiền về sau khi hóa đơn đã `void`, vẫn ghi bút toán treo chờ hoàn tiền vào `CashLedgerEntry`.
 
-Không có role business worker/system/platform_admin. Worker là process kỹ thuật có DB role riêng và các command được cấp tối thiểu; job có actor/correlation/idempotency bền vững. Khi thực hiện công việc được người dùng khởi tạo phải kiểm tra lại quyền hiện hành; không giả làm admin để vượt cấm của manager. Các thao tác kỹ thuật như lưu PDF chỉ được cấp qua command hẹp, không cấp quyền sửa điều khoản hợp đồng đã lưu.
+## 3. Realtime (SSE)
 
-## File và audit
+- **Room Chat (`communications.routes.ts`):** `GET /api/v1/mc/chat/rooms/:roomId/events` (heartbeat 25s). Frontend chỉ mở kết nối SSE cho phòng đang xem để không chạm giới hạn 6 kết nối HTTP/1.1 của trình duyệt.
+- **Admin Notifications (`admin-notifications.hub.ts` & `admin-notifications.routes.ts`):** `GET /api/v1/me/admin/notifications/stream` đẩy sự kiện `bank_payment` và `ticket_created` tới `admin`/`manager`, kèm polling fallback 30 giây.
+- Các luồng lập hóa đơn, xuất PDF và thu tiền hoàn toàn độc lập, không phụ thuộc SSE/WebSocket.
 
-Upload → kiểm tra MIME/size/checksum/quét file → available → liên kết nghiệp vụ. File xuất doanh thu/cư trú admin-only ở request, job, metadata và download. Không dùng presigned URL làm nguồn phân quyền.
+## 4. Lưu trữ tệp & Audit
 
-Trigger ghi audit thành công; denial audit của transaction bị rollback phải được API ghi sau rollback. Không ghi secret, raw CCCD, password/token hoặc body tài chính đầy đủ vào log.
+- Upload qua `POST /api/v1/me/files/upload` (`multer.memoryStorage()`, tối đa 15 MB) kiểm tra **magic bytes** (JPEG/PNG/WebP/PDF/MP4/WebM), MIME, dung lượng theo `purpose`, tính SHA-256, lưu lên **Cloudflare R2** (hoặc `.local/uploads` ở dev) và ghi bảng `FileObject`.
+- Tải/xem tệp qua `GET /api/v1/me/files/:id/url` kiểm tra quyền đối tượng liên quan (kể cả tệp media chat phòng) trước khi cấp Presigned GET URL có hạn; từ chối truy cập được ghi `AuditEvent('files.access.denied')`.
 
-## Ngoài scope
+## 5. Ngoài phạm vi hiện tại
 
-Không có MQTT ingest/freeze, VietQR/bank webhook, biometric command/revocation hoặc maintenance reminder scheduler. Simulator cũ là tài sản thử nghiệm lịch sử, không nằm trong cổng nghiệm thu hiện tại.
-
-## Hợp đồng chi tiết đã đối chiếu
-
-Áp dụng [08-cross-layer-contract.md](08-cross-layer-contract.md) cho Matrix/DTO, account/contact/password, private Identity pool, ETag, invoice evidence/draft visibility, ticket acceptance và phần UI ngoài scope. Các kiểm tra ở DB và trách nhiệm service được phân biệt rõ; không coi API/schema là runtime đã hoàn thành.
+Không có MQTT ingest/freeze công tơ IoT, thiết bị kiểm soát ra vào sinh trắc học hoặc lịch nhắc bảo trì định kỳ.

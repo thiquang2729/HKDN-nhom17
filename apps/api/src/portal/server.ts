@@ -13,7 +13,7 @@ const sendMail=async({to,subject,text}:{to:string;subject:string;text:string})=>
 const app=createPortalApp(db,{origin:env.WEB_ORIGIN,development:env.NODE_ENV==='development',secret:env.APP_SECRET,secureCookies:env.NODE_ENV==='production',localMail:env.MAIL_TRANSPORT==='local',sendMail,sendCode:async(to,code)=>{await sendMail({to,subject:'Mã xác minh tài khoản HKDN',text:`Mã xác minh của bạn: ${code}. Mã có hiệu lực trong 10 phút. Không chia sẻ mã với người khác.`});}});
 await db.$connect();
 if(env.NODE_ENV==='development')await seedDevelopmentOwners(db);
-const outboxWorker=startOutboxWorker(db,{intervalMs:5000,sendMail});
+const outboxWorker=startOutboxWorker(db,{intervalMs:5000,sendMail,identitySecret:env.APP_SECRET});
 const server=app.listen(env.PORT,process.env.HOST||'127.0.0.1',()=>console.log(`HKDN API http://localhost:${env.PORT} — MySQL; mail: ${env.MAIL_TRANSPORT}; outbox: active`));
 let stopping=false;
 function shutdown(){if(stopping)return;stopping=true;void outboxWorker.stop().finally(()=>{server.close(()=>{void db.$disconnect().finally(()=>process.exit(0));});});setTimeout(()=>process.exit(1),10000).unref();}

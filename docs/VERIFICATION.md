@@ -1,18 +1,42 @@
-# Kiểm tra bộ tài liệu xuất
+# Kiểm tra chất lượng & kiểm thử dự án
 
-## Phạm vi
+**Cập nhật:** 2026-12-10.
 
-Gói được chuẩn hóa cho triển khai mới, một API contract, một SQL/Prisma baseline. Không yêu cầu repo/app trước đó. Manifest liệt kê SHA-256 của từng tệp; nguồn đối chiếu trong provenance.json chỉ dùng kiểm tra nguồn gốc, không là đường dẫn cần truy cập để triển khai.
+## 1. Bộ lệnh kiểm tra runtime hiện hành (MySQL / Express 5 / React Vite)
 
-SQL/metadata/grants giữ đúng bản đã qua 33/33 tình huống trên PostgreSQL 16 và 31/31 PGlite, gồm tiền đồng thời, quyền ba role, cột/FK/nullability, room states, invoice evidence/draft, ticket acceptance và bất biến lịch sử. Kết quả đối chiếu được kèm trong verification/; đây là kiểm tra schema, không phải HTTP/UI của ứng dụng mới.
+Chạy tại thư mục gốc dự án:
 
-## Kiểm tra riêng bản xuất
+```powershell
+# Kiểm tra schema Prisma MySQL (29 models)
+npm run db:validate
 
-- Liên kết nội bộ/Markdown, không phụ thuộc đường dẫn ổ D hoặc thư mục dự án trước.
-- 31 FR và 5 NFR đúng scope; 45 bảng/model; role enum đúng admin/manager/resident; API đúng route/scope đã đối chiếu.
-- SQL/metadata/grants được so checksum với nguồn đã kiểm tra.
-- Generate types từ OpenAPI duy nhất, TypeScript strict, Prisma validate và Spectral.
-- Chạy lại portable regression SQL trong gói bằng dependencies phiên bản khai báo.
-- Kiểm tra ZIP đọc được, đủ file theo manifest, không có node_modules, secret hoặc dữ liệu cư dân thật.
+# Kiểm tra liên kết tài liệu Markdown và kiểm tra chung
+node tools/check-docs.mjs
+npm run check
 
-Chi tiết lần kiểm tra bản xuất được ghi trong verification/package-checks.json. Phần HTTP/UI/Identity/tính giá/PDF/scanning/delivery/export và deployment của app vẫn theo checklist nghiệm thu, chưa được coi là đã code.
+# Kiểm tra TypeScript, ESLint và Build toàn workspace
+npm run typecheck
+npm run lint
+npm run build
+
+# Chạy toàn bộ unit & route tests Backend (Vitest + Supertest)
+npm test
+
+# Chạy kịch bản kiểm thử tích hợp trên MySQL thật (tạo DB tạm hkdn_check_... rồi tự xóa)
+npm run test:mysql
+```
+
+- Các bài kiểm thử tự động bao phủ: `pricing`, `utilities`, `billing` (proration, preflight, batch, void, PDF), `payments` (thu thủ công, tiền thừa, `apipay.test.ts` xác thực HMAC & đối soát webhook), `debts`, `cash-ledger`, `tickets`, `communications` (bảng tin & room chat), `reports`, `settings` (cơ sở & `roomCount` theo tầng), `files` (R2/local, magic bytes, phân quyền Presigned URL), `outbox`.
+- `npm run test:mysql` chạy `tools/test-portal.mjs` trên một database MySQL tạm, kiểm tra luồng đầu cuối auth, phòng, cư dân, hợp đồng, chỉ số R2, hóa đơn và quyết toán mà không ảnh hưởng `hkdn_db`.
+
+## 2. Kiểm tra đặc tả & di sản thiết kế ban đầu
+
+- `node tools/check-docs.mjs`: kiểm tra toàn bộ tệp `.md` trong repo (cân bằng code fence và không có liên kết nội bộ bị gãy).
+- `npx spectral lint .spec/api/openapi.yaml`: kiểm tra cú pháp OpenAPI 3.1 *(lưu ý: `openapi.yaml` hiện chưa đồng bộ hết các endpoint mới thêm trên nhánh thực tế như `/me/files/*`, `/webhooks/apipay`, `/mc/chat/*`, `/me/admin/notifications*`)*.
+- Thư mục `database/internal/` và `verification/package-checks.json` giữ lại kết quả kiểm tra thiết kế PostgreSQL ban đầu (33/33 kịch bản PostgreSQL 16 / 31/31 PGlite) chỉ mang tính tham khảo lịch sử, không phải bộ kiểm thử runtime MySQL hiện tại.
+
+## 3. Hạng mục kiểm thử cần bổ sung trước triển khai production
+
+- Kiểm thử E2E trình duyệt đầy đủ cho 3 vai trò (`admin`, `manager`, `resident`) trên desktop và mobile.
+- Kiểm thử tải phát hành lô hóa đơn (`NFR.04`) và độ trễ xử lý webhook ApiPay (`NFR.02`).
+- Diễn tập sao lưu/khôi phục MySQL và kiểm tra cấu hình HTTPS, SMTP, Cloudflare R2 và `APIPAY_WEBHOOK_SECRET` trên môi trường production.

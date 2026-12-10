@@ -1,38 +1,54 @@
-# HKDN — Ngữ cảnh nghiệp vụ
+# HKDN — Ngữ cảnh nghiệp vụ & kỹ thuật
 
-**Cập nhật:** 2026-11-26. [Phạm vi hiện hành](REQUIREMENTS.md).
+**Cập nhật:** 2026-12-10. [Phạm vi hiện hành](REQUIREMENTS.md) · [Bàn giao chi tiết](HANDOFF.md).
 
 ## Mô hình hiện tại
 
-HKDN phục vụ nội bộ một tòa nhà hoặc một dãy trọ. Không có luồng SaaS tạo/chọn tenant, quản lý nhiều chủ nhà hoặc tổng hợp chuỗi cơ sở. Admin và Resident Portal dùng chung dữ liệu của cơ sở duy nhất theo quyền.
+HKDN phục vụ nội bộ một tòa nhà hoặc một dãy trọ. Ở `production`, không mở luồng SaaS tự đăng ký nhiều chủ nhà (`POST /api/v1/auth/registrations` tự khóa `403` khi đã có cơ sở, trừ khi đặt `ALLOW_PUBLIC_REGISTRATION=true`); không có tenant switcher SaaS. Admin Portal và Resident Portal dùng chung dữ liệu của cơ sở trong MySQL theo quyền.
 
 ## Role sản phẩm
 
-Chỉ có `admin`, `manager`, `resident` theo [ROLES.md](ROLES.md). Admin toàn quyền trong scope; manager có quyền vận hành, ticket và bảng tin nhưng chỉ thêm/xem hợp đồng, chỉ tạo resident, không xem báo cáo doanh thu/tháng. Resident tự cập nhật hồ sơ, xem hóa đơn/hợp đồng, ticket của mình và bảng tin được phép. Chức danh kế toán/kỹ thuật không tạo thêm role. Admin Portal là tên cổng dùng chung cho admin và manager.
+Chỉ có 3 vai trò sản phẩm `admin`, `manager`, `resident` theo [ROLES.md](ROLES.md). Trong cơ sở dữ liệu MySQL, role `landlord` được chuẩn hóa tương đương `admin` (`isAdminRole` / `normalizeProductRole`).
+- **Admin:** toàn quyền trong scope, bao gồm cấu hình cơ sở/tầng/đơn giá, cọc giữ chỗ, kích hoạt/gia hạn/quyết toán hợp đồng, sổ quỹ tổng hợp, lịch sử webhook ngân hàng và báo cáo tháng.
+- **Manager:** vận hành phòng, cư dân, chỉ số điện nước, hóa đơn, thu tiền thủ công, công nợ, ticket, bảng tin, chat phòng và nhận thông báo realtime; chỉ thêm hợp đồng mới ở trạng thái `pending_activation` (chờ admin duyệt kích hoạt) và chỉ tạo tài khoản `resident`; không xem báo cáo doanh thu/tháng, sổ quỹ tổng hợp hay lịch sử webhook ngân hàng.
+- **Resident:** tự cập nhật hồ sơ cá nhân, xem hợp đồng/PDF, hóa đơn/ảnh công tơ/công nợ, thanh toán hóa đơn qua **VietQR ApiPay** hoặc báo tiền mặt, gửi/theo dõi/nghiệm thu ticket, đọc bảng tin và nhắn tin trực tiếp theo phòng đang thuê.
 
 ## Thuật ngữ
 
-- **Cơ sở (Facility):** tòa nhà/dãy trọ duy nhất được cấu hình trong hệ thống; có nhiều phòng và có thể có nhiều tầng.
-- **Phòng (Room):** đơn vị cho thuê trong cơ sở. Trống/đã cọc/đang ở/sắp hết hạn được suy ra từ giữ chỗ và hợp đồng; trạng thái vật lý trống/bảo trì được quản lý riêng.
-- **Cư dân (Resident):** người thuê/thành viên hợp đồng. Không dùng từ tenant để chỉ cư dân.
-- **Người trả tiền chính (Primary payer):** một thành viên chịu trách nhiệm hóa đơn và cọc của hợp đồng.
-- **Giữ chỗ (Reservation):** giữ một phòng có hạn sau khi ghi nhận cọc thủ công; chưa phải hợp đồng đang thuê.
-- **Cọc bảo đảm (Security deposit):** tiền giữ theo hợp đồng; tách khỏi thanh toán hóa đơn.
-- **Chỉ số thủ công (Manual meter reading):** chỉ số điện/nước do nhân viên nhập theo phòng và kỳ, kèm ảnh đồng hồ. Đây là nguồn dữ liệu hiện tại để lập hóa đơn và quyết toán.
-- **Chỉ số chốt kỳ:** dữ liệu được xác nhận làm căn cứ tính tiền; không tự thay đổi theo lần nhập mới sau phát hành hóa đơn.
-- **Hóa đơn (Invoice):** yêu cầu thanh toán đã phát hành theo hợp đồng/kỳ; chi tiết đơn giá, lượng dùng và số tiền được giữ nguyên; hỗ trợ xuất PDF.
-- **Thanh toán (Payment):** thực thu tiền mặt/chuyển khoản được nhân viên có quyền ghi nhận kèm chứng từ, sau đó phân bổ vào hóa đơn.
-- **Công nợ:** số còn phải thu sau các khoản thanh toán đã phân bổ; hỗ trợ thanh toán một phần và theo dõi quá hạn.
-- **Tiền thừa:** phần thực thu chưa được phân bổ, chờ người có quyền xử lý; không tự thành cọc hoặc credit.
-- **Ticket:** yêu cầu sửa chữa có thể gắn phòng, người báo, người xử lý, tiến độ, nghiệm thu và chi phí; không bắt buộc có danh mục tài sản.
-- **Thu chi:** sổ theo dõi tiền thực thu và khoản chi, tránh tính hai lần khoản thanh toán/phụ thu.
+- **Cơ sở (Facility / Organization):** tòa nhà/dãy trọ được cấu hình thông tin, địa chỉ, múi giờ, ngày chốt kỳ (`billingCloseDay`) và số ngày hạn thanh toán (`dueDays`).
+- **Tầng & Phòng (Floor / Room):** tầng hỗ trợ `roomCount` để tự động sinh/giảm hàng loạt phòng ở trạng thái chưa cấu hình (`unconfigured`). Trạng thái phòng gồm: `unconfigured`, `vacant` (trống), `reserved` (đã cọc), `occupied` (đang ở), `expiring` (sắp hết hạn), `maintenance` (bảo trì), ẩn `inactive`.
+- **Cư dân (Resident):** người thuê/thành viên hợp đồng; CCCD được mã hóa AES-256-GCM và băm HMAC-SHA256 để chống trùng.
+- **Thành viên hợp đồng & Người trả tiền chính (`ContractParticipant` / Primary payer):** một hợp đồng có thể có nhiều thành viên ở cùng, trong đó đúng một người đại diện chịu trách nhiệm hóa đơn và cọc.
+- **Giữ chỗ (RoomReservation):** giữ phòng có hạn sau khi ghi nhận cọc thủ công (có thể kèm dịch vụ tham khảo và ảnh chứng từ `evidenceFileId` ghi vào sổ quỹ); chuyển đổi thành hợp đồng khi đã có tài khoản cư dân active khớp SĐT, hoặc hủy có hoàn cọc / không hoàn cọc.
+- **Cọc bảo đảm (Security deposit):** tiền giữ theo hợp đồng; tách khỏi doanh thu vận hành và thanh toán hóa đơn.
+- **Chỉ số thủ công (MeterReading):** chỉ số điện/nước do nhân viên nhập theo phòng và kỳ (`period_close` / `move_out`), bắt buộc ảnh đồng hồ. Khi lập hóa đơn sẽ khóa `lockedForBilling = true`.
+- **Hóa đơn (Invoice):** yêu cầu thanh toán phát hành theo hợp đồng/kỳ; giữ nguyên chi tiết dòng tính tiền (`InvoiceLine`), hỗ trợ xuất PDF (`GET /me/invoices/:id/pdf`) và gửi email qua `OutboxWorker`.
+- **Thanh toán (Payment & PaymentRequest):** hỗ trợ 3 kênh:
+  - `bank_apipay`: cư dân tạo mã **VietQR ApiPay** (`PaymentRequest` trạng thái `awaiting_bank`, mã đối soát `HKDN...`), khi chuyển khoản thành công, webhook `POST /api/v1/webhooks/apipay` tự động gạch nợ, ghi `Payment`, `CashLedgerEntry` và `BankWebhookEvent`.
+  - `cash` / `bank_manual`: thu tiền mặt (cư dân có thể gửi yêu cầu báo tiền mặt) hoặc chuyển khoản thủ công do nhân viên xác nhận kèm chứng từ.
+- **Công nợ & Tiền thừa:** số còn phải thu tính theo từng hóa đơn gốc (`outstandingVnd`); tiền thừa (`excessVnd`) chờ admin xử lý, không tự thành cọc hoặc credit.
+- **Sổ quỹ (CashLedgerEntry):** sổ thu/chi append-only; mọi điều chỉnh chi phí sửa chữa hoặc hủy ticket sinh bút toán bù trừ ngược chiều gắn `adjustedFromId`. Tiền cọc/hoàn cọc giữ chỗ và hợp đồng được tách riêng khỏi doanh thu vận hành trên báo cáo tháng.
+- **Ticket:** yêu cầu sửa chữa gắn phòng/hợp đồng hiệu lực (`startsOn <= hôm nay`), đính kèm tối đa 5 ảnh + 1 video ≤ 15 MB, phân công nhân sự active hoặc thợ ngoài, Kanban, nhật ký xử lý, nghiệm thu 1–5 sao hoặc yêu cầu làm lại, và kết chuyển chi phí sổ quỹ/phụ thu.
+- **Bảng tin (Notice) & Chat phòng (RoomChatMessage):** bảng tin hỗ trợ hẹn lịch `visibleFrom`/`expiresAt`, đóng băng người nhận (`recipientSnapshotted`), phiên bản chỉnh sửa (`readRevision >= revision`) và tự thu hồi qua `OutboxWorker`. Chat phòng là kênh nhắn tin 2 chiều SSE theo từng phòng (dùng shadcn `Bubble`, hỗ trợ ảnh/video/dán clipboard), lọc lịch sử cư dân theo `contract.startsOn`.
 
-## Mô hình kỹ thuật
+## Mô hình kỹ thuật thực tế
 
-property_settings singleton, users.role và app.actor_id là nền tảng của mô hình một cơ sở. SQL/Prisma ở database/internal; HTTP /api/v1 theo .spec/api/openapi.yaml. Backend xác minh session, đọc role/status mới từ database (chỉ chấp nhận `admin`/`landlord`, `manager`, `resident`) và không nhận tenant/role tùy ý từ client; trên Frontend, cổng Admin vận hành 100% qua dữ liệu API thật (không dùng store dữ liệu mẫu), tự động gia hạn phiên làm việc 15 phút đồng bộ đa tab (`fetchWithSessionRefresh` trong `tenant-context.ts`) và kiểm soát đồng thời bằng `ETag` / `If-Match` trên hóa đơn, chỉ số, biểu giá/dịch vụ, ticket và thông báo. Toàn bộ hình ảnh và tệp đính kèm (ảnh, PDF chứng từ/thông báo, video ticket) được lưu trên **Cloudflare R2 (Private Bucket)** qua bảng metadata trung tâm `FileObject` (đã loại bỏ hoàn toàn các cột base64 `*DataUrl` / `dataUrl` khỏi MySQL), upload qua `POST /api/v1/me/files/upload` (xác thực magic-bytes, MIME, dung lượng, SHA-256) chỉ khi người dùng bấm xác nhận/lưu (chọn tệp chỉ xem trước cục bộ bằng `URL.createObjectURL`), và xem/tải qua Presigned GET URL có hạn sau khi backend kiểm tra quyền đối tượng liên quan (`GET /api/v1/me/files/:id/url`).
+- **Backend (`apps/api`):** **Express 5** + TypeScript (ESM), entrypoint `apps/api/src/portal/server.ts` → `apps/api/src/portal/app.ts` mount `/api/v1` cùng 12+ module nghiệp vụ (`pricing`, `utilities`, `billing`, `payments`, `debts`, `cash-ledger`, `tickets`, `communications`, `notifications`, `reports`, `settings`, `outbox`, `files`).
+- **Database (`database/`):** **MySQL** + **Prisma 6** (`database/schema.prisma`, 29 models, 18 migrations trong `database/migrations/`). Cô lập dữ liệu theo `tenantId` (`X-Tenant-Id`) và khóa đồng thời bằng `SELECT id FROM Organization WHERE id=? FOR UPDATE` trong `mutate()`. *(Thư mục `database/internal/` chỉ lưu thiết kế PostgreSQL gốc tham khảo, không chạy runtime.)*
+- **Auth & Phiên làm việc:** mật khẩu băm `scrypt` (≥ 12 ký tự); opaque session tokens lưu SHA-256 trong `Session`; cookie `httpOnly` `hkdn_access` (15 phút) + `hkdn_refresh` (30 ngày, rotation atomic); CSRF Origin check cho mọi mutation `/api` (trừ webhook ApiPay dùng HMAC-SHA256 `ApiPay-Signature`). Trên Frontend, cả Admin lẫn Resident `PortalSessionGate` tự làm mới phiên định kỳ mỗi 12 phút và tự retry 401 đồng bộ đa tab (`fetchWithSessionRefresh` + Web Locks).
+- **Frontend (`apps/web`):** **React 19 + Vite 8 + Tailwind CSS 4 + React Router 7 + TanStack Query 5 + Recharts 3 + shadcn** (`@base-ui/react`, `react-aria-components`, `radix-ui`). Vận hành **100% dữ liệu API thật** (không còn sample store; chỉ `/admin/compliance` là trang placeholder). Hỗ trợ kiểm soát đồng thời `ETag` / `If-Match` trên thanh toán, hủy hóa đơn, biểu giá/dịch vụ, thông báo, sự cố và chỉ số điện nước.
+- **Lưu trữ tệp:** **Cloudflare R2 (Private Bucket)** qua bảng `FileObject` và module `files` (`POST /api/v1/me/files/upload` kiểm tra magic bytes, MIME, dung lượng, SHA-256; deferred upload chỉ đẩy khi bấm lưu; xem/tải qua Presigned GET URL sau kiểm tra quyền `GET /api/v1/me/files/:id/url`). Ở dev nếu chưa cấu hình R2 sẽ tự fallback sang `LocalObjectStorageAdapter` (`.local/uploads` + signed URL HMAC `GET /api/v1/me/files/local-content`).
+- **Realtime & Nền:**
+  - **SSE:** `AdminNotificationsBell` (`/api/v1/me/admin/notifications/stream` + polling fallback 30s) và `RoomChatWidget` (`/api/v1/mc/chat/rooms/:roomId/events`, chỉ mở cho phòng đang xem để tránh cạn 6 kết nối HTTP/1.1).
+  - **OutboxWorker in-process (`apps/api/src/modules/outbox/outbox.worker.ts`):** poll bảng `OutboxJob` mỗi 5 giây (tối đa 3 lần thử), gửi email qua Nodemailer (`MAIL_TRANSPORT=smtp` hoặc `local` ở dev) cho `invoice_pdf`, `contract_expiry_reminder`, `debt_reminder`, `notice_delivery`, `ticket_notification`, và tự thu hồi thông báo quá hạn.
 
 ## Toàn vẹn tiền, vận hành & quyết toán
 
-current_total_vnd là nghĩa vụ mới của hóa đơn (tính theo ngày thực tế cho hợp đồng lẻ kỳ; điện/nước bậc thang tối thiểu 2 bậc và tách dòng theo từng bậc với bậc cuối không giới hạn trên; dịch vụ định kỳ khóa đổi `billingBasis` sau khi đã phát hành hóa đơn và chỉ tính đúng danh mục/số lượng đăng ký trên `ContractService`, dịch vụ `per_room` chia đều giữa các hợp đồng đăng ký cùng phòng). prior_debt_display_vnd chỉ hiển thị tham chiếu, không tạo thêm gốc phải thu. Payments cash/bank_manual bắt buộc `If-Match` + `idempotencyKey` (kiểm tra trùng cả `externalReference`), được phân bổ về hóa đơn gốc; tiền thừa chờ admin xử lý, tiền cọc thuộc hợp đồng. Sổ quỹ append-only: khi hủy ticket hoặc điều chỉnh chi phí sửa chữa `expense`, hệ thống tự sinh bút toán bù trừ ngược chiều gắn `adjustedFromId`. Sự cố (Ticket) chỉ gắn vào hợp đồng đã bắt đầu ở (`startsOn <= hôm nay`) và bắt buộc có nhân sự `active` hoặc thợ ngoài khi ở trạng thái xử lý. Thông báo tòa nhà đóng băng danh sách cư dân đang cư trú tại thời điểm phát hành (`recipientSnapshotted`), tính lại trạng thái đã đọc theo phiên bản (`readRevision >= revision`), và thu hồi hết hạn qua `OutboxWorker` (giữ `GET` hoàn toàn idempotent). Báo cáo tháng cắt ngày theo múi giờ `Asia/Ho_Chi_Minh`, chống CSV Formula Injection và truy vết gốc tiền cọc qua `adjustedFromId`. Khi chấm dứt/quyết toán hợp đồng, bắt buộc công nợ hóa đơn bằng `0`, phụ thu sửa chữa chưa lập hóa đơn bằng `0` và đã chốt đủ chỉ số điện/nước trả phòng (`move_out`, không ghi trùng) kèm ảnh.
+- `currentTotalVnd` là nghĩa vụ kỳ mới của hóa đơn (tính prorate theo ngày ở thực tế cho cả tiền thuê phòng, định mức bậc thang điện/nước và dịch vụ định kỳ; điện/nước bậc thang tối thiểu 2 bậc, bậc cuối không giới hạn trên; dịch vụ định kỳ khóa đổi `billingBasis` sau khi đã phát hành hóa đơn; `per_room` chia đều giữa các hợp đồng đăng ký cùng phòng). `priorDebtDisplayVnd` chỉ hiển thị tham chiếu, không tạo thêm gốc phải thu.
+- Thanh toán thủ công (`cash`/`bank_manual`) bắt buộc `If-Match` + `idempotencyKey` (kiểm tra trùng `externalReference`); webhook ApiPay chống trùng theo `(provider, transactionId)` trên `BankWebhookEvent` và `idempotencyKey = 'apipay:<transactionId>'` trên `Payment` (nếu tiền về sau khi hóa đơn đã `void`, vẫn ghi bút toán treo chờ hoàn vào `CashLedgerEntry`).
+- Báo cáo tháng cắt ngày theo múi giờ `Asia/Ho_Chi_Minh`, chống CSV Formula Injection và loại trừ mọi bút toán tiền cọc/hoàn cọc (cả giữ chỗ lẫn hợp đồng) khỏi doanh thu vận hành.
+- Quyết toán hợp đồng hỗ trợ 2 chế độ:
+  1. **Quyết toán nhanh (`mode = 'paid_invoice'`):** dùng `GET /me/contracts/:id/settlement-preview` (kèm `previewKey` SHA-256) khi hóa đơn kỳ cuối đã thanh toán đủ.
+  2. **Quyết toán thủ công (`mode = 'manual'`):** bắt buộc công nợ hóa đơn bằng `0`, phụ thu sửa chữa chưa lập hóa đơn bằng `0`, và đã chốt đủ chỉ số điện/nước `move_out` (không ghi trùng) kèm ảnh.
 
-Chi tiết theo [cross-layer contract](../.spec/design/08-cross-layer-contract.md).
+Chi tiết đối chiếu thiết kế liên tầng xem thêm tại [cross-layer contract](../.spec/design/08-cross-layer-contract.md) và [nhật ký bàn giao](HANDOFF.md).

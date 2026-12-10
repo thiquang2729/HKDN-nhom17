@@ -16,7 +16,6 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ResidentCardSkeleton } from '@/ported/components/page-skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
-import { StatusIndicator } from '@/features/admin/components/status-indicator';
 import { usePortalSession } from '@/ported/resident/components/auth/PortalSessionGate';
 import { ResidentUsageCard } from '@/ported/resident/components/portal/resident-live-data';
 import { ResidentInvoiceCard } from '@/ported/resident/components/portal/resident-invoice-card';
@@ -282,18 +281,28 @@ function ResidentDashboard() {
                     </h3>
                   </div>
                 </div>
-                <span className="rounded-full bg-white/95 px-2.5 py-1 shadow-2xs">
-                  <StatusIndicator
-                    label={roomStatus}
-                    tone={
+                <Badge
+                  variant="outline"
+                  className={`gap-1.5 px-2.5 py-1 text-xs font-medium backdrop-blur-xs ${
+                    roomStatus === 'Đang thuê'
+                      ? 'border-emerald-300/35 bg-emerald-400/15 text-emerald-50'
+                      : roomStatus === 'Sắp thuê'
+                        ? 'border-amber-300/35 bg-amber-400/15 text-amber-50'
+                        : 'border-white/25 bg-white/10 text-white/85'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`size-1.5 rounded-full ${
                       roomStatus === 'Đang thuê'
-                        ? 'occupied'
+                        ? 'bg-emerald-400 ring-2 ring-emerald-400/35'
                         : roomStatus === 'Sắp thuê'
-                          ? 'reserved'
-                          : 'neutral'
-                    }
+                          ? 'bg-amber-300 ring-2 ring-amber-300/35'
+                          : 'bg-white/70'
+                    }`}
                   />
-                </span>
+                  {roomStatus}
+                </Badge>
               </div>
               {residentData?.hasCurrentContract && (
                 <div className="mt-3 flex items-center gap-1.5 border-t border-white/15 pt-2.5 text-xs text-sky-100">

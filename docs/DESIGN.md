@@ -1,145 +1,116 @@
 # Design System: HKDN
 
-Đặc tả UI cho dự án mới. Gói không kèm artboard/ảnh màn hình; dùng các nguyên tắc và checklist dưới đây khi thiết kế, review và triển khai.
+**Cập nhật:** 2026-12-10. Đồng bộ giữa đặc tả UI và triển khai thực tế tại `apps/web/src/`.
 
 ## 1. Visual Theme & Atmosphere
 
 HKDN là product UI vận hành bất động sản: **điềm tĩnh, chính xác, có chủ đích và dễ quét**. Giao diện dùng cấu trúc, khoảng trắng và typography để tổ chức thông tin; không dựa vào trang trí, card dày đặc hoặc màu sắc cạnh tranh.
 
-Admin là desktop-first, giống một sổ vận hành rõ ràng. Resident Portal là resident-first, giống bản kê dịch vụ/thanh toán cá nhân, không phải dashboard SaaS thu nhỏ.
+Admin là desktop-first (bố cục shadcn `dashboard-01`), giống một sổ vận hành rõ ràng. Resident Portal hỗ trợ cả mobile (thanh điều hướng dưới đáy 4 tab) và desktop responsive (thanh điều hướng ngang căn giữa, bố cục 2 cột thoáng, không sao chép sidebar Admin).
 
 ## 2. Color Palette & Roles
 
 - **Navy điều hành (`#18364C`):** điều hướng đang chọn, hành động chính và liên kết quan trọng.
-- **Nền giấy nhạt (`#F6F7F8`):** nền ứng dụng, không ngả xanh hoặc dùng gradient.
+- **Nền giấy nhạt (`#F6F7F8`):** nền ứng dụng, không ngả xanh hoặc dùng gradient toàn trang.
 - **Bề mặt trắng (`#FFFFFF`):** nội dung, sidebar, bảng và form.
 - **Chữ than (`#26343D`):** tiêu đề, số liệu và nội dung chính.
-- **Xám thông tin (`#6E7B84`):** metadata, mô tả, dữ liệu thứ cấp.
+- **Xám thông tin (`#6E7B84` / `--muted-foreground`):** metadata, mô tả, dữ liệu thứ cấp *(lưu ý không dùng `text-muted` vì `--muted` là màu nền nhạt)*.
 - **Đường chia mảnh (`#E4E8EA`):** phân tách hàng, vùng và section.
-- **Trạng thái có ngữ cảnh:** xanh lá trầm cho hoàn tất/đang ở, cam trầm cho cần chú ý, đỏ trầm cho quá hạn/lỗi. Không dùng các màu này để trang trí.
+- **Trạng thái có ngữ cảnh:** xanh lá trầm cho hoàn tất/đang ở, cam trầm cho cần chú ý/sắp hết hạn, đỏ trầm cho quá hạn/lỗi.
 
 ## 3. Typography Rules
 
-- Dùng **Be Vietnam Pro** xuyên suốt cả Admin Portal và Resident Portal.
+- Dùng **Be Vietnam Pro** (`@fontsource/be-vietnam-pro`) xuyên suốt cả Admin Portal và Resident Portal.
 - Dùng sentence case; không dùng all-caps làm nhãn trang trí.
 - Hierarchy đến từ cỡ chữ, weight và khoảng cách, không đến từ nhiều màu hay badge.
-- Số tiền và ngày quan trọng được căn chỉnh, dễ quét; dữ liệu thứ cấp dùng xám thông tin.
+- Số tiền, chỉ số và ngày quan trọng dùng `tabular-nums`, căn chỉnh thẳng cột.
 
 ## 4. Component Stylings
 
-- **Buttons:** góc bo nhẹ, navy chỉ dành cho một hành động chính trong mỗi màn hình. Các hành động phụ là outline hoặc text action yên tĩnh.
+- **Buttons:** góc bo nhẹ, navy chỉ dành cho một hành động chính trong mỗi màn hình. Các hành động phụ là `outline` hoặc `ghost`.
 - **Status & Badge:** dùng `StatusIndicator` (chấm tròn nhỏ + chữ) hoặc `<Badge />` từ `@/components/ui/badge` (chuẩn shadcn Base UI Badge với các variant `default`, `secondary`, `destructive`, `outline`, `ghost`, `link`); giữ màu tiết chế theo semantic, không tự viết pill/chip rời rạc.
-- **Cards/containers:** chỉ dùng cho một nhóm thông tin có quan hệ chặt chẽ (ví dụ hồ sơ cư dân hoặc section hợp đồng). Không bọc từng hàng, từng form field hoặc từng action trong card.
-- **Tables/lists:** ưu tiên nền trắng phẳng và đường chia ngang mảnh. Dòng được chọn dùng nền navy rất nhạt cùng chỉ dấu dọc mảnh.
-- **Inputs/forms:** input có viền mảnh, chiều cao vừa phải và label rõ phía trên. Không dùng nền màu, shadow, icon trong ô màu hoặc phần tử bo tròn quá lớn. Form được chia bằng spacing và divider thay vì chuỗi card.
-- **Icons:** line icon nhỏ, trung tính, chỉ dùng khi giúp nhận diện hành động. Không đặt icon trong ô màu trừ một ngoại lệ có ý nghĩa rõ ràng.
-- **Feedback:** confirmation, error và loading ngắn gọn, nằm gần thao tác liên quan; không có banner/toast cỡ lớn làm gián đoạn.
+- **Chat Bubble:** dùng `<BubbleGroup />`, `<Bubble />`, `<BubbleContent />` tại `@/components/ui/bubble` cho `RoomChatWidget` dùng chung cả Admin và Resident.
+- **Cards/containers:** dùng cho nhóm thông tin liên quan, cân đối padding (`gap-2 py-4` cho thẻ KPI, `px-5` cho nội dung thẻ bảng/biểu đồ).
+- **Tables/lists:** ưu tiên nền trắng phẳng và đường chia ngang mảnh; nội dung chi tiết mở trong `Sheet` bên phải khi bấm vào dòng.
+- **Inputs/forms:** dùng `FieldGroup`, `Field`, `FieldLabel`, `Input`, `Textarea`, `Select`, `DatePicker`, `Switch`, `ToggleGroup`.
+- **Feedback:** dùng `toast.add(...)` từ `@/components/ui/toast`, `<Alert />` kèm nút Thử lại cho trạng thái lỗi, `<Skeleton />` cho tải bố cục và `<Spinner />` cho thao tác inline.
 
 ## 5. Layout Principles
 
-- **Admin desktop:** sidebar hẹp, top bar yên tĩnh, vùng nội dung căn trái trong lưới rõ ràng; ưu tiên list/table cho dữ liệu vận hành.
-- **Resident mobile:** bề mặt phẳng, một thông tin ưu tiên duy nhất, section phân cách bằng divider và khoảng trắng; tránh xếp chồng card.
-- **Resident desktop:** nội dung căn giữa với chiều rộng đọc dễ chịu; không sao chép sidebar Admin.
-- Mỗi màn hình chỉ có một primary action. Chỉ dùng màu semantic khi có sự kiện cần xử lý.
-- Motion chỉ phản hồi hành động của người dùng như mở panel, chọn dòng hoặc xác nhận. Tôn trọng `prefers-reduced-motion`.
+- **Admin desktop (`dashboard-01`):** `SidebarProvider` + `AdminSidebar` (`variant="inset"`, `collapsible="icon"`, `NavUser` dropdown ở footer) + `SidebarInset` bo góc; header gọn chỉ gồm `SidebarTrigger`, tiêu đề trang căn giữa (không hiển thị `screenCode`) và chuông thông báo realtime `<AdminNotificationsBell />`; gắn nổi `<RoomChatWidget />`.
+- **Resident mobile (`< lg`):** khung `max-w-md` với thanh tiêu đề Navy (chuông thông báo, icon chat có badge chưa đọc, icon lịch sử thanh toán, avatar) và bottom nav **4 tab** (`Trang chủ`, `Bảng tin`, `Sửa chữa`, `Tài khoản`).
+- **Resident desktop (`>= lg`):** mở rộng `max-w-5xl` căn giữa, đưa 4 mục điều hướng lên thanh ngang trên header, bố cục 2 cột cho Trang chủ & Tài khoản, `Sheet` sự cố trượt từ bên phải (`side="right"` trên desktop, `side="bottom"` trên mobile). Bọc bởi `ResidentLayout` dùng `<Outlet />` để chuyển tab không re-mount thanh điều hướng.
+- Motion chỉ phản hồi hành động của người dùng và tôn trọng `prefers-reduced-motion`.
 
 ### Quy tắc triển khai UI (bắt buộc đọc trước khi code)
 
-- **Kiểm kê component trước khi làm:** Đọc trước danh sách component đang có tại `apps/web/src/components/ui/` và `apps/web/src/features/admin/components/` (như `StatusIndicator`, `TablePagination`, `InlineActionFeedback`, `SampleDataNotice`, `EvidenceUploadField`, `EvidencePreviewDialog`) và tham khảo các trang chuẩn (`debts-page.tsx`, `invoices-page.tsx`, `notices-page.tsx`, `cash-ledger-page.tsx`) để tái sử dụng đúng chuẩn, không tự tạo bản sao khác style.
-- **Tối giản chữ & mật độ hiển thị:** Tránh đoạn mô tả dài dưới tiêu đề bảng, dưới từng ô input hoặc trong từng dòng bảng. Bảng chỉ hiển thị thông tin chính 1–2 dòng dễ quét; nội dung chi tiết mở trong `Sheet` bên phải khi bấm vào dòng.
-- **Xem thêm quy trình đầy đủ tại:** `AGENTS.md` ở thư mục gốc dự án.
+- **Kiểm kê component trước khi làm:** Đọc trước danh sách component tại `apps/web/src/components/ui/` (33+ primitives) và `apps/web/src/features/admin/components/` (`StatusIndicator`, `TablePagination`, `InlineActionFeedback`, `EvidenceUploadField`, `EvidencePreviewDialog`, `AdminNotificationsBell`, `ApiPayWebhooksPanel`, `MonthWindowNav`, `MonthlyDualBarChart`, `BillingReconciliationChart`, `UtilityConsumptionChart`). Không dùng store dữ liệu mẫu (đã xóa `admin-sample-store.tsx` và `sample-data-notice.tsx`).
+- **Tối giản chữ & mật độ hiển thị:** Tránh đoạn mô tả dài lặp lại dưới tiêu đề bảng hay ô input.
+- **Xem thêm quy trình đầy đủ tại:** [AGENTS.md](../AGENTS.md).
 
+## 6. Danh mục màn hình & trạng thái triển khai — 2026-12-10
 
-## 6. Checklist phạm vi hiện tại — 2026-11-11
-
-Áp dụng cho một tòa nhà/dãy trọ nội bộ theo [REQUIREMENTS.md](REQUIREMENTS.md). Checkbox dùng để theo dõi thiết kế/triển khai mới; mã màn hình được giữ ổn định để truy vết.
+Áp dụng cho một tòa nhà/dãy trọ nội bộ theo [REQUIREMENTS.md](REQUIREMENTS.md). Mã màn hình giữ ổn định để truy vết.
 
 ### Quyền truy cập màn hình
 
-Chỉ có admin, manager, resident theo [ROLES.md](ROLES.md). Admin Portal là cổng cho admin/manager theo quyền. Admin toàn quyền các màn trong scope. Manager được vận hành phòng/tầng, hồ sơ cư dân, chỉ số, hóa đơn/thu tiền/công nợ, ticket và thông báo/bảng tin; A07/A08 chỉ xem/thêm hợp đồng, F04 chỉ tạo resident. Manager không sửa/xóa/chuyển trạng thái hợp đồng đã tạo và không truy cập A11/báo cáo doanh thu/tháng hoặc dữ liệu tổng hợp tương ứng. Cấu hình hệ thống/đơn giá, cọc giữ chỗ, xác nhận quyết toán/thanh lý, audit/xuất cư trú chưa cấp cho manager, thuộc admin. Các quyền chi tiết theo ROLES.md, không suy ra quyền chỉ vì nhìn thấy một màn hình.
-
-Resident chỉ truy cập hồ sơ/hợp đồng/hóa đơn/ticket của chính mình và bảng tin đúng người nhận.
+Chỉ có `admin` (`landlord`), `manager`, `resident` theo [ROLES.md](ROLES.md). `AdminLayout` kiểm tra quyền route và hiển thị cảnh báo `ShieldAlert` khi truy cập trái phép, đồng thời backend chặn `403` mọi API vượt quyền.
 
 ### Dùng chung
 
-- [ ] **F01 · Đăng nhập/phiên:** đăng nhập, refresh, đăng xuất, hết hạn và giới hạn đăng nhập.
-- [ ] **F02 · Đăng ký/xác minh liên hệ:** giữ xác minh và tài khoản chờ được gán quyền; không tự cấp vai trò.
-- [ ] **F03 · Tài khoản:** hồ sơ tài khoản/đăng xuất; bỏ chọn/chuyển tenant và tạo cơ sở SaaS.
-- [ ] **F04 · Người dùng/phân quyền nội bộ:** admin quản trị ba role; manager chỉ tạo tài khoản resident, không chọn/gán role admin/manager. Backend kiểm tra cả tạo và nâng quyền; không có platform tenant provisioning.
+- [x] **F01 · Đăng nhập/phiên (`/dang-nhap`, `/truy-cap`, `/dang-xuat`):** bố cục 2 cột shadcn `login-02` kèm ảnh tòa nhà (`login-building.jpg`), nút ẩn/hiện mật khẩu, link Đăng ký (`/dang-ky`), tự làm mới phiên 15 phút đồng bộ đa tab (`keepAliveTimer` 12 phút + `fetchWithSessionRefresh`) trên cả Admin và Resident. *(Không có chức năng quên mật khẩu.)*
+- [x] **F02 · Đăng ký/xác minh liên hệ (`/dang-ky`, `/xac-thuc`):** đăng ký chủ cơ sở & xác minh OTP 6 số (tự khóa `403` ở production khi đã có cơ sở, trừ khi bật `ALLOW_PUBLIC_REGISTRATION=true`).
+- [x] **F03 · Tài khoản cá nhân (`/admin/account`, `/resident/account`, `/tai-khoan`):** trang hồ sơ tích hợp trực tiếp trong từng cổng (đổi avatar resize 512px lên R2, cập nhật họ tên, đổi mật khẩu ≥ 12 ký tự, đăng xuất). `/tai-khoan?portal=admin` tự chuyển hướng sang `/admin/account`.
+- [x] **F04 · Nhân sự & phân quyền nội bộ (`/admin/accounts`, redirect `/admin/staff`):** nhãn menu **Nhân sự** (`StaffPage`); admin tạo/mời/đổi trạng thái/thu hồi; manager chỉ xem nhân sự và chỉ tạo `resident`.
 
 ### Quản lý phòng, cư dân và hợp đồng
 
-- [ ] **A01 · Cấu hình cơ sở và tầng:** một cơ sở, địa chỉ, lịch chốt, timezone và các tầng; không có danh sách chuỗi.
-- [ ] **A02 · Ma trận phòng:** hiển thị theo tầng và dữ liệu vận hành; dữ liệu cư dân/hợp đồng/hóa đơn; bỏ công suất live và cảnh báo IoT. Review giao diện trước khi đánh dấu hoàn thành.
-- [ ] **A03 · Chi tiết phòng:** dữ liệu vật lý, giá thuê, sức chứa; liên kết hợp đồng/hóa đơn; chưa có danh mục tài sản.
-- [ ] **A04 · Danh sách cư dân:** tìm/lọc, tạo/sửa và gắn tài khoản đúng liên hệ đã xác minh.
-- [ ] **A05 · Chi tiết cư dân:** hồ sơ, giấy tờ/xe/hợp đồng và file theo quyền; che dữ liệu nhạy cảm khi không cần hiển thị đầy đủ.
-- [ ] **A06 · Cọc và giữ chỗ:** xác nhận tiền thủ công/chứng từ, hạn, hủy và xung đột phòng.
-- [ ] **A07 · Danh sách hợp đồng:** tìm/lọc và cảnh báo hết hạn 30/15 ngày.
-- [ ] **A08 · Soạn/chi tiết hợp đồng (manager chỉ thêm/xem):** điều khoản, thành viên, người trả tiền chính, tiền cọc, dịch vụ và PDF; chưa có checklist bàn giao tài sản.
-- [ ] **A10 · Quyết toán trả phòng (admin xác nhận):** chỉ số cuối nhập tay có ảnh, nợ, tiền lẻ kỳ, hoàn/cấn trừ cọc; chưa có IoT, đối soát tài sản hoặc thu hồi quyền cổng.
-- [ ] **A11 · Báo cáo một cơ sở (chỉ admin):** lấp đầy, hóa đơn, thực thu, công nợ, thu chi và điện/nước từ dữ liệu thủ công; lọc thời gian/phòng, không lọc chuỗi.
-- [ ] **A12 · Cư trú và audit:** xuất dữ liệu theo quyền; theo dõi job/file và hành động nhạy cảm.
+- [x] **A01 · Cấu hình cơ sở và tầng (`/admin/settings` — tab 1):** thông tin cơ sở, địa chỉ, lịch chốt/hạn đóng, timezone và quản lý tầng kèm `roomCount` tự sinh/giảm phòng `unconfigured` (bảng *Danh sách phòng*).
+- [x] **A02 & A03 · Phòng & chi tiết phòng (`/admin/rooms`):** hiển thị theo tầng với 6 trạng thái (`unconfigured` — chưa nhập thông tin, `vacant`, `reserved`, `occupied`, `expiring`, `maintenance`; ẩn `inactive`), đặt cọc kèm dịch vụ & upload chứng từ, cấu hình chi tiết phòng (khóa sửa mã phòng/tầng).
+- [x] **A04 & A05 · Danh sách & chi tiết cư dân (`/admin/residents`):** tìm/lọc, tạo/sửa hồ sơ, mã hóa CCCD, tạo/đổi mật khẩu tài khoản cư dân, lưu trữ khi không còn hợp đồng.
+- [x] **A06 · Cọc và giữ chỗ (`/admin/reservations`):** quản lý phiếu giữ chỗ (`ReservationsManager`), xem thông tin phòng/dịch vụ/ảnh chứng từ cọc (`EvidencePreviewDialog`), chuyển thành hợp đồng (bắt buộc đã có tài khoản cư dân active trùng SĐT), hủy có hoàn cọc hoặc hủy không hoàn cọc.
+- [x] **A07, A08 & A10 · Hợp đồng & Quyết toán (`/admin/contracts`):** danh sách hợp đồng, gom thao tác chính (*Tạo hợp đồng*, *Làm mới*, *Nhắc hết hạn 30/15 ngày*) vào menu `⋯`, quản lý thành viên ở cùng & người trả tiền chính, kích hoạt/gia hạn (Admin), xem trước/in hợp đồng (`RoomRentalContractPreview`), quyết toán trả phòng 2 chế độ (`paid_invoice` nhanh kèm `previewKey` & `manual` kèm chỉ số `move_out`).
+- [x] **A11 · Báo cáo quản trị (`/admin/reports`, chỉ admin):** tỷ lệ lấp đầy, hóa đơn, thực thu, công nợ, dòng tiền thu chi (loại trừ tiền cọc), tiêu thụ điện/nước thủ công, bảng tổng hợp theo phòng, lọc thời gian/tầng/phòng, xuất CSV (chống Formula Injection) & in PDF.
+- [ ] **A12 · Xuất cư trú & audit (`/admin/compliance`, chỉ admin):** hiện là trang giữ chỗ (`AdminModulePlaceholderPage`), chưa triển khai API xuất `.xlsx` tạm trú và giao diện tra cứu `AuditEvent`.
 
 ### Điện nước, hóa đơn và vận hành
 
-- [ ] **B02 · Chỉ số thủ công:** điện/nước, kỳ trước/kỳ này, ảnh bắt buộc, kiểm tra dữ liệu; đây là luồng chính, không phải fallback IoT.
-- [ ] **B05 · Dịch vụ và đơn giá:** theo phòng/người/xe, fixed/tiered, thời hiệu; không sửa giá trị đã dùng trên hóa đơn phát hành. Chưa cần cấu hình VietQR.
-- [ ] **B06 · Kỳ và phát hành hóa đơn:** kiểm tra dữ liệu, phát hành lô đủ điều kiện, danh sách thiếu số, tiến độ/lỗi.
-- [ ] **B07 · Danh sách hóa đơn:** kỳ/phòng/trạng thái, số đã thu/còn nợ/quá hạn.
-- [ ] **B08 · Chi tiết hóa đơn:** bảng kê/ảnh đồng hồ, PDF, thu thủ công bằng tiền mặt/chuyển khoản kèm chứng từ, lịch sử/audit và stale-state conflict. Chưa có QR.
-- [ ] **B09 · Công nợ và sổ quỹ:** manager được xử lý công nợ/nhắc nợ và nghiệp vụ thu tiền; sổ quỹ tổng hợp, doanh thu/tổng thu chi/báo cáo tháng chỉ admin. Khoản thu thừa chờ xử lý thủ công có quyền/audit.
-- [ ] **B13 · Sự cố sửa chữa (admin/manager quản lý):** Kanban, assignee, work log, nghiệm thu/đánh giá, chi phí/phụ thu; không có tab/lịch/job nhắc bảo trì.
-- [ ] **B14 · Thông báo (admin/manager quản lý):** soạn, chọn người nhận trong cơ sở, phát hành và trạng thái gửi.
+- [x] **B02 · Chỉ số điện nước (`/admin/meter-readings`):** nhập điện/nước đầu kỳ/chốt kỳ/trả phòng kèm ảnh đồng hồ (R2/local), kiểm tra chỉ số lùi, ước tính tiền, khóa khi lập hóa đơn.
+- [x] **B05 · Dịch vụ và đơn giá (`/admin/settings?tab=pricing`):** gộp trong `/admin/settings`, cấu hình biểu giá cố định/bậc thang (≥ 2 bậc) theo thời hiệu và dịch vụ (`per_room`, `per_person`, `per_vehicle`, `fixed`), khóa đơn vị tính sau khi đã phát hành hóa đơn.
+- [x] **B06, B07 & B08 · Hóa đơn & thu phí (`/admin/invoices`):** preflight, phát hành lô, danh sách & chi tiết hóa đơn, ảnh đồng hồ, xuất PDF, thu tiền thủ công kèm chứng từ, hủy hóa đơn, đóng kỳ; 1 khung biểu đồ chuyển 3 chế độ **`Cột` / `Đường` / `Tròn`** + dòng **Tổng cộng** cuối bảng (chỉ Admin) + tab **Lịch sử Webhook ngân hàng ApiPay** (`ApiPayWebhooksPanel`).
+- [x] **B09 · Công nợ (`/admin/debts`) & Sổ quỹ (`/admin/cash-ledger`, chỉ admin):** tách thành 2 màn hình rõ ràng; theo dõi công nợ quá hạn, gửi nhắc nợ (in-app + email), xử lý tiền thừa (Admin); sổ quỹ append-only + bút toán bù trừ.
+- [x] **B13 · Sự cố sửa chữa (`/admin/tickets`):** Kanban/danh sách, phân công nhân sự active/thợ ngoài, đính kèm ảnh/video, nhật ký xử lý, chi phí sổ quỹ/phụ thu, không có nhắc lịch bảo trì.
+- [x] **B14 · Thông báo & bảng tin (`/admin/notices`) + Chuông realtime (`AdminNotificationsBell`):** soạn/hẹn lịch/phát hành/sửa phiên bản/thu hồi bảng tin, tỷ lệ đọc; bổ sung chuông thông báo realtime SSE trên thanh header Admin khi có thanh toán ngân hàng ApiPay hoặc cư dân gửi sự cố.
+- [x] **Chat 2 chiều theo phòng (`RoomChatWidget`):** nút mở chat nổi trên Admin (danh sách phòng, hội thoại theo phòng, chế độ toàn màn hình) dùng shadcn `Bubble`, SSE realtime, gửi ảnh/video, dán ảnh clipboard và lightbox xem ảnh.
 
-### Cổng cư dân — mobile-first, kiểm tra desktop
+### Cổng cư dân (`/resident`) — Mobile 4 tab + Desktop responsive
 
-- [ ] **R01 · Hồ sơ/tài khoản:** resident xem/cập nhật hồ sơ của mình; thay liên hệ qua xác minh; không đổi role, phòng, liên kết hợp đồng hoặc dữ liệu tiền.
-- [ ] **R02 · Hợp đồng:** điều khoản, tiền cọc và PDF; chưa có tài sản bàn giao.
-- [ ] **R03 · Trang chủ:** hóa đơn/công nợ, ticket và cập nhật; bỏ đồng hồ điện live và nút thanh toán QR.
-- [ ] **R04 · Danh sách hóa đơn:** các kỳ và số còn nợ.
-- [ ] **R05 · Chi tiết hóa đơn:** bảng kê, chỉ số/ảnh, PDF, lịch sử thanh toán được quản lý ghi nhận; không hiển thị quét QR hay thông báo tự động xác nhận chuyển khoản.
-- [ ] **R07 · Yêu cầu sửa chữa:** mô tả, mức độ, tối đa 5 ảnh và 1 video 30 giây; tiến độ, nghiệm thu 1–5 sao hoặc yêu cầu xử lý lại.
-- [ ] **R08 · Bảng tin:** danh sách/chi tiết và file theo quyền.
-
+- [x] **R01 · Tài khoản (`/resident/account`):** xem thông tin cư trú, cập nhật avatar/họ tên, đổi mật khẩu, đăng xuất. *(Chưa có luồng đổi Email/SĐT qua OTP.)*
+- [x] **R02 & R03 · Trang chủ & Hợp đồng (`/resident`):** thông tin căn hộ & người ở, hợp đồng thuê + in/lưu PDF (`RoomRentalContractPreview` `readOnly`), thẻ Công nợ hiện tại (`ResidentDebtCard`), thẻ Hóa đơn cần thanh toán (`ResidentInvoiceCard` — chỉ hiển thị khi có hóa đơn), biểu đồ điện/nước 6 kỳ (`ResidentUsageCard`).
+- [x] **R04 & R05 · Hóa đơn, Lịch sử thanh toán & VietQR ApiPay:** chi tiết dòng tính tiền, ảnh chụp công tơ điện/nước (`EvidencePreviewDialog`), tải PDF, hộp thoại **Thanh toán** hỗ trợ **Chuyển khoản VietQR (ApiPay)** (hiển thị mã QR, STK, nội dung CK có nút copy, link dự phòng, tự polling 4s cập nhật gạch nợ) song song với báo **Tiền mặt**; hộp thoại lịch sử thanh toán theo tháng kèm tải PDF.
+- [x] **R07 · Yêu cầu sửa chữa (`/resident/tickets`):** gửi báo hỏng kèm tối đa 5 ảnh + 1 video ≤ 15 MB, lọc trạng thái, xem nhật ký xử lý, nghiệm thu hoàn tất (1–5 sao) hoặc yêu cầu làm lại.
+- [x] **R08 · Bảng tin (`/resident/notices`):** dạng mobile feed gọn gàng, tìm kiếm, lọc `Tất cả / Chưa đọc / Quan trọng`, đọc tất cả, lưới ảnh phóng to & tệp PDF đính kèm.
+- [x] **Chat phòng cư dân (`RoomChatWidget`):** mở từ nút trên thanh tiêu đề kèm badge chưa đọc, dùng shadcn `Bubble`, chỉ hiển thị lịch sử từ ngày bắt đầu hợp đồng (`startsOn`).
 
 ### Để sau / bỏ
 
-- **R09:** tùy chọn nhận tin chưa thuộc FR Active, SQL hoặc API v2; không là màn phải triển khai hiện tại. Giữ thông báo/bảng tin/đã đọc.
+- **R09:** tùy chọn nhận tin chi tiết — chưa thuộc phạm vi.
+- **A09:** quản lý & bàn giao tài sản — để sau.
+- **B01/B03/B04/R06:** công tơ IoT, chốt tự động và năng lượng realtime — để sau.
+- **B11/B12:** kiểm soát ra vào sinh trắc học và nhật ký an ninh — để sau.
+- **Lịch/nhắc bảo trì của B13:** đã bỏ khỏi yêu cầu.
 
-- **A09:** bàn giao tài sản; phần asset của A03/R02: để sau.
-- **B01/B03/B04/R06:** quản trị công tơ IoT, freeze/snapshot tự động, cảnh báo và năng lượng realtime: để sau. Nhập số và dữ liệu chốt thủ công vẫn thuộc B02/B06/A10.
-- **B10:** ngoại lệ từ webhook/đối soát tự động: để sau; thu thừa từ nhập tay vẫn xử lý ở B09 theo quyền.
-- **B11/B12:** thiết bị/quyền ra vào và giám sát an ninh: để sau.
-- **VietQR trong B08/R05:** để sau.
-- **Lịch/nhắc bảo trì của B13:** bỏ; giữ sửa chữa ticket.
+## 7. Trạng thái, bảo mật và chất lượng giao diện
 
-### Quyết định đã thống nhất sau rà soát
-
-- Màu/trạng thái Matrix đã thống nhất theo [cross-layer contract](../.spec/design/08-cross-layer-contract.md): đang ở xanh lá, các trạng thái có nhãn chữ; áp dụng cùng quy tắc nhãn và màu ở các màn hình.
-- FR.08.1.1 thống nhất Should Have; vẫn giữ màn xuất cư trú admin-only trong phạm vi.
-- API v2 đích đã bổ sung DTO/route cần thiết; tài liệu UI không xác nhận controller/runtime đã triển khai.
-
-## 7. Trạng thái, bảo mật và nghiệm thu giao diện
-
-- [ ] Có loading, empty, validation/error/retry; không trình bày dữ liệu cũ/demo như dữ liệu mới.
-- [ ] Xử lý 401/403/404; không để cư dân thấy dữ liệu của phòng/hợp đồng khác.
-- [ ] Xử lý conflict 409/412 và giữ input; rà soát dữ liệu mới trước khi ghi nhận tiền/hợp đồng.
-- [ ] Async có queued/in-progress/success/failed và cách tải lại; không phụ thuộc IoT/WebSocket để xuất PDF hay ghi nhận tiền.
-- [ ] File có MIME/size policy, kiểm tra quyền, URL có hạn; che dữ liệu CCCD/chứng từ khi không cần xem đầy đủ.
-- [ ] Xác nhận thao tác tài chính/hợp đồng hiển thị số tiền, trạng thái và hậu quả cụ thể.
-- [ ] Backend quyết định quyền; ẩn menu/nút không thay thế authorization.
-- [ ] WCAG 2.2 AA, keyboard/focus, nhãn form, semantic status có chữ và reduced motion.
-- [ ] Admin kiểm tra desktop/zoom; Resident kiểm tra mobile nhỏ và desktop.
-- [ ] Chỉ đánh dấu hoàn thành UI sau review thực tế; cập nhật tài liệu không tương đương nghiệm thu runtime.
-
-- [ ] Kiểm tra manager bị chặn báo cáo doanh thu/tháng qua API/export/file; không nhúng số liệu cấm trong response rồi chỉ ẩn UI.
-- [ ] Kiểm tra manager không sửa/xóa/chuyển trạng thái hợp đồng đã tạo, không tạo hoặc nâng quyền lên admin/manager bằng endpoint khác.
+- [x] Có loading (`Skeleton`/`Spinner`), empty, validation/error kèm nút Thử lại; không còn dữ liệu mẫu/demo trên các trang vận hành.
+- [x] Xử lý `401` (tự động refresh token đa tab), `403`, `404`; cô lập dữ liệu cư dân theo hợp đồng/phòng.
+- [x] Xử lý conflict `409`/`412` (`ETag`/`If-Match`) trên thanh toán, biểu giá, thông báo, sự cố.
+- [x] Realtime SSE cho thông báo quản trị và chat phòng có polling fallback 30s; các luồng lập hóa đơn/PDF/thu tiền vẫn chạy độc lập không phụ thuộc WebSocket.
+- [x] Tệp tải lên R2/local có kiểm tra MIME/magic-bytes/size/SHA-256 và Presigned URL có hạn sau kiểm tra quyền.
+- [x] Backend quyết định quyền; ẩn menu/nút đồng bộ với guard API.
+- [x] Kiểm tra manager bị chặn báo cáo doanh thu/tháng, sổ quỹ, webhook ngân hàng và sửa/kích hoạt/quyết toán hợp đồng.
+- [ ] Kiểm thử WCAG 2.2 AA và E2E trình duyệt tự động đầy đủ cả 3 role.
 
 ## 8. Hợp đồng dữ liệu hiện hành
 
-Thiết kế theo [API v2](../.spec/api/openapi.yaml), [ERD](../.spec/design/06-database-erd.md) và ROLES.md. Không nhận tenant/facility từ client. Chỉ số nhập tay không yêu cầu meter ID; người xử lý ticket là user ID admin/manager, không membership/technician ID. Invoice tách nghĩa vụ kỳ mới và phần hiển thị nợ cũ; không hiển thị KPI doanh thu cho manager. Tạo hợp đồng là một form/lệnh bundle; manager không có nút sửa/xóa/kích hoạt sau lưu.
-
-## 9. Đồng bộ các luồng chi tiết
-
-Theo [cross-layer contract](../.spec/design/08-cross-layer-contract.md): Matrix dùng displayStatus và ẩn phòng inactive; self-account/password áp dụng cả ba role; contact change tách initial verification; R05 dùng meterEvidence và không xem draft invoice; ticket completion/rating là nghiệm thu của resident, operator cập nhật tiến độ. Upload completion dùng checksum/byteSize, không dùng form nhập lý do.
+Frontend làm việc với API `/api/v1` của `apps/api/src/portal` + `apps/api/src/modules/*`, truyền `X-Tenant-Id` (đã chọn từ session membership), gửi `If-Match` cho thao tác cập nhật và gọi `uploadFileApi` (deferred upload) khi người dùng xác nhận lưu. Xem thêm [HANDOFF.md](HANDOFF.md) và [cross-layer contract](../.spec/design/08-cross-layer-contract.md).

@@ -176,13 +176,13 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
       },
       {
         id: 'compliance',
-        label: 'Xuất cư trú & audit',
+        label: 'Đăng ký tạm trú',
         path: '/admin/compliance',
         screenCode: 'A12',
         icon: FileSpreadsheet,
         roles: ['admin'],
         summary:
-          'Xuất dữ liệu khai báo tạm trú theo biểu mẫu và tra cứu nhật ký audit các thao tác nhạy cảm.',
+          'Theo dõi trạng thái đăng ký tạm trú/lưu trú từng cư dân, xuất danh sách Excel theo mẫu ASM/Cổng DVC và in tờ khai CT01.',
       },
       {
         id: 'accounts',

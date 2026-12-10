@@ -1,10 +1,16 @@
 import * as React from 'react';
-import { Bell, CalendarDays, CheckCircle2, Ellipsis, FileText, Plus, Printer, RefreshCw, Search, Settings2, Trash2, UserPlus, X } from 'lucide-react';
+import { Bell, CalendarDays, CheckCircle2, Ellipsis, FileText, Plus, Printer, RefreshCw, Search, Settings2, Trash2, UserPlus } from 'lucide-react';
 import { useOutletContext } from 'react-router-dom';
-import { Dialog, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Field, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { NativeSelect } from '@/components/ui/native-select';
+import { Spinner } from '@/components/ui/spinner';
+import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/toast';
 import { StatusIndicator, type StatusTone } from '@/features/admin/components/status-indicator';
 import { fetchWithSessionRefresh, resolveAdminTenantId } from '@/features/admin/lib/tenant-context';
@@ -462,42 +468,41 @@ export function ContractsPage() {
   return (
     <div className="mx-auto max-w-7xl space-y-5">
       {error && !createOpen && !servicesDialogOpen && (
-        <p
-          role="alert"
-          className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
-        >
-          {error}
-        </p>
+        <Alert variant="destructive">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
       )}
 
       <section className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="min-w-0 rounded-lg border border-border bg-card">
           <div className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row">
-            <label className="relative min-w-0 flex-1">
-              <Search className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <span className="sr-only">Tìm hợp đồng</span>
-              <input
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <label className="sr-only" htmlFor="contracts-search">Tìm hợp đồng</label>
+              <Input
+                id="contracts-search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Tìm mã hợp đồng, phòng hoặc cư dân"
-                className="h-9 w-full rounded-md border border-border bg-background pr-3 pl-9 text-sm outline-none focus:border-primary"
+                className="bg-background pl-9"
               />
-            </label>
-            <select
-              value={filter}
-              onChange={(event) => setFilter(event.target.value as ContractFilter)}
-              aria-label="Lọc trạng thái hợp đồng"
-              className="h-9 rounded-md border border-border bg-background px-3 text-sm"
-            >
-              <option value="all">Tất cả trạng thái</option>
-              <option value="active">Đang hiệu lực</option>
-              <option value="expiring_30">Sắp hết hạn ≤ 30 ngày</option>
-              <option value="expiring_15">Sắp hết hạn ≤ 15 ngày</option>
-              <option value="pending_activation">Chờ duyệt kích hoạt</option>
-              <option value="upcoming">Sắp bắt đầu</option>
-              <option value="expired">Đã hết hạn</option>
-              <option value="terminated">Đã kết thúc</option>
-            </select>
+            </div>
+            <div className="sm:w-56">
+              <NativeSelect
+                value={filter}
+                onChange={(event) => setFilter(event.target.value as ContractFilter)}
+                aria-label="Lọc trạng thái hợp đồng"
+              >
+                <option value="all">Tất cả trạng thái</option>
+                <option value="active">Đang hiệu lực</option>
+                <option value="expiring_30">Sắp hết hạn ≤ 30 ngày</option>
+                <option value="expiring_15">Sắp hết hạn ≤ 15 ngày</option>
+                <option value="pending_activation">Chờ duyệt kích hoạt</option>
+                <option value="upcoming">Sắp bắt đầu</option>
+                <option value="expired">Đã hết hạn</option>
+                <option value="terminated">Đã kết thúc</option>
+              </NativeSelect>
+            </div>
             <DropdownMenuTrigger>
               <Button type="button" variant="outline" size="icon" aria-label="Thao tác hợp đồng" title="Thao tác hợp đồng" className="self-end sm:self-auto">
                 <Ellipsis className="h-4 w-4" />
@@ -655,23 +660,26 @@ export function ContractsPage() {
                           role === 'admin' &&
                           selected.status !== 'terminated' && (
                             <>
-                              <button
+                              <Button
                                 type="button"
-                                disabled={saving}
+                                variant="outline"
+                                size="xs"
+                                isDisabled={saving}
                                 onClick={() => void setPrimaryPayer(selected, p.id)}
-                                className="rounded border border-border px-1.5 py-0.5 text-[11px] text-primary hover:bg-accent"
                               >
                                 Đặt đại diện
-                              </button>
-                              <button
+                              </Button>
+                              <Button
                                 type="button"
+                                variant="ghost"
+                                size="icon-xs"
                                 aria-label={`Gỡ ${p.displayName}`}
-                                disabled={saving}
+                                isDisabled={saving}
                                 onClick={() => void removeParticipant(selected, p.id)}
-                                className="rounded p-1 text-destructive hover:bg-destructive/10"
+                                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                               >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
+                                <Trash2 />
+                              </Button>
                             </>
                           )
                         )}
@@ -682,34 +690,36 @@ export function ContractsPage() {
                 {role === 'admin' &&
                   selected.status !== 'terminated' &&
                   (selected.participants?.length ?? 1) < selected.capacity && (
-                    <div className="mt-2.5 flex gap-1.5">
-                      <select
-                        aria-label="Chọn cư dân ở cùng"
-                        value={addingParticipantId}
-                        onChange={(e) => setAddingParticipantId(e.target.value)}
-                        className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs"
-                      >
-                        <option value="">Thêm thành viên ở cùng...</option>
-                        {options.residents
-                          .filter(
-                            (r) =>
-                              !(selected.participants ?? []).some((p) => p.residentId === r.id),
-                          )
-                          .map((r) => (
-                            <option key={r.id} value={r.id}>
-                              {r.displayName} ({r.email})
-                            </option>
-                          ))}
-                      </select>
-                      <button
+                    <div className="mt-2.5 flex items-center gap-1.5">
+                      <div className="min-w-0 flex-1">
+                        <NativeSelect
+                          aria-label="Chọn cư dân ở cùng"
+                          value={addingParticipantId}
+                          onChange={(e) => setAddingParticipantId(e.target.value)}
+                          className="h-8 text-xs"
+                        >
+                          <option value="">Thêm thành viên ở cùng...</option>
+                          {options.residents
+                            .filter(
+                              (r) =>
+                                !(selected.participants ?? []).some((p) => p.residentId === r.id),
+                            )
+                            .map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {r.displayName} ({r.email})
+                              </option>
+                            ))}
+                        </NativeSelect>
+                      </div>
+                      <Button
                         type="button"
-                        disabled={saving || !addingParticipantId}
+                        size="sm"
+                        isDisabled={saving || !addingParticipantId}
                         onClick={() => void addParticipant(selected)}
-                        className="inline-flex h-8 items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
                       >
-                        <UserPlus className="h-3.5 w-3.5" />
+                        <UserPlus data-icon="inline-start" />
                         Thêm
-                      </button>
+                      </Button>
                     </div>
                   )}
               </div>
@@ -720,14 +730,16 @@ export function ContractsPage() {
                     Dịch vụ đăng ký ({selected.services?.length ?? 0})
                   </span>
                   {role === 'admin' && selected.status !== 'terminated' && (
-                    <button
+                    <Button
                       type="button"
+                      variant="link"
+                      size="xs"
                       onClick={() => openEditServices(selected)}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                      className="h-auto p-0"
                     >
-                      <Settings2 className="h-3.5 w-3.5" />
+                      <Settings2 data-icon="inline-start" />
                       Cấu hình
-                    </button>
+                    </Button>
                   )}
                 </div>
                 {!selected.services || selected.services.length === 0 ? (
@@ -749,35 +761,49 @@ export function ContractsPage() {
               </div>
 
               <div className="flex flex-wrap gap-2 border-t border-border p-4">
-                <button
+                <Button
                   type="button"
+                  variant="outline"
                   onClick={() => setPreviewOpen(true)}
-                  className="inline-flex h-9 flex-1 items-center justify-center gap-2 rounded-md border border-border px-3 text-sm hover:bg-accent"
+                  className="flex-1"
                 >
-                  <Printer className="h-4 w-4" />
+                  <Printer data-icon="inline-start" />
                   Xem / in hợp đồng
-                </button>
+                </Button>
                 {role === 'admin' && selected.status === 'pending_activation' && (
-                  <button
+                  <Button
                     type="button"
-                    disabled={saving}
+                    isDisabled={saving}
                     onClick={() => void activateContract(selected)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground disabled:opacity-50"
                   >
-                    <CheckCircle2 className="h-4 w-4" />
+                    <CheckCircle2 data-icon="inline-start" />
                     Duyệt kích hoạt
-                  </button>
+                  </Button>
                 )}
-                {role === 'admin' && selected.status === 'active' && (<button type="button" disabled={saving} onClick={()=>{setRenewDate('');setError('');setRenewOpen(true)}} className="h-9 rounded-md border border-border px-3 text-sm">Gia hạn</button>)}
-                {role === 'admin' && selected.status === 'active' && selected.startsOn <= today() && (
-                  <button
+                {role === 'admin' && selected.status === 'active' && (
+                  <Button
                     type="button"
-                    disabled={saving}
+                    variant="outline"
+                    isDisabled={saving}
+                    onClick={() => {
+                      setRenewDate('');
+                      setError('');
+                      setRenewOpen(true);
+                    }}
+                  >
+                    Gia hạn
+                  </Button>
+                )}
+                {role === 'admin' && selected.status === 'active' && selected.startsOn <= today() && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    isDisabled={saving}
                     onClick={() => void terminateContract(selected)}
-                    className="h-9 rounded-md border border-destructive/30 px-3 text-sm text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                    className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
                   >
                     Quyết toán trả phòng
-                  </button>
+                  </Button>
                 )}
               </div>
               {role === 'manager' && (
@@ -798,237 +824,191 @@ export function ContractsPage() {
         </aside>
       </section>
 
-      {createOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/40 p-4"
-          role="presentation"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setCreateOpen(false);
-          }}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="create-contract-title"
-            className="my-auto w-full max-w-2xl rounded-lg border border-border bg-card p-5 shadow-xl"
-          >
-            <div className="mb-4 flex items-start justify-between">
-              <div>
-                <h2 id="create-contract-title" className="text-lg font-semibold text-foreground">
-                  Tạo hợp đồng thuê
-                </h2>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Chọn phòng, cư dân, thời hạn và các dịch vụ đăng ký sử dụng theo hợp đồng.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCreateOpen(false)}
-                aria-label="Đóng"
-                className="p-1 text-muted-foreground"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={createContract} className="grid gap-4 sm:grid-cols-2">
-              <label className="text-sm text-foreground sm:col-span-2">
-                Phòng
-                <select
-                  required
-                  value={roomId}
-                  onChange={(event) => setRoomId(event.target.value)}
-                  className="mt-1 h-9 w-full rounded-md border border-border bg-background px-3"
+      <Dialog open={createOpen} onOpenChange={setCreateOpen} className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Tạo hợp đồng thuê</DialogTitle>
+          <DialogDescription>
+            Chọn phòng, cư dân, thời hạn và các dịch vụ đăng ký sử dụng theo hợp đồng.
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={createContract} className="grid gap-4 sm:grid-cols-2">
+          <Field className="sm:col-span-2">
+            <FieldLabel htmlFor="create-contract-room">Phòng</FieldLabel>
+            <NativeSelect
+              id="create-contract-room"
+              required
+              value={roomId}
+              onChange={(event) => setRoomId(event.target.value)}
+            >
+              <option value="">Chọn phòng</option>
+              {options.rooms.map((room) => (
+                <option
+                  key={room.id}
+                  value={room.id}
+                  disabled={room.operationalStatus !== 'available'}
                 >
-                  <option value="">Chọn phòng</option>
-                  {options.rooms.map((room) => (
-                    <option
-                      key={room.id}
-                      value={room.id}
-                      disabled={room.operationalStatus !== 'available'}
+                  {room.code} · Tầng {room.floor} · Hiện ở {room.occupants}/{room.capacity}{' '}
+                  người{room.operationalStatus !== 'available' ? ' · Bảo trì' : ''}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+          <Field className="sm:col-span-2">
+            <FieldLabel htmlFor="create-contract-resident">Cư dân</FieldLabel>
+            <NativeSelect
+              id="create-contract-resident"
+              required
+              value={residentId}
+              onChange={(event) => setResidentId(event.target.value)}
+            >
+              <option value="">Chọn cư dân</option>
+              {options.residents.map((resident) => (
+                <option key={resident.id} value={resident.id}>
+                  {resident.displayName} · {resident.email}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="create-contract-starts">Ngày bắt đầu</FieldLabel>
+            <Input
+              id="create-contract-starts"
+              required
+              type="date"
+              value={startsOn}
+              onChange={(event) => setStartsOn(event.target.value)}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="create-contract-ends">Ngày hết hạn</FieldLabel>
+            <Input
+              id="create-contract-ends"
+              required
+              type="date"
+              min={startsOn}
+              value={endsOn}
+              onChange={(event) => setEndsOn(event.target.value)}
+            />
+          </Field>
+
+          {createRoom && (
+            <div className="rounded-md border border-border bg-muted/40 p-3 text-sm sm:col-span-2">
+              <p className="font-medium text-foreground">
+                Điều khoản theo phòng {createRoom.code}
+              </p>
+              <p className="mt-1 text-muted-foreground tabular-nums">
+                Tiền thuê: {moneyLabel(createRoom.rentAmountVnd)}/tháng · Tiền cọc:{' '}
+                {moneyLabel(createRoom.requiredDepositVnd)} · Sức chứa: {createRoom.capacity}{' '}
+                người
+              </p>
+            </div>
+          )}
+
+          {availableServices.length > 0 && (
+            <div className="space-y-2 sm:col-span-2">
+              <div className="text-sm font-medium text-foreground">
+                Dịch vụ đăng ký theo hợp đồng (FR.09.3.1)
+              </div>
+              <div className="divide-y divide-border rounded-md border border-border">
+                {availableServices.map((svc) => {
+                  const checked = svc.id in serviceQtyMap;
+                  const qty = serviceQtyMap[svc.id] ?? 1;
+                  return (
+                    <div
+                      key={svc.id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
                     >
-                      {room.code} · Tầng {room.floor} · Hiện ở {room.occupants}/{room.capacity}{' '}
-                      người{room.operationalStatus !== 'available' ? ' · Bảo trì' : ''}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="text-sm text-foreground sm:col-span-2">
-                Cư dân
-                <select
-                  required
-                  value={residentId}
-                  onChange={(event) => setResidentId(event.target.value)}
-                  className="mt-1 h-9 w-full rounded-md border border-border bg-background px-3"
-                >
-                  <option value="">Chọn cư dân</option>
-                  {options.residents.map((resident) => (
-                    <option key={resident.id} value={resident.id}>
-                      {resident.displayName} · {resident.email}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="text-sm text-foreground">
-                Ngày bắt đầu
-                <input
-                  required
-                  type="date"
-                  value={startsOn}
-                  onChange={(event) => setStartsOn(event.target.value)}
-                  className="mt-1 h-9 w-full rounded-md border border-border bg-background px-3"
-                />
-              </label>
-              <label className="text-sm text-foreground">
-                Ngày hết hạn
-                <input
-                  required
-                  type="date"
-                  min={startsOn}
-                  value={endsOn}
-                  onChange={(event) => setEndsOn(event.target.value)}
-                  className="mt-1 h-9 w-full rounded-md border border-border bg-background px-3"
-                />
-              </label>
-
-              {createRoom && (
-                <div className="rounded-md border border-border bg-muted/40 p-3 text-sm sm:col-span-2">
-                  <p className="font-medium text-foreground">
-                    Điều khoản theo phòng {createRoom.code}
-                  </p>
-                  <p className="mt-1 text-muted-foreground tabular-nums">
-                    Tiền thuê: {moneyLabel(createRoom.rentAmountVnd)}/tháng · Tiền cọc:{' '}
-                    {moneyLabel(createRoom.requiredDepositVnd)} · Sức chứa: {createRoom.capacity}{' '}
-                    người
-                  </p>
-                </div>
-              )}
-
-              {availableServices.length > 0 && (
-                <div className="space-y-2 sm:col-span-2">
-                  <div className="text-sm font-medium text-foreground">
-                    Dịch vụ đăng ký theo hợp đồng (FR.09.3.1)
-                  </div>
-                  <div className="divide-y divide-border rounded-md border border-border">
-                    {availableServices.map((svc) => {
-                      const checked = svc.id in serviceQtyMap;
-                      const qty = serviceQtyMap[svc.id] ?? 1;
-                      return (
-                        <div
-                          key={svc.id}
-                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
-                        >
-                          <label className="flex items-center gap-2.5">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={(e) => toggleServiceSelection(svc.id, e.target.checked)}
-                              className="size-4 accent-[var(--primary)]"
-                            />
-                            <div>
-                              <span className="font-medium text-foreground">{svc.name}</span>
-                              <span className="ml-2 text-xs text-muted-foreground tabular-nums">
-                                {moneyLabel(svc.currentRateVnd)} / {basisLabel(svc.billingBasis)}
-                              </span>
-                            </div>
-                          </label>
-                          {checked && (
-                            <div className="flex items-center gap-1.5 text-xs">
-                              <span className="text-muted-foreground">SL:</span>
-                              <input
-                                type="number"
-                                min={1}
-                                max={100}
-                                value={qty}
-                                onChange={(e) => updateServiceQuantity(svc.id, e.target.value)}
-                                aria-label={`Số lượng ${svc.name}`}
-                                className="h-7 w-16 rounded border border-border bg-background px-2 text-right tabular-nums"
-                              />
-                              <span className="text-muted-foreground">
-                                {basisLabel(svc.billingBasis)}
-                              </span>
-                            </div>
-                          )}
+                      <label className="flex items-center gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => toggleServiceSelection(svc.id, e.target.checked)}
+                          className="size-4 accent-[var(--primary)]"
+                        />
+                        <div>
+                          <span className="font-medium text-foreground">{svc.name}</span>
+                          <span className="ml-2 text-xs text-muted-foreground tabular-nums">
+                            {moneyLabel(svc.currentRateVnd)} / {basisLabel(svc.billingBasis)}
+                          </span>
                         </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {!options.residents.length && (
-                <p className="text-sm text-[var(--status-attention)] sm:col-span-2">
-                  Chưa có cư dân đang hoạt động. Hãy tạo hồ sơ cư dân trước.
-                </p>
-              )}
-              {!options.rooms.some((room) => room.operationalStatus === 'available') && (
-                <p className="text-sm text-[var(--status-attention)] sm:col-span-2">
-                  Hiện không có phòng sẵn sàng cho thuê.
-                </p>
-              )}
-              {error && (
-                <p role="alert" className="text-sm text-destructive sm:col-span-2">
-                  {error}
-                </p>
-              )}
-              <div className="flex justify-end gap-2 sm:col-span-2">
-                <button
-                  type="button"
-                  onClick={() => setCreateOpen(false)}
-                  className="h-9 rounded-md border border-border px-4 text-sm"
-                >
-                  Hủy
-                </button>
-                <button
-                  disabled={
-                    saving ||
-                    !options.residents.length ||
-                    !options.rooms.some((room) => room.operationalStatus === 'available')
-                  }
-                  className="h-9 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-60"
-                >
-                  {saving ? 'Đang lưu…' : 'Tạo hợp đồng'}
-                </button>
+                      </label>
+                      {checked && (
+                        <div className="flex items-center gap-1.5 text-xs">
+                          <span className="text-muted-foreground">SL:</span>
+                          <Input
+                            type="number"
+                            min={1}
+                            max={100}
+                            value={qty}
+                            onChange={(e) => updateServiceQuantity(svc.id, e.target.value)}
+                            aria-label={`Số lượng ${svc.name}`}
+                            className="h-7 w-16 px-2 text-right tabular-nums"
+                          />
+                          <span className="text-muted-foreground">
+                            {basisLabel(svc.billingBasis)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-            </form>
-          </section>
-        </div>
-      )}
-
-      {servicesDialogOpen && selected && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/40 p-4"
-          role="presentation"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setServicesDialogOpen(false);
-          }}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-contract-services-title"
-            className="my-auto w-full max-w-lg rounded-lg border border-border bg-card p-5 shadow-xl"
-          >
-            <div className="mb-4 flex items-start justify-between">
-              <div>
-                <h2
-                  id="edit-contract-services-title"
-                  className="text-base font-semibold text-foreground"
-                >
-                  Dịch vụ đăng ký · {selected.contractNumber}
-                </h2>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Chỉ các dịch vụ được chọn và số lượng dưới đây mới tính vào hóa đơn kỳ tiếp theo.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setServicesDialogOpen(false)}
-                aria-label="Đóng"
-                className="p-1 text-muted-foreground"
-              >
-                <X className="h-4 w-4" />
-              </button>
             </div>
+          )}
+
+          {!options.residents.length && (
+            <p className="text-sm text-[var(--status-attention)] sm:col-span-2">
+              Chưa có cư dân đang hoạt động. Hãy tạo hồ sơ cư dân trước.
+            </p>
+          )}
+          {!options.rooms.some((room) => room.operationalStatus === 'available') && (
+            <p className="text-sm text-[var(--status-attention)] sm:col-span-2">
+              Hiện không có phòng sẵn sàng cho thuê.
+            </p>
+          )}
+          {error && (
+            <Alert variant="destructive" className="sm:col-span-2">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+          <DialogFooter className="sm:col-span-2">
+            <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+              Hủy
+            </Button>
+            <Button
+              type="submit"
+              isDisabled={
+                saving ||
+                !options.residents.length ||
+                !options.rooms.some((room) => room.operationalStatus === 'available')
+              }
+            >
+              {saving ? (
+                <>
+                  <Spinner data-icon="inline-start" />
+                  Đang lưu…
+                </>
+              ) : (
+                'Tạo hợp đồng'
+              )}
+            </Button>
+          </DialogFooter>
+        </form>
+      </Dialog>
+
+      <Dialog
+        open={servicesDialogOpen && Boolean(selected)}
+        onOpenChange={setServicesDialogOpen}
+        className="max-w-lg"
+      >
+        {selected && (
+          <>
+            <DialogHeader>
+              <DialogTitle>Dịch vụ đăng ký · {selected.contractNumber}</DialogTitle>
+              <DialogDescription>
+                Chỉ các dịch vụ được chọn và số lượng dưới đây mới tính vào hóa đơn kỳ tiếp theo.
+              </DialogDescription>
+            </DialogHeader>
             <form onSubmit={saveContractServices} className="space-y-4">
               {availableServices.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
@@ -1061,14 +1041,14 @@ export function ContractsPage() {
                         {checked && (
                           <div className="flex items-center gap-1.5 text-xs">
                             <span className="text-muted-foreground">SL:</span>
-                            <input
+                            <Input
                               type="number"
                               min={1}
                               max={100}
                               value={qty}
                               onChange={(e) => updateServiceQuantity(svc.id, e.target.value)}
                               aria-label={`Số lượng ${svc.name}`}
-                              className="h-7 w-16 rounded border border-border bg-background px-2 text-right tabular-nums"
+                              className="h-7 w-16 px-2 text-right tabular-nums"
                             />
                             <span className="text-muted-foreground">
                               {basisLabel(svc.billingBasis)}
@@ -1082,67 +1062,219 @@ export function ContractsPage() {
               )}
 
               {error && (
-                <p role="alert" className="text-sm text-destructive">
-                  {error}
-                </p>
+                <Alert variant="destructive">
+                  <AlertDescription>{error}</AlertDescription>
+                </Alert>
               )}
 
-              <div className="flex justify-end gap-2">
-                <button
+              <DialogFooter>
+                <Button
                   type="button"
+                  variant="outline"
                   onClick={() => setServicesDialogOpen(false)}
-                  className="h-9 rounded-md border border-border px-4 text-sm"
                 >
                   Đóng
-                </button>
-                <button
-                  disabled={saving}
-                  className="h-9 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-60"
-                >
-                  {saving ? 'Đang lưu…' : 'Lưu dịch vụ'}
-                </button>
-              </div>
+                </Button>
+                <Button type="submit" isDisabled={saving}>
+                  {saving ? (
+                    <>
+                      <Spinner data-icon="inline-start" />
+                      Đang lưu…
+                    </>
+                  ) : (
+                    'Lưu dịch vụ'
+                  )}
+                </Button>
+              </DialogFooter>
             </form>
-          </section>
-        </div>
-      )}
-
+          </>
+        )}
+      </Dialog>
 
       <Dialog open={renewOpen} onOpenChange={setRenewOpen}>
-        <DialogHeader><DialogTitle>Gia hạn hợp đồng</DialogTitle><DialogDescription>Hạn hiện tại: {selected ? dateLabel(selected.endsOn) : '—'}</DialogDescription></DialogHeader>
-        <form className="grid gap-3" onSubmit={submitRenew}>
-          <label className="text-sm">Ngày hết hạn mới<input required type="date" value={renewDate} onChange={e=>setRenewDate(e.target.value)} className="mt-1 h-10 w-full rounded border border-border px-3"/></label>
-          {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
-          <button type="submit" disabled={saving} className="h-10 rounded bg-primary text-primary-foreground">Xác nhận gia hạn</button>
+        <DialogHeader>
+          <DialogTitle>Gia hạn hợp đồng</DialogTitle>
+          <DialogDescription>Hạn hiện tại: {selected ? dateLabel(selected.endsOn) : '—'}</DialogDescription>
+        </DialogHeader>
+        <form className="grid gap-4" onSubmit={submitRenew}>
+          <Field>
+            <FieldLabel htmlFor="renew-date-input">Ngày hết hạn mới</FieldLabel>
+            <Input
+              id="renew-date-input"
+              required
+              type="date"
+              value={renewDate}
+              onChange={(e) => setRenewDate(e.target.value)}
+            />
+          </Field>
+          {error && (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setRenewOpen(false)}>
+              Hủy
+            </Button>
+            <Button type="submit" isDisabled={saving}>
+              {saving ? (
+                <>
+                  <Spinner data-icon="inline-start" />
+                  Đang lưu…
+                </>
+              ) : (
+                'Xác nhận gia hạn'
+              )}
+            </Button>
+          </DialogFooter>
         </form>
       </Dialog>
       <Dialog open={settlementOpen} onOpenChange={setSettlementOpen}>
-        <DialogHeader><DialogTitle>Quyết toán trả phòng</DialogTitle><DialogDescription>{settlementPreview?.eligible?'Hóa đơn tháng này đã được thanh toán đầy đủ.':'Kiểm tra hóa đơn, công nợ và tiền cọc trước khi trả phòng.'}</DialogDescription></DialogHeader>
-        <form className="grid gap-3" onSubmit={submitSettlement}>
-          {settlementLoading ? <div role="status" className="rounded border border-border p-4 text-sm text-muted-foreground">Đang kiểm tra hóa đơn và tiền cọc…</div> : settlementPreview?.eligible ? <>
-            <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800"><span>Kỳ thanh toán {settlementPreview.month}</span><Badge variant="outline" className="border-emerald-300 text-emerald-700">Đã thanh toán</Badge></div>
-            <dl className="divide-y divide-border rounded-lg border border-border px-4 text-sm">
-              <div className="flex justify-between gap-3 py-3"><dt>Tiền phòng đã đóng</dt><dd className="font-medium">{moneyLabel(settlementPreview.rentVnd)}</dd></div>
-              <div className="flex justify-between gap-3 py-3"><dt>Tiền điện đã đóng</dt><dd className="font-medium">{moneyLabel(settlementPreview.electricityVnd)}</dd></div>
-              <div className="flex justify-between gap-3 py-3"><dt>Tiền nước đã đóng</dt><dd className="font-medium">{moneyLabel(settlementPreview.waterVnd)}</dd></div>
-              {settlementPreview.otherVnd!==0&&<div className="flex justify-between gap-3 py-3"><dt>Khoản khác</dt><dd>{moneyLabel(settlementPreview.otherVnd)}</dd></div>}
-              <div className="flex justify-between gap-3 py-3 font-semibold"><dt>Tổng đã thanh toán</dt><dd>{moneyLabel(settlementPreview.totalPaidVnd)}</dd></div>
-              <div className="flex justify-between gap-3 py-3"><dt>Còn phải thu</dt><dd className="font-semibold text-emerald-700">{moneyLabel(0)}</dd></div>
-            </dl>
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-emerald-800"><p className="text-sm font-medium">Tiền cọc hoàn trả cho cư dân</p><strong className="mt-1 block text-2xl">{moneyLabel(settlementPreview.refundVnd)}</strong><p className="mt-2 text-xs">{settlementPreview.depositConfirmed?'Theo tiền cọc thực nhận đã ghi trong hợp đồng.':'Theo mức cọc hợp đồng (chưa có xác nhận thực nhận). Chỉ xác nhận nếu đã thực nhận đúng số cọc này.'}</p></div>
-            <p className="text-sm text-muted-foreground">Chỉ bấm xác nhận sau khi đã hoàn cọc thực tế (nếu có). Hợp đồng sẽ kết thúc và khoản hoàn cọc được ghi vào sổ thu chi.</p>
-            <button type="submit" disabled={saving} className="h-10 rounded bg-primary text-primary-foreground disabled:opacity-50">{saving?'Đang xác nhận…':'Xác nhận trả phòng'}</button>
-          </> : settlementPreview ? <>
-            <p className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">{settlementPreview.reason} Vui lòng xử lý theo luồng quyết toán đầy đủ bên dưới.</p>
-            <label className="text-sm">Tiền cọc thực nhận (đ)<input required type="number" min="0" step="1" value={paidDeposit} readOnly={selected?.depositPaidVnd!=null} onChange={e=>setPaidDeposit(e.target.value)} className="mt-1 h-10 w-full rounded border border-border px-3"/></label>
-            <label className="text-sm">Phí cuối kỳ chưa lập hóa đơn (đ)<input required type="number" min="0" step="1" value={finalCharges} onChange={e=>setFinalCharges(e.target.value)} className="mt-1 h-10 w-full rounded border border-border px-3"/></label>
-            <div className="grid grid-cols-2 gap-3 rounded border border-border p-3 text-sm"><div>Hoàn cọc<strong className="block">{moneyLabel(Math.max(0,Number(paidDeposit)-Number(finalCharges)))}</strong></div><div>Thu thêm<strong className="block">{moneyLabel(Math.max(0,Number(finalCharges)-Number(paidDeposit)))}</strong></div></div>
-            <label className="text-sm">Mã chứng từ<input required maxLength={64} value={settlementEvidence} onChange={e=>setSettlementEvidence(e.target.value)} className="mt-1 h-10 w-full rounded border border-border px-3"/></label>
-            <label className="text-sm">Chi tiết phí và xử lý cọc<textarea required minLength={5} maxLength={500} value={settlementNote} onChange={e=>setSettlementNote(e.target.value)} className="mt-1 w-full rounded border border-border p-3"/></label>
-            <label className="flex items-start gap-2 text-sm"><input type="checkbox" required checked={settlementConfirmed} onChange={e=>setSettlementConfirmed(e.target.checked)}/>Tôi xác nhận đã thực thu/hoàn số tiền hiển thị và kết thúc hợp đồng.</label>
-            <button type="submit" disabled={saving||!settlementConfirmed} className="h-10 rounded bg-primary text-primary-foreground disabled:opacity-50">Xác nhận quyết toán</button>
-          </> : null}
-          {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
+        <DialogHeader>
+          <DialogTitle>Quyết toán trả phòng</DialogTitle>
+          <DialogDescription>
+            {settlementPreview?.eligible
+              ? 'Hóa đơn tháng này đã được thanh toán đầy đủ.'
+              : 'Kiểm tra hóa đơn, công nợ và tiền cọc trước khi trả phòng.'}
+          </DialogDescription>
+        </DialogHeader>
+        <form className="grid gap-4" onSubmit={submitSettlement}>
+          {settlementLoading ? (
+            <div role="status" className="flex items-center gap-2 rounded-md border border-border p-4 text-sm text-muted-foreground">
+              <Spinner />
+              Đang kiểm tra hóa đơn và tiền cọc…
+            </div>
+          ) : settlementPreview?.eligible ? (
+            <>
+              <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">
+                <span>Kỳ thanh toán {settlementPreview.month}</span>
+                <Badge variant="outline" className="border-emerald-300 text-emerald-700">
+                  Đã thanh toán
+                </Badge>
+              </div>
+              <dl className="divide-y divide-border rounded-lg border border-border px-4 text-sm">
+                <div className="flex justify-between gap-3 py-3"><dt>Tiền phòng đã đóng</dt><dd className="font-medium tabular-nums">{moneyLabel(settlementPreview.rentVnd)}</dd></div>
+                <div className="flex justify-between gap-3 py-3"><dt>Tiền điện đã đóng</dt><dd className="font-medium tabular-nums">{moneyLabel(settlementPreview.electricityVnd)}</dd></div>
+                <div className="flex justify-between gap-3 py-3"><dt>Tiền nước đã đóng</dt><dd className="font-medium tabular-nums">{moneyLabel(settlementPreview.waterVnd)}</dd></div>
+                {settlementPreview.otherVnd !== 0 && <div className="flex justify-between gap-3 py-3"><dt>Khoản khác</dt><dd className="tabular-nums">{moneyLabel(settlementPreview.otherVnd)}</dd></div>}
+                <div className="flex justify-between gap-3 py-3 font-semibold"><dt>Tổng đã thanh toán</dt><dd className="tabular-nums">{moneyLabel(settlementPreview.totalPaidVnd)}</dd></div>
+                <div className="flex justify-between gap-3 py-3"><dt>Còn phải thu</dt><dd className="font-semibold text-emerald-700 tabular-nums">{moneyLabel(0)}</dd></div>
+              </dl>
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-emerald-800">
+                <p className="text-sm font-medium">Tiền cọc hoàn trả cho cư dân</p>
+                <strong className="mt-1 block text-2xl tabular-nums">{moneyLabel(settlementPreview.refundVnd)}</strong>
+                <p className="mt-2 text-xs">
+                  {settlementPreview.depositConfirmed
+                    ? 'Theo tiền cọc thực nhận đã ghi trong hợp đồng.'
+                    : 'Theo mức cọc hợp đồng (chưa có xác nhận thực nhận). Chỉ xác nhận nếu đã thực nhận đúng số cọc này.'}
+                </p>
+              </div>
+              <p className="text-sm text-muted-foreground">
+                Chỉ bấm xác nhận sau khi đã hoàn cọc thực tế (nếu có). Hợp đồng sẽ kết thúc và khoản hoàn cọc được ghi vào sổ thu chi.
+              </p>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setSettlementOpen(false)}>
+                  Hủy
+                </Button>
+                <Button type="submit" isDisabled={saving}>
+                  {saving ? (
+                    <>
+                      <Spinner data-icon="inline-start" />
+                      Đang xác nhận…
+                    </>
+                  ) : (
+                    'Xác nhận trả phòng'
+                  )}
+                </Button>
+              </DialogFooter>
+            </>
+          ) : settlementPreview ? (
+            <>
+              <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                {settlementPreview.reason} Vui lòng xử lý theo luồng quyết toán đầy đủ bên dưới.
+              </p>
+              <Field>
+                <FieldLabel htmlFor="settlement-paid-deposit">Tiền cọc thực nhận (đ)</FieldLabel>
+                <Input
+                  id="settlement-paid-deposit"
+                  required
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={paidDeposit}
+                  readOnly={selected?.depositPaidVnd != null}
+                  onChange={(e) => setPaidDeposit(e.target.value)}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="settlement-final-charges">Phí cuối kỳ chưa lập hóa đơn (đ)</FieldLabel>
+                <Input
+                  id="settlement-final-charges"
+                  required
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={finalCharges}
+                  onChange={(e) => setFinalCharges(e.target.value)}
+                />
+              </Field>
+              <div className="grid grid-cols-2 gap-3 rounded-md border border-border p-3 text-sm">
+                <div>Hoàn cọc<strong className="block tabular-nums">{moneyLabel(Math.max(0, Number(paidDeposit) - Number(finalCharges)))}</strong></div>
+                <div>Thu thêm<strong className="block tabular-nums">{moneyLabel(Math.max(0, Number(finalCharges) - Number(paidDeposit)))}</strong></div>
+              </div>
+              <Field>
+                <FieldLabel htmlFor="settlement-evidence">Mã chứng từ</FieldLabel>
+                <Input
+                  id="settlement-evidence"
+                  required
+                  maxLength={64}
+                  value={settlementEvidence}
+                  onChange={(e) => setSettlementEvidence(e.target.value)}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="settlement-note">Chi tiết phí và xử lý cọc</FieldLabel>
+                <Textarea
+                  id="settlement-note"
+                  required
+                  minLength={5}
+                  maxLength={500}
+                  value={settlementNote}
+                  onChange={(e) => setSettlementNote(e.target.value)}
+                />
+              </Field>
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  required
+                  checked={settlementConfirmed}
+                  onChange={(e) => setSettlementConfirmed(e.target.checked)}
+                  className="mt-1 size-4 accent-[var(--primary)]"
+                />
+                Tôi xác nhận đã thực thu/hoàn số tiền hiển thị và kết thúc hợp đồng.
+              </label>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setSettlementOpen(false)}>
+                  Hủy
+                </Button>
+                <Button type="submit" isDisabled={saving || !settlementConfirmed}>
+                  {saving ? (
+                    <>
+                      <Spinner data-icon="inline-start" />
+                      Đang xử lý…
+                    </>
+                  ) : (
+                    'Xác nhận quyết toán'
+                  )}
+                </Button>
+              </DialogFooter>
+            </>
+          ) : null}
+          {error && (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
         </form>
       </Dialog>
       {previewOpen && previewRoom && (

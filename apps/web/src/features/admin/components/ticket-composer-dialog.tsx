@@ -16,6 +16,10 @@ import { Textarea } from '@/components/ui/textarea';
 import { buildCodeFromFileName } from '@/features/admin/components/evidence-upload-field';
 import { uploadFileApi } from '@/lib/files-api';
 import {
+  compressImageForUpload,
+  isImageFile,
+} from '@/lib/image-compression';
+import {
   TICKET_CATEGORIES,
   type TicketCategory,
   type TicketPriority,
@@ -46,11 +50,9 @@ const PRIORITY_OPTIONS: readonly { value: TicketPriority; label: string }[] = [
 
 const MAX_IMAGES = 5;
 const MAX_VIDEOS = 1;
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 15 * 1024 * 1024;
 const MAX_VIDEO_DURATION_SECONDS = 30;
 
-const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const ALLOWED_VIDEO_MIMES = new Set(['video/mp4', 'video/webm']);
 
 function formatBytes(bytes: number): string {
@@ -82,7 +84,7 @@ function readVideoDurationSeconds(file: File): Promise<number> {
 }
 
 interface PendingTicketAttachment {
-  file: File;
+  file: File | Blob;
   mediaKind: 'image' | 'video';
   evidenceCode: string;
   fileName: string;
@@ -106,6 +108,7 @@ export function TicketComposerDialog({
   const [description, setDescription] = React.useState('');
   const [attachments, setAttachments] = React.useState<PendingTicketAttachment[]>([]);
   const [mediaError, setMediaError] = React.useState<string | null>(null);
+  const [isCompressingMedia, setIsCompressingMedia] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -120,6 +123,7 @@ export function TicketComposerDialog({
       setDescription('');
       setAttachments([]);
       setMediaError(null);
+      setIsCompressingMedia(false);
       setError(null);
       setIsSubmitting(false);
     }
@@ -131,17 +135,18 @@ export function TicketComposerDialog({
     if (files.length === 0) return;
 
     setMediaError(null);
+    setIsCompressingMedia(true);
     let nextImages = attachments.filter((a) => a.mediaKind === 'image').length;
     let nextVideos = attachments.filter((a) => a.mediaKind === 'video').length;
 
     const prepared: PendingTicketAttachment[] = [];
     try {
       for (const file of files) {
-        const isImage = ALLOWED_IMAGE_MIMES.has(file.type);
         const isVideo = ALLOWED_VIDEO_MIMES.has(file.type);
+        const isImage = !isVideo && isImageFile(file);
         if (!isImage && !isVideo) {
           setMediaError(
-            `Tệp "${file.name}" không được hỗ trợ. Chỉ nhận ảnh JPEG/PNG/WebP hoặc video MP4/WebM.`,
+            `Tệp "${file.name}" không được hỗ trợ. Chỉ nhận ảnh hoặc video MP4/WebM.`,
           );
           return;
         }
@@ -152,17 +157,18 @@ export function TicketComposerDialog({
             setMediaError(`Tối đa ${MAX_IMAGES} ảnh đính kèm cho mỗi yêu cầu sửa chữa.`);
             return;
           }
-          if (file.size > MAX_IMAGE_BYTES) {
-            setMediaError(`Ảnh "${file.name}" vượt quá giới hạn 5 MB.`);
-            return;
-          }
-          prepared.push({
+          const compressed = await compressImageForUpload(
             file,
+            'ticket_attachment',
+            file.name,
+          );
+          prepared.push({
+            file: compressed.blob,
             mediaKind: 'image',
-            evidenceCode: buildCodeFromFileName(file.name, 'SC'),
-            fileName: file.name,
-            mimeType: file.type as 'image/jpeg' | 'image/png' | 'image/webp',
-            byteSize: file.size,
+            evidenceCode: buildCodeFromFileName(compressed.fileName, 'SC'),
+            fileName: compressed.fileName,
+            mimeType: compressed.mimeType,
+            byteSize: compressed.byteSize,
             durationSeconds: null,
           });
         } else {
@@ -197,6 +203,8 @@ export function TicketComposerDialog({
       setAttachments((prev) => [...prev, ...prepared]);
     } catch (err) {
       setMediaError(err instanceof Error ? err.message : 'Không đọc được tệp hiện trạng.');
+    } finally {
+      setIsCompressingMedia(false);
     }
   };
 
@@ -394,24 +402,30 @@ export function TicketComposerDialog({
               variant="outline"
               size="xs"
               isDisabled={
-                isSubmitting || (imageCount >= MAX_IMAGES && videoCount >= MAX_VIDEOS)
+                isSubmitting ||
+                isCompressingMedia ||
+                (imageCount >= MAX_IMAGES && videoCount >= MAX_VIDEOS)
               }
               onClick={() => fileInputRef.current?.click()}
             >
-              <Upload data-icon="inline-start" aria-hidden="true" />
-              Chọn tệp
+              {isCompressingMedia ? (
+                <Spinner data-icon="inline-start" aria-hidden="true" />
+              ) : (
+                <Upload data-icon="inline-start" aria-hidden="true" />
+              )}
+              {isCompressingMedia ? 'Đang nén ảnh…' : 'Chọn tệp'}
             </Button>
           </div>
           <input
             ref={fileInputRef}
             type="file"
             multiple
-            accept="image/png,image/jpeg,image/webp,video/mp4,video/webm"
+            accept="image/*,video/mp4,video/webm"
             className="hidden"
             onChange={(event) => void handleSelectFiles(event)}
           />
           <FieldDescription>
-            Hỗ trợ tối đa 5 ảnh (≤ 5 MB/ảnh) và 1 video ngắn ≤ 30 giây (≤ 15 MB).
+            Hỗ trợ tối đa 5 ảnh (mọi kích thước, tự động nén trước khi tải lên) và 1 video ngắn ≤ 30 giây (≤ 15 MB).
           </FieldDescription>
 
           {attachments.length > 0 && (
@@ -464,7 +478,10 @@ export function TicketComposerDialog({
           >
             Hủy
           </Button>
-          <Button type="submit" isDisabled={isSubmitting || rooms.length === 0}>
+          <Button
+            type="submit"
+            isDisabled={isSubmitting || isCompressingMedia || rooms.length === 0}
+          >
             {isSubmitting && <Spinner data-icon="inline-start" />}
             Tạo yêu cầu
           </Button>

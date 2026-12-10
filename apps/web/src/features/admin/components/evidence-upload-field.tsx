@@ -14,7 +14,12 @@ import {
   FieldError,
   FieldLabel,
 } from '@/components/ui/field';
+import { Spinner } from '@/components/ui/spinner';
 import type { FilePurpose } from '@/lib/files-api';
+import {
+  compressImageForUpload,
+  isImageFile,
+} from '@/lib/image-compression';
 
 export interface EvidenceAttachmentValue {
   file?: File | Blob | undefined;
@@ -42,13 +47,7 @@ interface EvidenceUploadFieldProps {
   onChange: (next: EvidenceAttachmentValue | null) => void;
 }
 
-const MAX_FILE_BYTES = 5 * 1024 * 1024;
-const ALLOWED_MIME_TYPES = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'application/pdf',
-]);
+const MAX_PDF_BYTES = 5 * 1024 * 1024;
 
 async function buildSampleEvidenceBlob(title: string, code: string): Promise<Blob> {
   if (typeof document !== 'undefined') {
@@ -111,10 +110,11 @@ function isPdfValue(value: EvidenceAttachmentValue): boolean {
 export function EvidenceUploadField({
   id,
   label,
+  purpose,
   required = false,
   hint,
   minimalLabels = false,
-  accept = 'image/png,image/jpeg,image/webp,application/pdf',
+  accept = 'image/*,application/pdf',
   variant = 'compact',
   allowSample = false,
   value,
@@ -124,7 +124,9 @@ export function EvidenceUploadField({
 }: EvidenceUploadFieldProps) {
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const ownedBlobUrlRef = React.useRef<string | null>(null);
+  const pickSeqRef = React.useRef(0);
   const [fileError, setFileError] = React.useState<string | null>(null);
+  const [isCompressing, setIsCompressing] = React.useState(false);
 
   const revokeOwnedBlobUrl = React.useCallback(() => {
     if (ownedBlobUrlRef.current) {
@@ -140,45 +142,94 @@ export function EvidenceUploadField({
   }, [revokeOwnedBlobUrl]);
 
   const acceptsPdf = accept.includes('application/pdf');
+  const resolvedAccept = acceptsPdf ? 'image/*,application/pdf' : 'image/*';
 
-  const handleFileSelected = (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileSelected = async (
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
     const file = event.target.files?.[0];
+    event.target.value = '';
     if (!file) return;
 
-    if (file.size > MAX_FILE_BYTES) {
-      setFileError('Tệp vượt quá giới hạn 5 MB cho chứng từ tải lên.');
-      event.target.value = '';
+    const isPdf =
+      file.type === 'application/pdf' ||
+      file.name.toLowerCase().endsWith('.pdf');
+    const isImage = isImageFile(file);
+
+    if (isPdf) {
+      if (!acceptsPdf) {
+        setFileError('Chỉ hỗ trợ tệp hình ảnh.');
+        return;
+      }
+      if (file.size > MAX_PDF_BYTES) {
+        setFileError('Tệp PDF vượt quá giới hạn 5 MB cho chứng từ tải lên.');
+        return;
+      }
+
+      setFileError(null);
+      revokeOwnedBlobUrl();
+      const previewUrl = URL.createObjectURL(file);
+      ownedBlobUrlRef.current = previewUrl;
+      const code = buildCodeFromFileName(file.name, sampleCodePrefix);
+
+      onChange({
+        file,
+        evidenceCode: code,
+        fileName: file.name,
+        mimeType: 'application/pdf',
+        byteSize: file.size,
+        previewUrl,
+      });
       return;
     }
 
-    const isAllowedMime =
-      ALLOWED_MIME_TYPES.has(file.type) &&
-      (acceptsPdf || file.type !== 'application/pdf');
-
-    if (!isAllowedMime) {
+    if (!isImage) {
       setFileError(
         acceptsPdf
-          ? 'Chỉ hỗ trợ ảnh (PNG, JPG, WebP) hoặc tệp PDF.'
-          : 'Chỉ hỗ trợ ảnh (PNG, JPG, WebP).',
+          ? 'Chỉ hỗ trợ tệp ảnh hoặc tệp PDF.'
+          : 'Chỉ hỗ trợ tệp hình ảnh.',
       );
-      event.target.value = '';
       return;
     }
 
+    const requestSeq = pickSeqRef.current + 1;
+    pickSeqRef.current = requestSeq;
     setFileError(null);
-    revokeOwnedBlobUrl();
-    const previewUrl = URL.createObjectURL(file);
-    ownedBlobUrlRef.current = previewUrl;
-    const code = buildCodeFromFileName(file.name, sampleCodePrefix);
+    setIsCompressing(true);
 
-    onChange({
-      file,
-      evidenceCode: code,
-      fileName: file.name,
-      mimeType: file.type,
-      byteSize: file.size,
-      previewUrl,
-    });
+    try {
+      const compressed = await compressImageForUpload(
+        file,
+        purpose ?? 'payment_evidence',
+        file.name,
+      );
+      if (pickSeqRef.current !== requestSeq) return;
+
+      revokeOwnedBlobUrl();
+      const previewUrl = URL.createObjectURL(compressed.blob);
+      ownedBlobUrlRef.current = previewUrl;
+      const code = buildCodeFromFileName(compressed.fileName, sampleCodePrefix);
+
+      onChange({
+        file: compressed.blob,
+        evidenceCode: code,
+        fileName: compressed.fileName,
+        mimeType: compressed.mimeType,
+        byteSize: compressed.byteSize,
+        previewUrl,
+      });
+    } catch (err) {
+      if (pickSeqRef.current !== requestSeq) return;
+      setFileError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể xử lý nén ảnh. Vui lòng thử ảnh khác.',
+      );
+    } finally {
+      if (pickSeqRef.current === requestSeq) {
+        setIsCompressing(false);
+      }
+    }
   };
 
   const handleUseSampleAttachment = async () => {
@@ -200,6 +251,8 @@ export function EvidenceUploadField({
   };
 
   const handleClear = () => {
+    pickSeqRef.current += 1;
+    setIsCompressing(false);
     setFileError(null);
     revokeOwnedBlobUrl();
     if (fileInputRef.current) {
@@ -259,9 +312,9 @@ export function EvidenceUploadField({
         ref={fileInputRef}
         id={id}
         type="file"
-        accept={accept}
+        accept={resolvedAccept}
         aria-invalid={fileError ? true : undefined}
-        onChange={handleFileSelected}
+        onChange={(event) => void handleFileSelected(event)}
         className="sr-only"
       />
 
@@ -276,21 +329,28 @@ export function EvidenceUploadField({
           <div className="flex min-w-0 items-center gap-2.5 text-xs text-muted-foreground">
             <Paperclip aria-hidden="true" className="size-4 shrink-0" />
             <span className="truncate">
-              {minimalLabels
-                ? (acceptsPdf ? 'Chưa chọn tệp' : 'Chưa chọn ảnh')
-                : acceptsPdf
-                  ? 'Chưa chọn tệp (hỗ trợ PNG, JPG, WebP hoặc PDF · tối đa 5 MB)'
-                  : 'Chưa chọn ảnh (hỗ trợ PNG, JPG, WebP · tối đa 5 MB)'}
+              {isCompressing
+                ? 'Đang nén ảnh trước khi đính kèm…'
+                : minimalLabels
+                  ? (acceptsPdf ? 'Chưa chọn tệp' : 'Chưa chọn ảnh')
+                  : acceptsPdf
+                    ? 'Chưa chọn tệp (ảnh tự động nén hoặc PDF ≤ 5 MB)'
+                    : 'Chưa chọn ảnh (tự động nén trước khi tải lên)'}
             </span>
           </div>
           <Button
             type="button"
             variant="outline"
             size="sm"
+            isDisabled={isCompressing}
             onClick={() => fileInputRef.current?.click()}
           >
-            <Upload data-icon="inline-start" aria-hidden="true" />
-            Chọn tệp từ máy
+            {isCompressing ? (
+              <Spinner data-icon="inline-start" aria-hidden="true" />
+            ) : (
+              <Upload data-icon="inline-start" aria-hidden="true" />
+            )}
+            {isCompressing ? 'Đang nén…' : 'Chọn tệp từ máy'}
           </Button>
         </div>
       ) : variant === 'preview-card' ? (
@@ -342,10 +402,15 @@ export function EvidenceUploadField({
                 type="button"
                 variant="outline"
                 size="xs"
+                isDisabled={isCompressing}
                 onClick={() => fileInputRef.current?.click()}
               >
-                <Upload data-icon="inline-start" aria-hidden="true" />
-                Thay tệp khác
+                {isCompressing ? (
+                  <Spinner data-icon="inline-start" aria-hidden="true" />
+                ) : (
+                  <Upload data-icon="inline-start" aria-hidden="true" />
+                )}
+                {isCompressing ? 'Đang nén…' : 'Thay tệp khác'}
               </Button>
               <Button
                 type="button"
@@ -396,9 +461,17 @@ export function EvidenceUploadField({
               type="button"
               variant="ghost"
               size="xs"
+              isDisabled={isCompressing}
               onClick={() => fileInputRef.current?.click()}
             >
-              Đổi tệp
+              {isCompressing ? (
+                <>
+                  <Spinner data-icon="inline-start" aria-hidden="true" />
+                  Đang nén…
+                </>
+              ) : (
+                'Đổi tệp'
+              )}
             </Button>
             <Button
               type="button"

@@ -60,6 +60,8 @@ function requiredPermissionsForUpload(purpose: FilePurpose): string[] {
       return ['notices.manage'];
     case 'ticket_attachment':
       return ['tickets.manage', 'resident.tickets.manage'];
+    case 'residency_export':
+      return ['compliance.manage'];
   }
 }
 
@@ -78,10 +80,14 @@ export function createFilesRouter(
   router.get('/me/files/local-content',wrap(async(req,res)=>{
     if(typeof req.query.key!=='string'||typeof req.query.sig!=='string'||typeof req.query.expires!=='string')return fail(400,'Thiếu thông tin liên kết tệp.');
     const key=req.query.key;
-    const record=await db.fileObject.findFirst({where:{objectKey:key,storageProvider:'local',status:'available'},select:{mimeType:true}});
+    const record=await db.fileObject.findFirst({where:{objectKey:key,storageProvider:'local',status:'available'},select:{mimeType:true,fileName:true,purpose:true}});
     if(!record)return fail(404,'Không tìm thấy tệp.');
     const body=await getLocalStorageAdapter().readSigned(key,Number(req.query.expires),req.query.sig);
     res.setHeader('Cache-Control','private, no-store');res.setHeader('X-Content-Type-Options','nosniff');
+    if(record.purpose==='residency_export'){
+      const safeName=record.fileName.replace(/["\r\n]/g,'_');
+      res.setHeader('Content-Disposition',`attachment; filename="${safeName}"`);
+    }
     res.type(record.mimeType).send(body);
   }));
 
@@ -222,7 +228,8 @@ export function createFilesRouter(
         if (role === 'admin') {
           authorized = true;
         } else if (role === 'manager') {
-          authorized = file.purpose !== 'ledger_evidence';
+          authorized =
+            file.purpose !== 'ledger_evidence' && file.purpose !== 'residency_export';
         } else if (role === 'resident') {
           if (file.uploadedById === user.id) {
             authorized = true;

@@ -33,11 +33,13 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from '@/components/ui/toast';
 import {
   ActiveDonutChart,
   type DonutSliceItem,
 } from '@/features/admin/components/active-donut-chart';
+import { AuditLogsPanel } from '@/features/admin/components/audit-logs-panel';
 import { BillingReconciliationChart } from '@/features/admin/components/billing-reconciliation-chart';
 import {
   formatMonthRangeLabel,
@@ -111,6 +113,7 @@ const MODULE_LINKS = [
 ] as const;
 
 export function ReportsPage() {
+  const [activeTab, setActiveTab] = React.useState<'overview' | 'audit'>('overview');
   const [fromDate, setFromDate] = React.useState<string | null>(null);
   const [toDate, setToDate] = React.useState<string | null>(null);
   const [floorFilter, setFloorFilter] = React.useState(ALL_OPTION);
@@ -322,48 +325,61 @@ export function ReportsPage() {
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            isDisabled={loading || refreshing}
-            onClick={() => void loadReport('refresh')}
-          >
-            {refreshing ? (
-              <Spinner data-icon="inline-start" />
-            ) : (
-              <RefreshCw aria-hidden="true" className="size-4" />
-            )}
-            Làm mới
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            isDisabled={loading || exportingFormat !== null || !report}
-            onClick={() => void handleExportCsv()}
-          >
-            {exportingFormat === 'csv' ? (
-              <Spinner data-icon="inline-start" />
-            ) : (
-              <FileSpreadsheet aria-hidden="true" className="size-4" />
-            )}
-            Xuất Excel (CSV)
-          </Button>
-          <Button
-            size="sm"
-            isDisabled={loading || exportingFormat !== null || !report}
-            onClick={() => void handleExportPdf()}
-          >
-            {exportingFormat === 'pdf' ? (
-              <Spinner data-icon="inline-start" />
-            ) : (
-              <Download aria-hidden="true" className="size-4" />
-            )}
-            Tải báo cáo PDF
-          </Button>
-        </div>
+        {activeTab === 'overview' && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              isDisabled={loading || refreshing}
+              onClick={() => void loadReport('refresh')}
+            >
+              {refreshing ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <RefreshCw aria-hidden="true" className="size-4" />
+              )}
+              Làm mới
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              isDisabled={loading || exportingFormat !== null || !report}
+              onClick={() => void handleExportCsv()}
+            >
+              {exportingFormat === 'csv' ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <FileSpreadsheet aria-hidden="true" className="size-4" />
+              )}
+              Xuất Excel (CSV)
+            </Button>
+            <Button
+              size="sm"
+              isDisabled={loading || exportingFormat !== null || !report}
+              onClick={() => void handleExportPdf()}
+            >
+              {exportingFormat === 'pdf' ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <Download aria-hidden="true" className="size-4" />
+              )}
+              Tải báo cáo PDF
+            </Button>
+          </div>
+        )}
       </div>
 
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => setActiveTab(value as 'overview' | 'audit')}
+        className="space-y-5"
+      >
+        <TabsList variant="line" className="border-b border-border pb-1">
+          <TabsTrigger value="overview">Tổng quan tài chính &amp; vận hành</TabsTrigger>
+          <TabsTrigger value="audit">Nhật ký kiểm toán (Audit)</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="overview" className="space-y-5">
       {/* Bộ lọc thời gian / tầng / phòng — dùng DatePicker, Select, Label chuẩn từ AGENTS.md */}
       <div className="grid gap-3 rounded-xl border border-border bg-card p-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_160px_190px_auto] lg:items-end">
         <div className="space-y-1.5">
@@ -454,11 +470,10 @@ export function ReportsPage() {
       {loading && (
         <div className="space-y-5">
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {Array.from({ length: 4 }).map((_, idx) => (
-              <Skeleton key={idx} className="h-[112px] w-full rounded-xl" />
+            {Array.from({ length: 8 }).map((_, idx) => (
+              <Skeleton key={idx} className="h-[132px] w-full rounded-xl" />
             ))}
           </div>
-          <Skeleton className="h-[88px] w-full rounded-xl" />
           <div className="grid gap-4 lg:grid-cols-2">
             <Skeleton className="h-[320px] w-full rounded-xl" />
             <Skeleton className="h-[320px] w-full rounded-xl" />
@@ -469,10 +484,140 @@ export function ReportsPage() {
       {/* Nội dung báo cáo thật */}
       {!loading && report && (
         <>
-          {/* Hàng KPI 1: Lấp đầy, Lập hóa đơn, Đã phân bổ & Thực thu, Công nợ */}
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Card className="gap-2 py-4 shadow-none">
-              <CardHeader className="gap-1 px-5">
+          {/* Lưới 8 ô KPI bằng nhau (2 hàng × 4 cột), nhấn mạnh Tiền lời & Công nợ */}
+          <div className="grid auto-rows-fr gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {/* 1. Tiền lời (ô quan trọng nhất) */}
+            <Card
+              className={`flex h-full flex-col justify-between gap-3 py-4 shadow-none ${
+                report.financials.netCashVnd >= 0
+                  ? 'border-emerald-300 bg-emerald-50/40'
+                  : 'border-rose-300 bg-rose-50/40'
+              }`}
+            >
+              <CardHeader className="gap-1.5 px-5">
+                <div className="flex items-center justify-between gap-2">
+                  <CardDescription className="font-medium text-foreground/80">
+                    Tiền lời (Lợi nhuận)
+                  </CardDescription>
+                  <Badge
+                    variant={report.financials.netCashVnd >= 0 ? 'secondary' : 'destructive'}
+                    className="text-[11px]"
+                  >
+                    {report.financials.netCashVnd >= 0 ? 'Lãi thực tế' : 'Đang âm'}
+                  </Badge>
+                </div>
+                <CardTitle
+                  className={`text-2xl font-bold tabular-nums ${
+                    report.financials.netCashVnd >= 0
+                      ? 'text-[var(--status-occupied)]'
+                      : 'text-[var(--status-overdue)]'
+                  }`}
+                >
+                  {formatVnd(report.financials.netCashVnd)}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-1 px-5 text-xs text-muted-foreground">
+                <p>Tổng thu trừ tổng chi thực tế</p>
+                <Link
+                  to="/admin/cash-ledger"
+                  className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                >
+                  Sổ quỹ thu chi <ArrowRight aria-hidden="true" className="size-3" />
+                </Link>
+              </CardContent>
+            </Card>
+
+            {/* 2. Tổng tiền thu */}
+            <Card className="flex h-full flex-col justify-between gap-3 py-4 shadow-none">
+              <CardHeader className="gap-1.5 px-5">
+                <CardDescription>Tổng tiền thu (trừ cọc)</CardDescription>
+                <CardTitle className="text-2xl text-[var(--status-occupied)] tabular-nums">
+                  {formatVnd(report.financials.cashInflowVnd)}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-1 px-5 text-xs text-muted-foreground">
+                <p className="tabular-nums">
+                  {report.financials.depositExcludedVnd > 0
+                    ? `Tiền cọc giữ hộ: ${formatVnd(report.financials.depositExcludedVnd)}`
+                    : 'Gồm tiền phòng, hóa đơn & thu khác'}
+                </p>
+                <Link
+                  to="/admin/cash-ledger"
+                  className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                >
+                  Xem khoản thu <ArrowRight aria-hidden="true" className="size-3" />
+                </Link>
+              </CardContent>
+            </Card>
+
+            {/* 3. Tổng tiền chi */}
+            <Card className="flex h-full flex-col justify-between gap-3 py-4 shadow-none">
+              <CardHeader className="gap-1.5 px-5">
+                <CardDescription>Tổng tiền chi</CardDescription>
+                <CardTitle className="text-2xl tabular-nums">
+                  {formatVnd(report.financials.cashOutflowVnd)}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-1 px-5 text-xs text-muted-foreground">
+                <p className="tabular-nums">
+                  Trong đó sửa chữa: {formatVnd(report.financials.repairExpenseVnd)}
+                </p>
+                <Link
+                  to="/admin/cash-ledger"
+                  className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                >
+                  Xem khoản chi <ArrowRight aria-hidden="true" className="size-3" />
+                </Link>
+              </CardContent>
+            </Card>
+
+            {/* 4. Công nợ chưa thu (nhấn mạnh khi còn nợ) */}
+            <Card
+              className={`flex h-full flex-col justify-between gap-3 py-4 shadow-none ${
+                report.financials.outstandingVnd > 0
+                  ? 'border-rose-300/80 bg-rose-50/35'
+                  : ''
+              }`}
+            >
+              <CardHeader className="gap-1.5 px-5">
+                <div className="flex items-center justify-between gap-2">
+                  <CardDescription className="font-medium text-foreground/80">
+                    Công nợ chưa thu
+                  </CardDescription>
+                  {report.financials.overdueInvoiceCount > 0 && (
+                    <Badge variant="destructive" className="text-[11px]">
+                      {report.financials.overdueInvoiceCount} quá hạn
+                    </Badge>
+                  )}
+                </div>
+                <CardTitle
+                  className={`text-2xl font-bold tabular-nums ${
+                    report.financials.outstandingVnd > 0
+                      ? 'text-[var(--status-overdue)]'
+                      : 'text-foreground'
+                  }`}
+                >
+                  {formatVnd(report.financials.outstandingVnd)}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-1 px-5 text-xs text-muted-foreground">
+                <p className="tabular-nums">
+                  {report.financials.overdueInvoiceCount > 0
+                    ? `Quá hạn: ${formatVnd(report.financials.overdueVnd)}`
+                    : 'Không có hóa đơn quá hạn'}
+                </p>
+                <Link
+                  to="/admin/debts"
+                  className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                >
+                  Xem công nợ <ArrowRight aria-hidden="true" className="size-3" />
+                </Link>
+              </CardContent>
+            </Card>
+
+            {/* 5. Tỷ lệ lấp đầy */}
+            <Card className="flex h-full flex-col justify-between gap-3 py-4 shadow-none">
+              <CardHeader className="gap-1.5 px-5">
                 <CardDescription>Tỷ lệ lấp đầy</CardDescription>
                 <CardTitle className="text-2xl tabular-nums">
                   {report.occupancy.occupancyRatePct.toFixed(1)}%
@@ -492,16 +637,17 @@ export function ReportsPage() {
               </CardContent>
             </Card>
 
-            <Card className="gap-2 py-4 shadow-none">
-              <CardHeader className="gap-1 px-5">
-                <CardDescription>Tổng lập hóa đơn</CardDescription>
+            {/* 6. Tổng tiền hóa đơn */}
+            <Card className="flex h-full flex-col justify-between gap-3 py-4 shadow-none">
+              <CardHeader className="gap-1.5 px-5">
+                <CardDescription>Tổng tiền hóa đơn</CardDescription>
                 <CardTitle className="text-2xl tabular-nums">
                   {formatVnd(report.financials.invoicedVnd)}
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-1 px-5 text-xs text-muted-foreground">
                 <p className="tabular-nums">
-                  {report.financials.invoiceCount} hóa đơn hợp lệ (trừ nháp &amp; hủy)
+                  {report.financials.invoiceCount} hóa đơn đã phát hành
                 </p>
                 <Link
                   to="/admin/invoices"
@@ -512,89 +658,49 @@ export function ReportsPage() {
               </CardContent>
             </Card>
 
-            <Card className="gap-2 py-4 shadow-none">
-              <CardHeader className="gap-1 px-5">
-                <CardDescription>Đã phân bổ / Thực thu</CardDescription>
-                <CardTitle className="text-2xl text-[var(--status-occupied)] tabular-nums">
+            {/* 7. Tiền hóa đơn đã thu */}
+            <Card className="flex h-full flex-col justify-between gap-3 py-4 shadow-none">
+              <CardHeader className="gap-1.5 px-5">
+                <CardDescription>Tiền hóa đơn đã thu</CardDescription>
+                <CardTitle className="text-2xl tabular-nums">
                   {formatVnd(report.financials.allocatedCollectionsVnd)}
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-1 px-5 text-xs text-muted-foreground">
                 <p className="tabular-nums">
-                  Thực thu {formatVnd(report.financials.receivedVnd)} · Tỷ lệ{' '}
-                  {report.financials.collectionRatePct.toFixed(1)}%
-                </p>
-                <p className="tabular-nums">
-                  Tiền thừa chờ xử lý: {formatVnd(report.financials.pendingExcessVnd)}
-                </p>
-              </CardContent>
-            </Card>
-
-            <Card className="gap-2 py-4 shadow-none">
-              <CardHeader className="gap-1 px-5">
-                <CardDescription>Công nợ tồn đọng</CardDescription>
-                <CardTitle className="text-2xl text-[var(--status-overdue)] tabular-nums">
-                  {formatVnd(report.financials.outstandingVnd)}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-1 px-5 text-xs text-muted-foreground">
-                <p className="tabular-nums">
-                  {report.financials.overdueInvoiceCount} hóa đơn quá hạn (
-                  {formatVnd(report.financials.overdueVnd)})
+                  Đạt {report.financials.collectionRatePct.toFixed(1)}% tổng hóa đơn
+                  {report.financials.pendingExcessVnd > 0
+                    ? ` · Dư ${formatVnd(report.financials.pendingExcessVnd)}`
+                    : ''}
                 </p>
                 <Link
-                  to="/admin/debts"
+                  to="/admin/invoices"
                   className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
                 >
-                  Công nợ <ArrowRight aria-hidden="true" className="size-3" />
+                  Chi tiết thu phí <ArrowRight aria-hidden="true" className="size-3" />
                 </Link>
               </CardContent>
             </Card>
-          </div>
 
-          {/* Hàng KPI 2: Dải tóm tắt Sổ quỹ & Điện/Nước */}
-          <div className="grid divide-y divide-border rounded-xl border border-border bg-card sm:grid-cols-2 sm:divide-x sm:divide-y-0 xl:grid-cols-4">
-            <div className="px-5 py-4">
-              <p className="text-xs text-muted-foreground">Thu sổ quỹ (không tính cọc)</p>
-              <p className="mt-1 text-lg font-semibold text-foreground tabular-nums">
-                {formatVnd(report.financials.cashInflowVnd)}
-              </p>
-              <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-                {report.financials.depositExcludedVnd > 0
-                  ? `Tách riêng cọc: ${formatVnd(report.financials.depositExcludedVnd)}`
-                  : 'Không bao gồm tiền cọc'}
-              </p>
-            </div>
-            <div className="px-5 py-4">
-              <p className="text-xs text-muted-foreground">Chi vận hành &amp; sửa chữa</p>
-              <p className="mt-1 text-lg font-semibold text-foreground tabular-nums">
-                {formatVnd(report.financials.cashOutflowVnd)}
-              </p>
-              <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-                Chi sửa chữa: {formatVnd(report.financials.repairExpenseVnd)}
-              </p>
-            </div>
-            <div className="px-5 py-4">
-              <p className="text-xs text-muted-foreground">Dòng tiền ròng</p>
-              <p
-                className={`mt-1 text-lg font-semibold tabular-nums ${
-                  report.financials.netCashVnd >= 0
-                    ? 'text-[var(--status-occupied)]'
-                    : 'text-[var(--status-overdue)]'
-                }`}
-              >
-                {formatVnd(report.financials.netCashVnd)}
-              </p>
-              <p className="mt-0.5 text-xs text-muted-foreground">Thu trừ chi sổ quỹ</p>
-            </div>
-            <div className="px-5 py-4">
-              <p className="text-xs text-muted-foreground">Điện / Nước thủ công</p>
-              <p className="mt-1 text-lg font-semibold text-foreground tabular-nums">
-                {formatNumber(report.utilityConsumption.totalElectricityKwh)} kWh ·{' '}
-                {formatNumber(report.utilityConsumption.totalWaterCubicMeters)} m³
-              </p>
-              <p className="mt-0.5 text-xs text-muted-foreground">Tổng hợp từ chỉ số nhập tay</p>
-            </div>
+            {/* 8. Điện & Nước tiêu thụ */}
+            <Card className="flex h-full flex-col justify-between gap-3 py-4 shadow-none">
+              <CardHeader className="gap-1.5 px-5">
+                <CardDescription>Điện &amp; Nước tiêu thụ</CardDescription>
+                <CardTitle className="text-2xl tabular-nums">
+                  {formatNumber(report.utilityConsumption.totalElectricityKwh)} kWh ·{' '}
+                  {formatNumber(report.utilityConsumption.totalWaterCubicMeters)} m³
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-1 px-5 text-xs text-muted-foreground">
+                <p>Tổng chỉ số đã ghi trong kỳ</p>
+                <Link
+                  to="/admin/meter-readings"
+                  className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                >
+                  Chỉ số điện nước <ArrowRight aria-hidden="true" className="size-3" />
+                </Link>
+              </CardContent>
+            </Card>
           </div>
 
           {/* Biểu đồ hàng 1: Đối soát Phát hành vs Đã phân bổ + Cơ cấu loại phí */}
@@ -789,6 +895,12 @@ export function ReportsPage() {
           </div>
         </>
       )}
+        </TabsContent>
+
+        <TabsContent value="audit">
+          <AuditLogsPanel />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

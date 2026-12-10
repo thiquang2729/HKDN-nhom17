@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Building2, LogOut, MoreVertical, UserCheck } from 'lucide-react';
+import { LogOut, MoreVertical, UserCheck } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import {
@@ -81,9 +81,11 @@ export function AdminSidebar({
               className="data-[slot=sidebar-menu-button]:!p-1.5 hover:bg-sidebar-accent group-data-[collapsible=icon]:mx-auto"
             >
               <Link to="/admin/rooms">
-                <div className="flex size-6 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">
-                  <Building2 aria-hidden="true" className="size-3.5" />
-                </div>
+                <img
+                  src="/app-icon.png"
+                  alt="HKDN"
+                  className="size-7 shrink-0 rounded-md object-contain"
+                />
                 <span className="truncate text-base font-semibold tracking-tight text-foreground group-data-[collapsible=icon]:hidden">
                   HKDN
                 </span>

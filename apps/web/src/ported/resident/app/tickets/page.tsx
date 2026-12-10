@@ -45,6 +45,10 @@ import {
   type StatusTone,
 } from '@/features/admin/components/status-indicator';
 import { uploadFileApi } from '@/lib/files-api';
+import {
+  compressImageForUpload,
+  isImageFile,
+} from '@/lib/image-compression';
 import { usePortalSession } from '@/ported/resident/components/auth/PortalSessionGate';
 import {
   createResidentTicket,
@@ -84,12 +88,13 @@ const ALLOWED_IMAGE_TYPES = new Set([
 const ALLOWED_VIDEO_TYPES = new Set(['video/mp4', 'video/webm']);
 const MAX_IMAGES = 5;
 const MAX_VIDEOS = 1;
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 15 * 1024 * 1024;
 
 type StagedMedia = {
   id: string;
-  file: File;
+  file: File | Blob;
+  fileName: string;
+  mimeType: string;
   mediaKind: 'image' | 'video';
   previewUrl: string;
   durationSeconds?: number;
@@ -249,6 +254,7 @@ function ResidentTicketsContent() {
   const [priority, setPriority] = useState<ResidentTicketPriority>('normal');
   const [description, setDescription] = useState('');
   const [images, setImages] = useState<StagedMedia[]>([]);
+  const [compressingMedia, setCompressingMedia] = useState(false);
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -345,52 +351,69 @@ function ResidentTicketsContent() {
     setFormError('');
   }
 
-  function handlePickImages(fileList: FileList | null) {
+  async function handlePickImages(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return;
-    setFormError('');
-    const next: StagedMedia[] = [...images];
-    for (const file of Array.from(fileList)) {
-      const isVideo = ALLOWED_VIDEO_TYPES.has(file.type);
-      const isImage = ALLOWED_IMAGE_TYPES.has(file.type);
-      if (!isImage && !isVideo) {
-        setFormError('Chỉ hỗ trợ ảnh (JPG, PNG, WebP) hoặc video (MP4, WebM).');
-        continue;
-      }
-      if (isImage) {
-        if (next.filter((m) => m.mediaKind === 'image').length >= MAX_IMAGES) {
-          setFormError(`Chỉ đính kèm tối đa ${MAX_IMAGES} ảnh cho mỗi yêu cầu.`);
-          continue;
-        }
-        if (file.size > MAX_IMAGE_BYTES) {
-          setFormError(`Ảnh "${file.name}" vượt quá giới hạn 5 MB.`);
-          continue;
-        }
-        next.push({
-          id: `${file.name}-${file.size}-${Date.now()}-${Math.random()}`,
-          file,
-          mediaKind: 'image',
-          previewUrl: URL.createObjectURL(file),
-        });
-      } else {
-        if (next.filter((m) => m.mediaKind === 'video').length >= MAX_VIDEOS) {
-          setFormError(`Chỉ đính kèm tối đa ${MAX_VIDEOS} video (≤ 30 giây) cho mỗi yêu cầu.`);
-          continue;
-        }
-        if (file.size > MAX_VIDEO_BYTES) {
-          setFormError(`Video "${file.name}" vượt quá giới hạn 15 MB.`);
-          continue;
-        }
-        next.push({
-          id: `${file.name}-${file.size}-${Date.now()}-${Math.random()}`,
-          file,
-          mediaKind: 'video',
-          previewUrl: URL.createObjectURL(file),
-          durationSeconds: 15,
-        });
-      }
-    }
-    setImages(next);
+    const files = Array.from(fileList);
     if (fileInputRef.current) fileInputRef.current.value = '';
+    setFormError('');
+    setCompressingMedia(true);
+    try {
+      const next: StagedMedia[] = [...images];
+      for (const file of files) {
+        const isVideo = ALLOWED_VIDEO_TYPES.has(file.type);
+        const isImage = !isVideo && isImageFile(file);
+        if (!isImage && !isVideo) {
+          setFormError('Chỉ hỗ trợ ảnh hoặc video (MP4, WebM).');
+          continue;
+        }
+        if (isImage) {
+          if (next.filter((m) => m.mediaKind === 'image').length >= MAX_IMAGES) {
+            setFormError(`Chỉ đính kèm tối đa ${MAX_IMAGES} ảnh cho mỗi yêu cầu.`);
+            continue;
+          }
+          const compressed = await compressImageForUpload(
+            file,
+            'ticket_attachment',
+            file.name,
+          );
+          next.push({
+            id: `${compressed.fileName}-${compressed.byteSize}-${Date.now()}-${Math.random()}`,
+            file: compressed.blob,
+            fileName: compressed.fileName,
+            mimeType: compressed.mimeType,
+            mediaKind: 'image',
+            previewUrl: URL.createObjectURL(compressed.blob),
+          });
+        } else {
+          if (next.filter((m) => m.mediaKind === 'video').length >= MAX_VIDEOS) {
+            setFormError(`Chỉ đính kèm tối đa ${MAX_VIDEOS} video (≤ 30 giây) cho mỗi yêu cầu.`);
+            continue;
+          }
+          if (file.size > MAX_VIDEO_BYTES) {
+            setFormError(`Video "${file.name}" vượt quá giới hạn 15 MB.`);
+            continue;
+          }
+          next.push({
+            id: `${file.name}-${file.size}-${Date.now()}-${Math.random()}`,
+            file,
+            fileName: file.name,
+            mimeType: file.type,
+            mediaKind: 'video',
+            previewUrl: URL.createObjectURL(file),
+            durationSeconds: 15,
+          });
+        }
+      }
+      setImages(next);
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể xử lý nén ảnh. Vui lòng thử ảnh khác.',
+      );
+    } finally {
+      setCompressingMedia(false);
+    }
   }
 
   function removeImage(id: string) {
@@ -430,7 +453,7 @@ function ResidentTicketsContent() {
       for (const item of images) {
         const uploaded = await uploadFileApi(item.file, 'ticket_attachment', {
           tenantId,
-          fileName: item.file.name,
+          fileName: item.fileName,
         });
         const mimeType =
           ALLOWED_IMAGE_TYPES.has(uploaded.mimeType) ||
@@ -441,7 +464,7 @@ function ResidentTicketsContent() {
                 | 'image/webp'
                 | 'video/mp4'
                 | 'video/webm')
-            : (item.file.type as
+            : (item.mimeType as
                 | 'image/jpeg'
                 | 'image/png'
                 | 'image/webp'
@@ -938,23 +961,34 @@ function ResidentTicketsContent() {
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"
+                    accept="image/*,video/mp4,video/webm"
                     multiple
                     className="hidden"
-                    onChange={(e) => handlePickImages(e.target.files)}
+                    onChange={(e) => void handlePickImages(e.target.files)}
                   />
                   <Button
                     type="button"
                     variant="outline"
                     size="xs"
-                    isDisabled={submitting || images.length >= MAX_IMAGES + MAX_VIDEOS}
+                    isDisabled={
+                      submitting ||
+                      compressingMedia ||
+                      images.length >= MAX_IMAGES + MAX_VIDEOS
+                    }
                     onClick={() => fileInputRef.current?.click()}
                   >
-                    <ImagePlus
-                      className="h-3.5 w-3.5"
-                      data-icon="inline-start"
-                    />
-                    Thêm ảnh/video
+                    {compressingMedia ? (
+                      <Spinner
+                        className="h-3.5 w-3.5"
+                        data-icon="inline-start"
+                      />
+                    ) : (
+                      <ImagePlus
+                        className="h-3.5 w-3.5"
+                        data-icon="inline-start"
+                      />
+                    )}
+                    {compressingMedia ? 'Đang nén ảnh…' : 'Thêm ảnh/video'}
                   </Button>
                 </div>
 
@@ -969,21 +1003,21 @@ function ResidentTicketsContent() {
                           <div className="flex h-20 w-full flex-col items-center justify-center gap-1 bg-slate-900 text-white">
                             <Video className="h-5 w-5" />
                             <span className="max-w-full truncate px-1 text-[10px]">
-                              {img.file.name}
+                              {img.fileName}
                             </span>
                           </div>
                         ) : (
                           <img
                             src={img.previewUrl}
-                            alt={img.file.name}
+                            alt={img.fileName}
                             className="h-20 w-full object-cover"
                           />
                         )}
                         <button
                           type="button"
-                          aria-label={`Xóa ảnh ${img.file.name}`}
+                          aria-label={`Xóa ảnh ${img.fileName}`}
                           onClick={() => removeImage(img.id)}
-                          disabled={submitting}
+                          disabled={submitting || compressingMedia}
                           className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white hover:bg-black/80"
                         >
                           <Trash2 className="h-3 w-3" />
@@ -1021,7 +1055,7 @@ function ResidentTicketsContent() {
               type="submit"
               form="resident-ticket-create-form"
               className="flex-1"
-              isDisabled={submitting}
+              isDisabled={submitting || compressingMedia}
             >
               {submitting && <Spinner data-icon="inline-start" />}
               {submitting ? 'Đang gửi...' : 'Gửi báo cáo'}

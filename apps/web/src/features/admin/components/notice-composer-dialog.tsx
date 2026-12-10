@@ -33,6 +33,10 @@ import {
   type EvidenceAttachmentValue,
 } from '@/features/admin/components/evidence-upload-field';
 import { uploadFileApi } from '@/lib/files-api';
+import {
+  compressImageForUpload,
+  isImageFile,
+} from '@/lib/image-compression';
 import type {
   NoticeAudience,
   NoticeImportance,
@@ -100,6 +104,7 @@ export function NoticeComposerDialog({
   const [residentSearch, setResidentSearch] = React.useState('');
   const [attachments, setAttachments] = React.useState<EvidenceAttachmentValue[]>([]);
   const [attachmentError, setAttachmentError] = React.useState<string | null>(null);
+  const [isCompressingFiles, setIsCompressingFiles] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [changeNote, setChangeNote] = React.useState('');
   const [scheduleEnabled, setScheduleEnabled] = React.useState(false);
@@ -180,37 +185,70 @@ export function NoticeComposerDialog({
       return;
     }
 
-    const MAX_BYTES = 5 * 1024 * 1024;
-    const ALLOWED = new Set([
-      'image/png',
-      'image/jpeg',
-      'image/webp',
-      'application/pdf',
-    ]);
+    const MAX_PDF_BYTES = 5 * 1024 * 1024;
 
     for (const file of selectedFiles) {
-      if (file.size > MAX_BYTES) {
-        setAttachmentError(`Tệp "${file.name}" vượt quá giới hạn 5 MB.`);
-        return;
-      }
-      if (!ALLOWED.has(file.type)) {
+      const isPdf =
+        file.type === 'application/pdf' ||
+        file.name.toLowerCase().endsWith('.pdf');
+      const isImage = isImageFile(file);
+
+      if (isPdf) {
+        if (file.size > MAX_PDF_BYTES) {
+          setAttachmentError(`Tệp PDF "${file.name}" vượt quá giới hạn 5 MB.`);
+          return;
+        }
+      } else if (!isImage) {
         setAttachmentError(
-          `Tệp "${file.name}" không hợp lệ. Chỉ hỗ trợ ảnh (PNG, JPG, WebP) hoặc PDF.`,
+          `Tệp "${file.name}" không hợp lệ. Chỉ hỗ trợ ảnh hoặc PDF.`,
         );
         return;
       }
     }
 
     setAttachmentError(null);
-    const localItems: EvidenceAttachmentValue[] = selectedFiles.map((file) => ({
-      file,
-      evidenceCode: buildCodeFromFileName(file.name, 'TB'),
-      fileName: file.name,
-      mimeType: file.type,
-      byteSize: file.size,
-      previewUrl: URL.createObjectURL(file),
-    }));
-    setAttachments((prev) => [...prev, ...localItems]);
+    setIsCompressingFiles(true);
+    try {
+      const localItems: EvidenceAttachmentValue[] = [];
+      for (const file of selectedFiles) {
+        const isPdf =
+          file.type === 'application/pdf' ||
+          file.name.toLowerCase().endsWith('.pdf');
+        if (isPdf) {
+          localItems.push({
+            file,
+            evidenceCode: buildCodeFromFileName(file.name, 'TB'),
+            fileName: file.name,
+            mimeType: 'application/pdf',
+            byteSize: file.size,
+            previewUrl: URL.createObjectURL(file),
+          });
+        } else {
+          const compressed = await compressImageForUpload(
+            file,
+            'notice_attachment',
+            file.name,
+          );
+          localItems.push({
+            file: compressed.blob,
+            evidenceCode: buildCodeFromFileName(compressed.fileName, 'TB'),
+            fileName: compressed.fileName,
+            mimeType: compressed.mimeType,
+            byteSize: compressed.byteSize,
+            previewUrl: URL.createObjectURL(compressed.blob),
+          });
+        }
+      }
+      setAttachments((prev) => [...prev, ...localItems]);
+    } catch (err) {
+      setAttachmentError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể xử lý nén ảnh đính kèm. Vui lòng thử lại.',
+      );
+    } finally {
+      setIsCompressingFiles(false);
+    }
   };
 
   const handleRemoveAttachment = (index: number) => {
@@ -719,10 +757,15 @@ export function NoticeComposerDialog({
                 type="button"
                 variant="outline"
                 size="xs"
+                isDisabled={isCompressingFiles}
                 onClick={() => fileInputRef.current?.click()}
               >
-                <Upload data-icon="inline-start" aria-hidden="true" />
-                Thêm tệp
+                {isCompressingFiles ? (
+                  <Spinner data-icon="inline-start" aria-hidden="true" />
+                ) : (
+                  <Upload data-icon="inline-start" aria-hidden="true" />
+                )}
+                {isCompressingFiles ? 'Đang nén…' : 'Thêm tệp'}
               </Button>
             )}
           </div>
@@ -732,7 +775,7 @@ export function NoticeComposerDialog({
             id="notice-attachment-input"
             type="file"
             multiple
-            accept="image/png,image/jpeg,image/webp,application/pdf"
+            accept="image/*,application/pdf"
             onChange={(event) => void handleSelectFiles(event)}
             className="sr-only"
           />
@@ -742,17 +785,24 @@ export function NoticeComposerDialog({
               <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
                 <Paperclip aria-hidden="true" className="size-4 shrink-0" />
                 <span className="truncate">
-                  Chưa có tệp đính kèm (hỗ trợ PNG, JPG, WebP hoặc PDF · tối đa 5 MB/tệp)
+                  {isCompressingFiles
+                    ? 'Đang nén ảnh trước khi đính kèm…'
+                    : 'Chưa có tệp đính kèm (ảnh tự động nén hoặc PDF ≤ 5 MB/tệp)'}
                 </span>
               </div>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
+                isDisabled={isCompressingFiles}
                 onClick={() => fileInputRef.current?.click()}
               >
-                <Upload data-icon="inline-start" aria-hidden="true" />
-                Chọn tệp
+                {isCompressingFiles ? (
+                  <Spinner data-icon="inline-start" aria-hidden="true" />
+                ) : (
+                  <Upload data-icon="inline-start" aria-hidden="true" />
+                )}
+                {isCompressingFiles ? 'Đang nén…' : 'Chọn tệp'}
               </Button>
             </div>
           ) : (
@@ -811,7 +861,9 @@ export function NoticeComposerDialog({
             </div>
           )}
 
-          <FieldDescription>Ảnh hoặc PDF, tối đa 5 MB mỗi tệp (tối đa 10 tệp).</FieldDescription>
+          <FieldDescription>
+            Ảnh mọi kích thước (tự động nén trước khi tải lên) hoặc PDF tối đa 5 MB/tệp (tối đa 10 tệp).
+          </FieldDescription>
           {attachmentError && <FieldError>{attachmentError}</FieldError>}
         </Field>
 
@@ -847,7 +899,7 @@ export function NoticeComposerDialog({
                 type="button"
                 variant="outline"
                 size="sm"
-                isDisabled={submittingMode !== null}
+                isDisabled={submittingMode !== null || isCompressingFiles}
                 onClick={() => void handleSave(false)}
               >
                 {submittingMode === 'draft' ? (
@@ -857,7 +909,11 @@ export function NoticeComposerDialog({
                 )}
                 Lưu nháp
               </Button>
-              <Button type="submit" size="sm" isDisabled={submittingMode !== null}>
+              <Button
+                type="submit"
+                size="sm"
+                isDisabled={submittingMode !== null || isCompressingFiles}
+              >
                 {submittingMode === 'publish' ? (
                   <Spinner data-icon="inline-start" aria-hidden="true" />
                 ) : (
@@ -867,7 +923,11 @@ export function NoticeComposerDialog({
               </Button>
             </>
           ) : (
-            <Button type="submit" size="sm" isDisabled={submittingMode !== null}>
+            <Button
+              type="submit"
+              size="sm"
+              isDisabled={submittingMode !== null || isCompressingFiles}
+            >
               {submittingMode !== null ? (
                 <Spinner data-icon="inline-start" aria-hidden="true" />
               ) : (

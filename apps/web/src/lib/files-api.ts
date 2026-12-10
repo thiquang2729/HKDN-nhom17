@@ -2,6 +2,10 @@ import {
   fetchWithSessionRefresh,
   getSavedTenantId,
 } from '@/features/admin/lib/tenant-context';
+import {
+  compressImageForUpload,
+  isImageFile,
+} from '@/lib/image-compression';
 
 export type FilePurpose =
   | 'avatar'
@@ -29,11 +33,21 @@ export async function uploadFileApi(
   purpose: FilePurpose,
   options?: { fileName?: string | undefined; tenantId?: string | undefined },
 ): Promise<UploadedFileResponse> {
+  const initialName =
+    options?.fileName || (file instanceof File ? file.name : 'upload.bin');
+
+  let uploadBlob: File | Blob = file;
+  let uploadName = initialName;
+
+  if (isImageFile(file, initialName)) {
+    const compressed = await compressImageForUpload(file, purpose, initialName);
+    uploadBlob = compressed.blob;
+    uploadName = compressed.fileName;
+  }
+
   const form = new FormData();
   form.append('purpose', purpose);
-  const name =
-    options?.fileName || (file instanceof File ? file.name : 'upload.bin');
-  form.append('file', file, name);
+  form.append('file', uploadBlob, uploadName);
 
   const headers: Record<string, string> = {};
   if (purpose !== 'avatar') {

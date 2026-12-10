@@ -56,6 +56,8 @@ model Organization {
   contractParticipants ContractParticipant[]
   contractSettlements ContractSettlement[]
   roomChatMessages RoomChatMessage[]
+  residenceRegistrations ResidenceRegistration[]
+  residenceExportJobs ResidenceExportJob[]
 }
 model Floor {
   id String @id @default(uuid()) @db.Char(36)
@@ -116,6 +118,7 @@ model Resident {
   tickets Ticket[]
   noticeRecipients NoticeRecipient[]
   contractParticipants ContractParticipant[]
+  residenceRegistration ResidenceRegistration?
   @@unique([tenantId,userId])
   @@unique([tenantId,nationalIdHash])
   @@unique([id,tenantId])
@@ -762,6 +765,7 @@ model FileObject {
   noticeAttachments NoticeAttachment[]
   paymentRequests PaymentRequest[]
   roomChatMessages RoomChatMessage[]
+  residenceExportJobs ResidenceExportJob[]
   @@index([tenantId, purpose, createdAt])
   @@index([uploadedById, createdAt])
   @@index([status])
@@ -786,5 +790,51 @@ model RoomChatMessage {
 
   @@index([tenantId, roomId, createdAt])
   @@index([senderUserId, createdAt])
+  @@index([fileId])
+}
+
+model ResidenceRegistration {
+  id               String   @id @default(uuid()) @db.Char(36)
+  tenantId         String   @db.Char(36)
+  residentId       String   @unique @db.Char(36)
+  registrationType String   @default("temporary_residence") @db.VarChar(32)
+  status           String   @default("unregistered") @db.VarChar(24)
+  registeredOn     DateTime? @db.Date
+  expiresOn        DateTime? @db.Date
+  declarationCode  String?  @db.VarChar(64)
+  policeAuthority  String?  @db.VarChar(160)
+  reason           String?  @db.VarChar(160)
+  note             String?  @db.VarChar(500)
+  updatedById      String?  @db.Char(36)
+  updatedByName    String?  @db.VarChar(120)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  tenant           Organization @relation(fields:[tenantId], references:[id], onDelete: Cascade)
+  resident         Resident @relation(fields:[residentId, tenantId], references:[id, tenantId], onDelete: Cascade)
+
+  @@unique([residentId, tenantId])
+  @@index([tenantId, status, expiresOn])
+}
+
+model ResidenceExportJob {
+  id              String    @id @default(uuid()) @db.Char(36)
+  tenantId        String    @db.Char(36)
+  templateVersion String    @default("asm_v1") @db.VarChar(40)
+  filtersJson     String    @db.Text
+  status          String    @default("queued") @db.VarChar(20)
+  rowCount        Int       @default(0)
+  fileId          String?   @db.Char(36)
+  outboxJobId     String?   @db.Char(36)
+  requestedById   String    @db.Char(36)
+  requestedByName String    @db.VarChar(120)
+  errorMessage    String?   @db.VarChar(500)
+  completedAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  tenant          Organization @relation(fields:[tenantId], references:[id], onDelete: Cascade)
+  file            FileObject?  @relation(fields:[fileId], references:[id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, status])
   @@index([fileId])
 }

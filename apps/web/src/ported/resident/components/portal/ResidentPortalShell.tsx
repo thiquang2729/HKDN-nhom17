@@ -501,9 +501,14 @@ export function ResidentPortalShell({
         <div className="relative mx-auto flex h-14 w-full max-w-5xl items-center justify-between gap-4 px-4 lg:h-16 lg:px-6">
           <Link
             href="/resident"
-            className="flex min-w-0 flex-col justify-center rounded-sm pr-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white lg:hidden"
+            className="flex min-w-0 items-center gap-2 rounded-sm pr-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white lg:hidden"
             aria-label="Về trang chủ cư dân"
           >
+            <img
+              src="/app-icon.png"
+              alt="HKDN"
+              className="size-7 shrink-0 rounded-md object-contain"
+            />
             <h1 className="truncate text-sm font-semibold tracking-tight text-white lg:text-base">
               {pageTitle}
             </h1>
@@ -511,14 +516,18 @@ export function ResidentPortalShell({
 
           <Link
             href="/resident"
-            className={`hidden items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors lg:inline-flex ${
+            className={`hidden items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors lg:inline-flex ${
               pathname === '/resident'
                 ? 'bg-white/15 text-white'
                 : 'text-white/80 hover:bg-white/10 hover:text-white'
             }`}
             aria-current={pathname === '/resident' ? 'page' : undefined}
           >
-            <Home className="h-4 w-4" />
+            <img
+              src="/app-icon.png"
+              alt="HKDN"
+              className="size-7 shrink-0 rounded-md object-contain"
+            />
             <span>Trang chủ</span>
           </Link>
 

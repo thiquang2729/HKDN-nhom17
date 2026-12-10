@@ -73,12 +73,6 @@ type Resident = {
 };
 
 const API = '/api/v1';
-const depositServiceOptions = [
-  { id: 'parking', label: 'Tiền giữ xe', amount: 100000 },
-  { id: 'trash', label: 'Tiền rác', amount: 50000 },
-  { id: 'wifi', label: 'Tiền WiFi', amount: 100000 },
-] as const;
-type DepositServiceId = (typeof depositServiceOptions)[number]['id'];
 const money = (v: string) =>
   `${new Intl.NumberFormat('vi-VN').format(Number(v))} đ`;
 const date = (v: string) =>
@@ -107,11 +101,6 @@ export function ReservationsManager() {
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<Hold | null>(null);
   const [selectedRoom, setSelectedRoom] = useState<ReservationRoom | null>(null);
-  const [depositServices, setDepositServices] = useState<DepositServiceId[]>([]);
-  const depositServicesTotal = depositServiceOptions.reduce(
-    (sum, service) => sum + (depositServices.includes(service.id) ? service.amount : 0),
-    0,
-  );
   const [conversionEvidenceUrl, setConversionEvidenceUrl] = useState<string | null>(null);
   const [evidencePreview, setEvidencePreview] = useState<PreviewEvidenceItem | null>(null);
   const [evidenceLoading, setEvidenceLoading] = useState<string | null>(null);
@@ -219,7 +208,6 @@ export function ReservationsManager() {
         }
       }
       setSelectedRoom(room);
-      setDepositServices([]);
       setConversionEvidenceUrl(proofUrl);
       setResidents(matches);
       setResidentId(matches.length === 1 ? (matches[0]?.id ?? '') : '');
@@ -493,30 +481,6 @@ export function ReservationsManager() {
                 ))}
               </dl>
             </section>
-            <fieldset disabled={saving} aria-label="Dịch vụ" className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-4">
-              {depositServiceOptions.map(service => (
-                <label key={service.id} className="flex min-w-0 cursor-pointer flex-col gap-1 text-sm text-foreground">
-                  <span className="flex items-center gap-2 font-medium">
-                    <span>{service.label}</span>
-                    <input
-                      type="checkbox"
-                      checked={depositServices.includes(service.id)}
-                      onChange={event => {
-                        const checked = event.target.checked;
-                        setDepositServices(current => checked ? [...current, service.id] : current.filter(id => id !== service.id));
-                      }}
-                      className="size-4 shrink-0 accent-primary cursor-pointer"
-                    />
-                  </span>
-                  <span className="tabular-nums text-muted-foreground">{money(String(service.amount))}</span>
-                </label>
-              ))}
-              <div className="flex flex-col gap-1 border-l border-border pl-3 text-sm text-foreground">
-                <span className="font-medium">Tổng tiền</span>
-                <output aria-live="polite" className="font-semibold tabular-nums text-primary">{money(String(depositServicesTotal))}</output>
-              </div>
-            </fieldset>
-            
             <p className="rounded border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-slate-800">
               Tiền cọc phòng: <strong className="font-semibold">{money(selected.amountVnd)}</strong>
             </p>

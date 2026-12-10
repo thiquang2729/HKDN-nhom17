@@ -380,3 +380,174 @@ export function openPrintableReportPdf(payload: ApiReportPdfExportPayload): bool
   popup.document.close();
   return true;
 }
+
+export type ApiAuditModuleKey =
+  | 'rooms'
+  | 'contracts'
+  | 'utilities'
+  | 'billing'
+  | 'payments'
+  | 'tickets'
+  | 'notices'
+  | 'settings'
+  | 'compliance'
+  | 'other';
+
+export interface ApiAuditLogItem {
+  id: string;
+  action: string;
+  actionLabel: string;
+  module: ApiAuditModuleKey;
+  moduleLabel: string;
+  isSensitive: boolean;
+  actorId: string | null;
+  actorName: string;
+  actorEmail: string | null;
+  actorRole: string | null;
+  targetId: string | null;
+  targetPath: string | null;
+  createdAt: string;
+}
+
+export interface ApiAuditLogsFilters {
+  from?: string | undefined;
+  to?: string | undefined;
+  module?: ApiAuditModuleKey | undefined;
+  actorId?: string | undefined;
+  q?: string | undefined;
+  page?: number | undefined;
+  pageSize?: number | undefined;
+}
+
+export interface ApiAuditLogsResponse {
+  items: ApiAuditLogItem[];
+  pagination: {
+    page: number;
+    pageSize: number;
+    totalItems: number;
+    totalPages: number;
+  };
+  summary: {
+    totalEvents: number;
+    sensitiveEvents: number;
+    uniqueActors: number;
+    latestEventAt: string | null;
+  };
+  filterOptions: {
+    actors: Array<{ id: string; name: string; email: string; role: string }>;
+    modules: Array<{ key: ApiAuditModuleKey; label: string; count: number }>;
+  };
+}
+
+function buildAuditFilterSearchParams(filters?: ApiAuditLogsFilters): URLSearchParams {
+  const query = new URLSearchParams();
+  if (filters?.from) query.set('from', filters.from);
+  if (filters?.to) query.set('to', filters.to);
+  if (filters?.module) query.set('module', filters.module);
+  if (filters?.actorId) query.set('actorId', filters.actorId);
+  if (filters?.q) query.set('q', filters.q);
+  if (filters?.page !== undefined) query.set('page', String(filters.page));
+  if (filters?.pageSize !== undefined) query.set('pageSize', String(filters.pageSize));
+  return query;
+}
+
+export async function fetchAuditLogsApi(
+  filters?: ApiAuditLogsFilters,
+): Promise<ApiAuditLogsResponse> {
+  const tenantId = await resolveTenantId();
+  const query = buildAuditFilterSearchParams(filters);
+  const suffix = query.toString() ? `?${query.toString()}` : '';
+  const response = await fetchWithSessionRefresh(`${API}/me/reports/audit-logs${suffix}`, {
+    credentials: 'include',
+    cache: 'no-store',
+    headers: {
+      'X-Tenant-Id': tenantId,
+    },
+  });
+  const body = (await response.json().catch(() => null)) as {
+    detail?: string;
+    data?: ApiAuditLogsResponse;
+  } | null;
+  if (!response.ok) {
+    throw new ReportsApiError(
+      response.status,
+      body?.detail || 'Không thể tải nhật ký kiểm toán hệ thống.',
+    );
+  }
+  return body!.data!;
+}
+
+export interface ApiAuditTargetDetail {
+  entityType: string;
+  title: string;
+  fields: Array<{ label: string; value: string }>;
+}
+
+export async function fetchAuditLogDetailApi(
+  eventId: string,
+): Promise<{ id: string; targetDetail: ApiAuditTargetDetail | null }> {
+  const tenantId = await resolveTenantId();
+  const response = await fetchWithSessionRefresh(
+    `${API}/me/reports/audit-logs/${encodeURIComponent(eventId)}`,
+    {
+      credentials: 'include',
+      cache: 'no-store',
+      headers: {
+        'X-Tenant-Id': tenantId,
+      },
+    },
+  );
+  const body = (await response.json().catch(() => null)) as {
+    detail?: string;
+    data?: { id: string; targetDetail: ApiAuditTargetDetail | null };
+  } | null;
+  if (!response.ok) {
+    throw new ReportsApiError(
+      response.status,
+      body?.detail || 'Không thể tải chi tiết sự kiện kiểm toán.',
+    );
+  }
+  return body!.data!;
+}
+
+export async function downloadAuditLogsCsvApi(
+  filters?: ApiAuditLogsFilters,
+): Promise<{ filename: string }> {
+  const tenantId = await resolveTenantId();
+  const query = buildAuditFilterSearchParams(filters);
+  const suffix = query.toString() ? `?${query.toString()}` : '';
+  const response = await fetchWithSessionRefresh(
+    `${API}/me/reports/audit-logs/export${suffix}`,
+    {
+      credentials: 'include',
+      cache: 'no-store',
+      headers: {
+        'X-Tenant-Id': tenantId,
+      },
+    },
+  );
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { detail?: string } | null;
+    throw new ReportsApiError(
+      response.status,
+      body?.detail || 'Không thể xuất file CSV nhật ký kiểm toán.',
+    );
+  }
+
+  const blob = await response.blob();
+  const disposition = response.headers.get('content-disposition') ?? '';
+  const matched = disposition.match(/filename="?([^"]+)"?/i);
+  const filename =
+    matched?.[1] ?? `nhat-ky-audit-${new Date().toISOString().slice(0, 10)}.csv`;
+
+  const url = window.URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.URL.revokeObjectURL(url);
+
+  return { filename };
+}

@@ -1,4 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
+import type { ObjectStorageAdapter } from '../../infrastructure/storage/r2-storage.js';
+import { executeResidencyExportJob } from '../compliance/compliance.service.js';
 
 export const MAX_OUTBOX_ATTEMPTS = 3;
 
@@ -11,6 +13,8 @@ export interface ProcessOutboxOptions {
   batchSize?: number | undefined;
   now?: Date | undefined;
   sendMail?: OutboxMailSender | undefined;
+  identitySecret?: string | undefined;
+  storage?: ObjectStorageAdapter | undefined;
 }
 
 export interface ProcessOutboxResult {
@@ -135,7 +139,17 @@ export async function processPendingOutboxJobs(
     claimed += 1;
 
     try {
-      await executeOutboxJob(db, job.tenantId, job.jobType, payload, options.sendMail);
+      await executeOutboxJob(
+        db,
+        job.tenantId,
+        job.jobType,
+        payload,
+        options.sendMail,
+        {
+          identitySecret: options.identitySecret,
+          storage: options.storage,
+        },
+      );
       await db.outboxJob.update({
         where: { id: job.id },
         data: {
@@ -173,6 +187,10 @@ async function executeOutboxJob(
   jobType: string,
   payload: Record<string, unknown>,
   sendMail?: OutboxMailSender,
+  residencyOptions?: {
+    identitySecret?: string | undefined;
+    storage?: ObjectStorageAdapter | undefined;
+  },
 ): Promise<void> {
   switch (jobType) {
     case 'invoice_pdf': {
@@ -324,6 +342,7 @@ async function executeOutboxJob(
     }
 
     case 'residency_export': {
+      await executeResidencyExportJob(db, tenantId, payload, residencyOptions);
       return;
     }
 
@@ -343,6 +362,8 @@ export function startOutboxWorker(
     intervalMs?: number | undefined;
     batchSize?: number | undefined;
     sendMail?: OutboxMailSender | undefined;
+    identitySecret?: string | undefined;
+    storage?: ObjectStorageAdapter | undefined;
   } = {},
 ): OutboxWorkerHandle {
   const intervalMs = Math.max(options.intervalMs ?? 5_000, 500);
@@ -354,6 +375,8 @@ export function startOutboxWorker(
     activeRun = processPendingOutboxJobs(db, {
       batchSize: options.batchSize ?? 25,
       sendMail: options.sendMail,
+      identitySecret: options.identitySecret,
+      storage: options.storage,
     })
       .catch((err) => {
         console.error(

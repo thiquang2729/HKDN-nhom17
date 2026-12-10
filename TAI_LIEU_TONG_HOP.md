@@ -1,8 +1,13 @@
 # HKDN — Tài liệu tổng hợp để code từ đầu
 
-Phân công hai người ở [docs/TWO_DEVELOPER_PLAN.md](docs/TWO_DEVELOPER_PLAN.md).
+> **Lưu ý đồng bộ (Cập nhật 2026-12-10):** Các chương bên dưới là **bản gộp khởi tạo ngày 2026-11-11** (mô tả đề xuất ban đầu dùng NestJS/Next.js/PostgreSQL/Redis và để sau VietQR/Webhook). Ứng dụng thực tế đã được triển khai và mở rộng đến `2026-12-10` với các thay đổi chính sau — vui lòng đọc **các tệp tài liệu độc lập đã được đồng bộ** làm nguồn chính thức:
+> - **Stack thực tế:** Express 5 + **MySQL / Prisma 6** ([schema.prisma](database/schema.prisma), 29 models, 18 migrations) + **React 19 / Vite 8 / Tailwind CSS 4 / shadcn** (`dashboard-01` & Resident Responsive 4 tab) + **Cloudflare R2** (+ local fallback dev) + **OutboxWorker in-process (SMTP Nodemailer)**. Xem [README.md](README.md), [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md), [.spec/design/03-technology-stack.md](.spec/design/03-technology-stack.md).
+> - **Tính năng đã nâng cấp & bổ sung so với bản 2026-11-11:** tích hợp **ApiPay VietQR & Webhook tự động gạch nợ** (`FR.02.1.2`, `FR.02.2.1`, `NFR.02`), **Chat 2 chiều theo phòng (SSE + shadcn `Bubble`)**, **Thông báo realtime Admin/Manager (SSE + chuông)**, giao diện đăng nhập `login-02`, trang hồ sơ `/admin/account` & `/resident/account`, sinh/giảm hàng loạt phòng `unconfigured` theo tầng (`roomCount`), quyết toán 2 chế độ (`paid_invoice` nhanh & `manual`), `ContractParticipant` & nhắc hết hạn hợp đồng 30/15 ngày. Xem [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md), [docs/CONTEXT.md](docs/CONTEXT.md), [docs/DESIGN.md](docs/DESIGN.md), [docs/ROLES.md](docs/ROLES.md).
+> - **Nhật ký triển khai & hạng mục còn mở:** xem [docs/HANDOFF.md](docs/HANDOFF.md) và [docs/TWO_DEVELOPER_PLAN.md](docs/TWO_DEVELOPER_PLAN.md) *(còn mở: `/admin/compliance` xuất cư trú `.xlsx`/tra cứu audit, đổi Email/SĐT cư dân qua OTP, đo thời lượng video MP4 server-side trên R2 và đồng bộ `.spec/api/openapi.yaml`)*.
 
-Đọc cùng SQL/Prisma/OpenAPI trong gói. Các chương dưới đây là bản gộp của tài liệu độc lập; liên kết đã được quy về gốc gói.
+Phân công hai người mới nhất ở [docs/TWO_DEVELOPER_PLAN.md](docs/TWO_DEVELOPER_PLAN.md).
+
+Các chương dưới đây giữ nguyên bản gộp tham khảo ban đầu; liên kết đã được quy về gốc gói.
 
 
 ---

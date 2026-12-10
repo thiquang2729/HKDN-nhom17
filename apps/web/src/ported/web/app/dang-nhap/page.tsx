@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { GalleryVerticalEnd } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import loginBuildingImg from '@/assets/login-building.jpg';
 import { LoginForm } from '@/components/login-form';
@@ -61,23 +60,22 @@ export default function Login() {
 
   return (
     <div className="grid min-h-svh bg-background lg:grid-cols-2">
-      <div className="flex flex-col gap-4 p-6 md:p-10">
-        <div className="flex justify-center gap-2 md:justify-start">
+      <div className="flex flex-col items-center justify-center p-6 md:p-10">
+        <div className="w-full max-w-xs space-y-6">
           <Link
             href="/dang-nhap"
-            className="flex items-center gap-2 font-medium text-foreground"
+            className="flex flex-col items-center gap-2 font-semibold text-foreground"
             aria-label="HKDN — Đăng nhập"
           >
-            <div className="flex size-6 items-center justify-center rounded-md bg-primary text-primary-foreground">
-              <GalleryVerticalEnd className="size-4" aria-hidden="true" />
-            </div>
-            <span>HKDN</span>
+            <img
+              src="/app-icon.png"
+              alt="HKDN"
+              className="size-20 rounded-2xl object-contain shadow-sm"
+            />
+            <span className="text-lg tracking-tight">HKDN</span>
           </Link>
-        </div>
 
-        <div className="flex flex-1 items-center justify-center">
-          <div className="w-full max-w-xs">
-            <LoginForm
+          <LoginForm
               email={email}
               password={password}
               busy={busy}
@@ -85,9 +83,8 @@ export default function Login() {
               success={success}
               onEmailChange={setEmail}
               onPasswordChange={setPassword}
-              onSubmit={submit}
-            />
-          </div>
+            onSubmit={submit}
+          />
         </div>
       </div>
 

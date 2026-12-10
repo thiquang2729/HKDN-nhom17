@@ -20,6 +20,8 @@ import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
 import { Skeleton } from '@/components/ui/skeleton';
+import { uploadFileApi } from '@/lib/files-api';
+import { isImageFile } from '@/lib/image-compression';
 
 type ChatRoom = {
   id: string;
@@ -380,29 +382,20 @@ export default function RoomChatWidget({
       let fileId: string | undefined;
       let mediaKind: string | undefined;
       if (file) {
-        if (
-          !file.type.startsWith('image/') &&
-          !file.type.startsWith('video/')
-        ) {
+        const isVideo = file.type.startsWith('video/');
+        const isImage = !isVideo && isImageFile(file);
+        if (!isImage && !isVideo) {
           throw new Error('Chỉ hỗ trợ gửi ảnh hoặc video.');
         }
-        if (file.size > 15 * 1024 * 1024) {
-          throw new Error('Ảnh/video phải nhỏ hơn 15 MB.');
+        if (isVideo && file.size > 15 * 1024 * 1024) {
+          throw new Error('Video phải nhỏ hơn 15 MB.');
         }
-        const form = new FormData();
-        form.append('file', file);
-        form.append('purpose', 'ticket_attachment');
-        if (tenantId) form.append('tenantId', tenantId);
-        const up = await fetch('/api/v1/me/files/upload', {
-          method: 'POST',
-          body: form,
-          credentials: 'include',
-          headers,
+        const uploaded = await uploadFileApi(file, 'ticket_attachment', {
+          tenantId: tenantId || undefined,
+          fileName: file.name,
         });
-        const ud = (await up.json()) as { id?: string; error?: string };
-        if (!up.ok) throw new Error(ud.error || 'Tải tệp lên thất bại.');
-        fileId = ud.id;
-        mediaKind = file.type.startsWith('image/') ? 'image' : 'video';
+        fileId = uploaded.id;
+        mediaKind = isImage ? 'image' : 'video';
       }
       const r = await fetch(
         `/api/v1/mc/chat/rooms/${encodeURIComponent(roomId)}/messages`,
@@ -618,10 +611,6 @@ export default function RoomChatWidget({
           if (!image) return; // Preserve ordinary text paste.
           e.preventDefault();
           if (busy) return;
-          if (image.size > 15 * 1024 * 1024) {
-            setError('Ảnh/video phải nhỏ hơn 15 MB.');
-            return;
-          }
           setError('');
           setDraftImage({
             roomId,

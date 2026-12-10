@@ -9,10 +9,11 @@ export const FILE_PURPOSES = [
   'ticket_cost_evidence',
   'ticket_attachment',
   'notice_attachment',
+  'residency_export',
 ] as const;
 
 export type FilePurpose = (typeof FILE_PURPOSES)[number];
-export type FileMediaKind = 'image' | 'pdf' | 'video';
+export type FileMediaKind = 'image' | 'pdf' | 'video' | 'spreadsheet';
 
 export interface PurposeRule {
   allowedMimes: ReadonlySet<string>;
@@ -34,6 +35,10 @@ const TICKET_MEDIA_MIMES = new Set([
   'video/mp4',
   'video/webm',
 ]);
+
+const XLSX_MIME =
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const SPREADSHEET_MIMES = new Set([XLSX_MIME]);
 
 export const PURPOSE_RULES: Record<FilePurpose, PurposeRule> = {
   avatar: {
@@ -69,6 +74,11 @@ export const PURPOSE_RULES: Record<FilePurpose, PurposeRule> = {
   notice_attachment: {
     allowedMimes: IMAGE_AND_PDF_MIMES,
     maxBytes: 5 * 1024 * 1024,
+    requiresTenant: true,
+  },
+  residency_export: {
+    allowedMimes: SPREADSHEET_MIMES,
+    maxBytes: 10 * 1024 * 1024,
     requiresTenant: true,
   },
 };
@@ -128,6 +138,15 @@ export function detectMimeFromMagicBytes(buf: Buffer): string | null {
   ) {
     return 'video/webm';
   }
+  // XLSX / OpenXML ZIP container: PK\x03\x04
+  if (
+    buf[0] === 0x50 &&
+    buf[1] === 0x4b &&
+    buf[2] === 0x03 &&
+    buf[3] === 0x04
+  ) {
+    return XLSX_MIME;
+  }
 
   return null;
 }
@@ -135,6 +154,7 @@ export function detectMimeFromMagicBytes(buf: Buffer): string | null {
 export function deriveMediaKind(mimeType: string): FileMediaKind {
   if (mimeType === 'application/pdf') return 'pdf';
   if (mimeType.startsWith('video/')) return 'video';
+  if (mimeType === XLSX_MIME) return 'spreadsheet';
   return 'image';
 }
 
@@ -152,6 +172,8 @@ export function extensionForMime(mimeType: string): string {
       return 'mp4';
     case 'video/webm':
       return 'webm';
+    case XLSX_MIME:
+      return 'xlsx';
     default:
       return 'bin';
   }

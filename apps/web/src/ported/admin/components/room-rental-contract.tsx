@@ -1,5 +1,6 @@
 import { FileText, Printer, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
+import { Button } from '@/components/ui/button';
 import './room-rental-contract.css';
 
 export type RentalContractRoom = {
@@ -26,7 +27,12 @@ function currency(value: string) {
 }
 
 export function RoomRentalContractLink({ onClick }: { onClick: () => void }) {
-  return <button type="button" onClick={onClick} className="contract-open-link"><FileText className="h-4 w-4" aria-hidden="true"/><span>Hợp đồng thuê nhà</span></button>;
+  return (
+    <Button type="button" variant="outline" className="w-full" onClick={onClick}>
+      <FileText data-icon="inline-start" aria-hidden="true" />
+      Hợp đồng thuê nhà
+    </Button>
+  );
 }
 
 export function RoomRentalContractPreview({ room, onClose, readOnly = false }: { room: RentalContractRoom; onClose: () => void; readOnly?: boolean }) {
@@ -47,7 +53,10 @@ export function RoomRentalContractPreview({ room, onClose, readOnly = false }: {
   const preview = <div className={readOnly ? "contract-preview-overlay resident-contract-preview" : "contract-preview-overlay"} role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="contract-preview-toolbar" role="toolbar" aria-label="Thao tác hợp đồng">
       <p><FileText className="h-4 w-4"/> Hợp đồng phòng {code}</p>
-      <div><button type="button" onClick={() => window.print()}><Printer className="h-4 w-4"/> In hợp đồng</button><button type="button" onClick={onClose} aria-label="Đóng bản xem"><X className="h-4 w-4"/> Đóng</button></div>
+      <div className="flex items-center gap-2">
+        <Button type="button" size="sm" onClick={() => window.print()}><Printer data-icon="inline-start" />In hợp đồng</Button>
+        <Button type="button" variant="outline" size="sm" onClick={onClose} aria-label="Đóng bản xem"><X data-icon="inline-start" />Đóng</Button>
+      </div>
     </div>
 
     <article className="rental-contract-page" contentEditable={!readOnly} suppressContentEditableWarning>
@@ -60,117 +69,100 @@ export function RoomRentalContractPreview({ room, onClose, readOnly = false }: {
       </header>
 
       <section className="contract-preamble">
-        <p>Căn cứ Bộ luật Dân sự ngày 24 tháng 11 năm 2015;</p>
-        <p>Căn cứ Luật Kinh doanh bất động sản ngày 28 tháng 11 năm 2023;</p>
-        <p>Căn cứ nhu cầu thuê và cho thuê nhà ở, cùng sự tự nguyện của các bên.</p>
-        <p>Hai bên lập hợp đồng đối với phòng <strong>{code}</strong>, tầng <strong>{floor}</strong>, loại <strong>{type}</strong>, sức chứa tối đa <strong>{capacity}</strong>, gồm:</p>
+        <p>Căn cứ Bộ luật Dân sự số 91/2015/QH13 ngày 24 tháng 11 năm 2015;</p>
+        <p>Căn cứ Luật Nhà ở số 27/2023/QH15 ngày 27 tháng 11 năm 2023;</p>
+        <p>Căn cứ Luật Cư trú số 68/2020/QH14 ngày 13 tháng 11 năm 2020 và các văn bản hướng dẫn thi hành;</p>
+        <p>Căn cứ nhu cầu và sự tự nguyện thỏa thuận của các bên.</p>
+        <p>Hôm nay, ngày {editable('Ngày lập hợp đồng')} tháng {editable('Tháng lập hợp đồng')} năm {editable('Năm lập hợp đồng')}, tại {room.propertyAddress || editable('Địa điểm lập hợp đồng')}, chúng tôi gồm:</p>
       </section>
 
       <section className="contract-section">
         <h2>I. BÊN CHO THUÊ NHÀ Ở (BÊN A)</h2>
-        <p>- Tên tổ chức, cá nhân: {editable('Tên bên cho thuê')}</p>
-        <p>- Người đại diện: {editable('Người đại diện')} · Chức vụ: {editable('Chức vụ')}</p>
-        <p>- CCCD/Hộ chiếu/Mã số doanh nghiệp: {editable('Giấy tờ bên cho thuê')}</p>
-        <p>- Địa chỉ: {editable('Địa chỉ bên cho thuê')}</p>
+        <p>- Tên tổ chức / Ông (Bà): {editable('Tên bên cho thuê')}</p>
+        <p>- Người đại diện (nếu là tổ chức): {editable('Người đại diện')} · Chức vụ: {editable('Chức vụ')}</p>
+        <p>- Số CCCD / Định danh cá nhân / MSDN: {editable('Giấy tờ bên cho thuê')} · Ngày cấp: {editable('Ngày cấp Bên A')} · Nơi cấp: {editable('Nơi cấp Bên A')}</p>
+        <p>- Địa chỉ thường trú / trụ sở: {editable('Địa chỉ bên cho thuê')}</p>
         <p>- Điện thoại: {editable('Điện thoại bên cho thuê')} · Email: {editable('Email bên cho thuê')}</p>
         <h2>II. BÊN THUÊ NHÀ Ở (BÊN B)</h2>
-        <p>- Người thuê phòng <strong>{code}</strong> ({room.occupants}/{room.capacity} người theo sức chứa):</p>
+        <p>- Danh sách người thuê phòng <strong>{code}</strong> ({room.occupants}/{room.capacity} người theo sức chứa; người đứng tên đầu tiên là đại diện ký hợp đồng và thanh toán):</p>
         <ol className="contract-tenant-list">{tenantRows}</ol>
-        <p>- Địa chỉ cư trú: {editable('Địa chỉ bên thuê')}</p>
+        <p>- Ngày cấp CCCD: {editable('Ngày cấp Bên B')} · Nơi cấp: {editable('Nơi cấp Bên B')}</p>
+        <p>- Địa chỉ thường trú: {editable('Địa chỉ thường trú bên thuê')}</p>
         <p>- Điện thoại liên hệ: {editable('Điện thoại bên thuê')} · Email: {editable('Email bên thuê')}</p>
-        <p>Hai bên thống nhất ký hợp đồng thuê nhà ở với các điều khoản sau:</p>
+        <p>Hai bên cùng thống nhất ký kết Hợp đồng thuê nhà ở với các điều khoản theo Điều 163 Luật Nhà ở 2023 như sau:</p>
       </section>
 
       <section className="contract-section">
-        <h2>Điều 1. Thông tin nhà ở cho thuê</h2>
-        <p>1. Loại nhà ở: <strong>{type}</strong>.</p>
-        <p>2. Địa chỉ nhà/tòa nhà: {room.propertyAddress || editable('Địa chỉ nhà hoặc tòa nhà')}.</p>
-        <p>3. Phòng thuê: <strong>{code}</strong>, tại tầng <strong>{floor}</strong>.</p>
-        <p>4. Diện tích sử dụng: <strong>{area}</strong>; sức chứa tối đa: <strong>{capacity}</strong>.</p>
-        <p>5. Hiện trạng, công năng và trang thiết bị bàn giao: {editable('Hiện trạng và trang thiết bị')}.</p>
-        <p>6. Bên thuê xác nhận đã kiểm tra hiện trạng nhà ở và nhận bàn giao theo thỏa thuận của hai bên.</p>
+        <h2>Điều 1. Đặc điểm nhà ở cho thuê và tài sản bàn giao</h2>
+        <p>1. Địa chỉ nhà/tòa nhà: {room.propertyAddress || editable('Địa chỉ nhà hoặc tòa nhà')}.</p>
+        <p>2. Phòng cho thuê: <strong>{code}</strong>, tầng <strong>{floor}</strong>, loại phòng: <strong>{type}</strong>.</p>
+        <p>3. Diện tích sử dụng riêng: <strong>{area}</strong>; sức chứa tối đa: <strong>{capacity}</strong>.</p>
+        <p>4. Hiện trạng, trang thiết bị bàn giao kèm theo: {editable('Hiện trạng và trang thiết bị bàn giao')}.</p>
+        <p>5. Chỉ số đồng hồ bàn giao ban đầu — Điện: {editable('Chỉ số điện đầu')} kWh; Nước: {editable('Chỉ số nước đầu')} m³.</p>
+        <p>6. Bên B xác nhận đã kiểm tra hiện trạng phòng, trang thiết bị và nhận bàn giao đúng thực tế.</p>
       </section>
 
       <section className="contract-section">
-        <h2>Điều 2. Giá thuê và tiền đặt cọc</h2>
-        <p>1. Tiền thuê phòng <strong>{code}</strong> là <strong>{rent}/tháng</strong> (bằng chữ: {editable('Tiền thuê bằng chữ')}). Đây là mức tiền thuê cố định cho toàn bộ phòng, không nhân theo số người cùng thuê.</p>
-        <p>2. Tiền đặt cọc là <strong>{deposit}</strong> (bằng chữ: {editable('Tiền cọc bằng chữ')}), thanh toán khi ký hợp đồng. Việc hoàn trả hoặc khấu trừ tiền cọc khi chấm dứt hợp đồng thực hiện theo thỏa thuận và nghĩa vụ còn lại của các bên.</p>
-        <p>3. Tiền điện, nước, internet, phí dịch vụ và khoản sử dụng riêng do Bên B thanh toán theo mức sử dụng/thỏa thuận: {editable('Chi phí dịch vụ')}.</p>
+        <h2>Điều 2. Mục đích thuê và quy định ở ghép</h2>
+        <p>1. Bên B thuê phòng <strong>{code}</strong> duy nhất vào mục đích để ở; không sử dụng vào mục đích kinh doanh trái phép hoặc vi phạm pháp luật.</p>
+        <p>2. Số người cư trú tối đa là <strong>{capacity}</strong> (hiện ghi nhận <strong>{room.occupants}/{room.capacity} người</strong>). Trong thời hạn hợp đồng, việc thêm người ở ghép hoặc có thành viên rời đi phải nằm trong giới hạn sức chứa, được Bên A chấp thuận và thực hiện khai báo lưu trú/đăng ký tạm trú theo quy định.</p>
+        <p>3. Bên B không được tự ý cho thuê lại, chuyển nhượng hợp đồng hoặc thay đổi kết cấu phòng khi chưa có sự đồng ý bằng văn bản của Bên A.</p>
       </section>
 
       <section className="contract-section">
-        <h2>Điều 3. Phương thức và thời hạn thanh toán</h2>
-        <p>1. Phương thức thanh toán: {editable('Phương thức thanh toán')} (tiền mặt/chuyển khoản).</p>
-        <p>2. Tiền thuê được thanh toán vào ngày {editable('Ngày thanh toán')} hằng tháng, cho kỳ thuê từ {editable('Ngày bắt đầu kỳ thuê')} đến {editable('Ngày kết thúc kỳ thuê')}.</p>
-        <p>3. Thông tin tài khoản hoặc thỏa thuận khác: {editable('Thông tin thanh toán')}.</p>
+        <h2>Điều 3. Thời hạn thuê, bàn giao và gia hạn</h2>
+        <p>1. Thời hạn thuê của hợp đồng theo thông tin cư trú đã ghi nhận:</p>
+        {room.tenants.length ? <ul className="contract-tenant-list">{room.tenants.map((tenant, index) => <li key={`${tenant.name}-${index}`}><strong>{tenant.name}</strong>: từ ngày <strong>{new Intl.DateTimeFormat('vi-VN').format(new Date(`${tenant.startsOn.slice(0, 10)}T00:00:00`))}</strong> đến ngày <strong>{new Intl.DateTimeFormat('vi-VN').format(new Date(`${tenant.endsOn.slice(0, 10)}T00:00:00`))}</strong>.</li>)}</ul> : <p>Từ ngày {editable('Ngày bắt đầu thuê')} đến ngày {editable('Ngày hết hạn thuê')}.</p>}
+        <p>2. Thời điểm bàn giao phòng và chìa khóa: ngày {editable('Ngày bàn giao')}.</p>
+        <p>3. Khi hết thời hạn thuê, nếu Bên B có nhu cầu tiếp tục thuê và Bên A đồng ý, hai bên lập phụ lục gia hạn hoặc ký hợp đồng mới trước ngày hết hạn ít nhất 15 ngày.</p>
       </section>
 
       <section className="contract-section">
-        <h2>Điều 4. Thời hạn thuê và bàn giao</h2>
-        <p>1. Ngày đăng ký thuê và ngày hết hạn theo từng người thuê trong phòng:</p>
-        {room.tenants.length ? <ul className="contract-tenant-list">{room.tenants.map((tenant, index) => <li key={`${tenant.name}-${index}`}><strong>{tenant.name}</strong>: ngày đăng ký <strong>{new Intl.DateTimeFormat('vi-VN').format(new Date(`${tenant.startsOn.slice(0, 10)}T00:00:00`))}</strong>; ngày hết hạn <strong>{new Intl.DateTimeFormat('vi-VN').format(new Date(`${tenant.endsOn.slice(0, 10)}T00:00:00`))}</strong>.</li>)}</ul> : <p>Chưa có người thuê được gán. Ngày đăng ký: {editable('Ngày đăng ký thuê')}; ngày hết hạn: {editable('Ngày hết hạn thuê')}.</p>}
-        <p>2. Thời điểm bàn giao nhà: ngày {editable('Ngày bàn giao')}.</p>
-        <p>3. Hồ sơ, chìa khóa và tài sản bàn giao kèm theo: {editable('Tài sản bàn giao')}.</p>
+        <h2>Điều 4. Giá thuê, tiền đặt cọc và phương thức thanh toán</h2>
+        <p>1. <strong>Giá thuê phòng:</strong> <strong>{rent}/tháng</strong> (bằng chữ: {editable('Tiền thuê bằng chữ')}). Mức giá này áp dụng cố định cho toàn bộ phòng <strong>{code}</strong>, không tính nhân theo đầu người.</p>
+        <p>2. <strong>Tiền đặt cọc (Điều 328 Bộ luật Dân sự 2015):</strong> <strong>{deposit}</strong> (bằng chữ: {editable('Tiền cọc bằng chữ')}), tính một lần cho cả phòng, không thu thêm cọc theo từng người ở ghép. Trường hợp một thành viên ở ghép rời phòng mà vẫn còn người thuê tiếp tục thực hiện hợp đồng, hợp đồng và khoản tiền cọc phòng vẫn được giữ nguyên cho đến khi thanh lý trả phòng.</p>
+        <p>3. <strong>Chi phí dịch vụ:</strong> Tiền điện, nước, internet, vệ sinh, gửi xe và các dịch vụ sử dụng riêng khác do Bên B thanh toán theo chỉ số thực tế/biểu phí thỏa thuận: {editable('Đơn giá điện, nước và phí dịch vụ')}.</p>
+        <p>4. <strong>Phương thức và kỳ thanh toán:</strong> Thanh toán bằng {editable('Tiền mặt / Chuyển khoản')} vào ngày {editable('Ngày thanh toán')} hằng tháng. Thông tin tài khoản nhận thanh toán: {editable('Số tài khoản / Ngân hàng / Chủ tài khoản')}.</p>
       </section>
 
       <section className="contract-section">
-        <h2>Điều 5. Mục đích và quy định sử dụng</h2>
-        <p>1. Những người có tên tại Điều II được cư trú tại phòng <strong>{code}</strong>. Sức chứa tối đa là <strong>{capacity}</strong>; hiện có <strong>{room.occupants}/{room.capacity} người</strong> được ghi nhận.</p>
-        <p>2. Bên B giữ gìn tài sản, tuân thủ nội quy an ninh, vệ sinh, phòng cháy chữa cháy và quy định của nhà/tòa nhà.</p>
-        <p>3. Không tự ý sửa chữa, cải tạo, cho thuê lại hoặc chuyển giao hợp đồng nếu chưa có sự đồng ý bằng văn bản của Bên A.</p>
-        <p>4. Thỏa thuận bổ sung: {editable('Quy định sử dụng bổ sung')}.</p>
+        <h2>Điều 5. Quyền và nghĩa vụ của Bên A (Bên cho thuê)</h2>
+        <p>1. Bàn giao phòng và trang thiết bị đúng thời hạn, hiện trạng; bảo đảm quyền sử dụng nhà ở ổn định, hợp pháp cho Bên B trong suốt thời hạn thuê.</p>
+        <p>2. Bảo trì, sửa chữa các hư hỏng kết cấu hoặc hệ thống kỹ thuật không do lỗi của Bên B; thông báo trước cho Bên B khi cần kiểm tra hoặc sửa chữa phòng (trừ trường hợp khẩn cấp về PCCC, điện, nước).</p>
+        <p>3. Phối hợp, xác nhận và hướng dẫn Bên B thực hiện thông báo lưu trú, đăng ký tạm trú theo Luật Cư trú 2020.</p>
+        <p>4. Được nhận đủ tiền thuê, tiền cọc và chi phí dịch vụ đúng hạn; yêu cầu Bên B chấp hành nội quy và bồi thường thiệt hại do lỗi của Bên B gây ra.</p>
+        <p>5. Hoàn trả đầy đủ tiền đặt cọc còn lại cho Bên B sau khi đối chiếu công nợ, chi phí cuối kỳ và kiểm tra hiện trạng bàn giao phòng khi thanh lý hợp đồng.</p>
       </section>
 
       <section className="contract-section">
-        <h2>Điều 6. Quyền và nghĩa vụ của Bên A</h2>
-        <p>1. Bàn giao nhà ở đúng hiện trạng và thời hạn đã thỏa thuận; bảo đảm Bên B được sử dụng ổn định trong thời hạn thuê.</p>
-        <p>2. Bảo trì, sửa chữa các hư hỏng không do lỗi của Bên B; thông báo trước khi cần kiểm tra hoặc sửa chữa nhà ở, trừ trường hợp khẩn cấp.</p>
-        <p>3. Nhận đủ tiền thuê và các khoản phải trả; yêu cầu Bên B sử dụng, bảo quản nhà đúng thỏa thuận.</p>
-        <p>4. Thực hiện các quyền, nghĩa vụ khác theo hợp đồng và quy định pháp luật.</p>
+        <h2>Điều 6. Quyền và nghĩa vụ của Bên B (Bên thuê)</h2>
+        <p>1. Nhận phòng đúng thỏa thuận; yêu cầu Bên A sửa chữa kịp thời các hư hỏng không do lỗi của Bên B.</p>
+        <p>2. Thanh toán đầy đủ, đúng hạn tiền thuê phòng <strong>{rent}/tháng</strong> và các khoản chi phí dịch vụ theo Điều 4.</p>
+        <p>3. Cung cấp trung thực giấy tờ tùy thân (CCCD/Định danh điện tử VNeID) cho Bên A để thực hiện khai báo lưu trú trong ngày đến ở và đăng ký tạm trú khi lưu trú từ 30 ngày trở lên theo Luật Cư trú 2020.</p>
+        <p>4. Giữ gìn phòng và tài sản bàn giao; tuân thủ nghiêm quy định về an ninh trật tự, vệ sinh chung và <strong>phòng cháy chữa cháy (PCCC)</strong>; không tàng trữ chất cháy nổ, chất cấm.</p>
+        <p>5. Bồi thường thiệt hại đối với tài sản bị hư hỏng, mất mát do lỗi của mình và bàn giao lại phòng đúng hiện trạng khi kết thúc hợp đồng.</p>
       </section>
 
       <section className="contract-section">
-        <h2>Điều 7. Quyền và nghĩa vụ của Bên B</h2>
-        <p>1. Nhận nhà đúng thỏa thuận; yêu cầu Bên A sửa chữa hư hỏng không do lỗi của mình gây ra.</p>
-        <p>2. Thanh toán đầy đủ, đúng hạn tiền thuê <strong>{rent}/tháng</strong> và các chi phí đã thỏa thuận.</p>
-        <p>3. Sử dụng nhà đúng mục đích, giữ gìn tài sản; bồi thường thiệt hại do lỗi của mình gây ra và trả nhà khi hợp đồng kết thúc.</p>
-        <p>4. Không tự ý thay đổi kết cấu, cho thuê lại hoặc chuyển nhượng hợp đồng khi chưa được Bên A chấp thuận bằng văn bản.</p>
+        <h2>Điều 7. Chấm dứt, đơn phương chấm dứt hợp đồng và xử lý tiền cọc</h2>
+        <p>1. Hợp đồng chấm dứt khi hết thời hạn thuê mà không gia hạn, theo thỏa thuận bằng văn bản của hai bên, hoặc các trường hợp khác theo Điều 171 Luật Nhà ở 2023.</p>
+        <p>2. <strong>Đơn phương chấm dứt hợp đồng (Điều 172 Luật Nhà ở 2023):</strong></p>
+        <p>- Bên A có quyền đơn phương chấm dứt hợp đồng nếu Bên B không trả tiền thuê theo thỏa thuận từ 03 tháng trở lên không có lý do chính đáng; sử dụng phòng sai mục đích; tự ý cải tạo, đục phá kết cấu; cho thuê lại trái phép; hoặc vi phạm nghiêm trọng nội quy an ninh, PCCC dù đã được nhắc nhở bằng văn bản.</p>
+        <p>- Bên B có quyền đơn phương chấm dứt hợp đồng nếu Bên A không sửa chữa hư hỏng nặng ảnh hưởng đến an toàn sử dụng; tăng giá thuê bất hợp lý hoặc không thông báo trước theo thỏa thuận.</p>
+        <p>3. <strong>Thời hạn báo trước (Khoản 4 Điều 172 Luật Nhà ở 2023):</strong> Bên đơn phương chấm dứt hợp đồng phải thông báo bằng văn bản cho bên kia biết trước <strong>ít nhất 30 (ba mươi) ngày</strong>, trừ trường hợp hai bên có thỏa thuận khác: {editable('Thỏa thuận báo trước khác (nếu có)')}.</p>
+        <p>4. <strong>Xử lý tiền cọc:</strong> Nếu Bên B chấm dứt hợp đồng trước hạn mà không báo trước đúng thời hạn hoặc vi phạm nghiêm trọng nghĩa vụ hợp đồng thì mất toàn bộ tiền cọc (trừ trường hợp lỗi do Bên A). Nếu Bên A đơn phương chấm dứt trái thỏa thuận thì phải hoàn trả tiền cọc và bồi thường cho Bên B theo thỏa thuận: {editable('Mức phạt / bồi thường vi phạm')}.</p>
       </section>
 
       <section className="contract-section">
-        <h2>Điều 8. Trách nhiệm do vi phạm hợp đồng</h2>
-        <p>Bên vi phạm nghĩa vụ phải khắc phục vi phạm và bồi thường thiệt hại thực tế do lỗi của mình gây ra. Trường hợp bất khả kháng, các bên thông báo cho nhau và cùng thỏa thuận phương án xử lý.</p>
-        <p>Thỏa thuận cụ thể về vi phạm: {editable('Trách nhiệm khi vi phạm')}.</p>
-      </section>
-
-      <section className="contract-section">
-        <h2>Điều 9. Phạt vi phạm</h2>
-        <p>Mức phạt và cách xử lý khi vi phạm: {editable('Mức phạt vi phạm')}.</p>
-      </section>
-
-      <section className="contract-section">
-        <h2>Điều 10. Chấm dứt hợp đồng và xử lý tiền cọc</h2>
-        <p>1. Hợp đồng chấm dứt khi hết thời hạn, theo thỏa thuận bằng văn bản, hoặc theo trường hợp chấm dứt được pháp luật quy định.</p>
-        <p>2. Khi chấm dứt, Bên B bàn giao lại nhà và tài sản; hai bên đối chiếu công nợ, chi phí và khoản thiệt hại (nếu có) trước khi hoàn trả tiền cọc còn lại.</p>
-        <p>3. Thời hạn báo trước và thỏa thuận khác: {editable('Thỏa thuận chấm dứt')}.</p>
-      </section>
-
-      <section className="contract-section">
-        <h2>Điều 11. Giải quyết tranh chấp</h2>
-        <p>Tranh chấp phát sinh được ưu tiên giải quyết thông qua thương lượng. Nếu không đạt được thỏa thuận, mỗi bên có quyền yêu cầu cơ quan có thẩm quyền giải quyết theo quy định pháp luật.</p>
-      </section>
-
-      <section className="contract-section">
-        <h2>Điều 12. Hiệu lực hợp đồng</h2>
-        <p>1. Hợp đồng có hiệu lực từ ngày {editable('Ngày hợp đồng có hiệu lực')}.</p>
-        <p>2. Hợp đồng được lập thành {editable('Số bản hợp đồng')} bản có giá trị như nhau; mỗi bên giữ {editable('Số bản mỗi bên giữ')} bản.</p>
-        <p>3. Phụ lục, biên bản bàn giao và văn bản sửa đổi có chữ ký của hai bên là bộ phận không tách rời hợp đồng.</p>
-        <p>4. Hai bên xác nhận đã đọc, hiểu và tự nguyện ký kết hợp đồng này.</p>
+        <h2>Điều 8. Giải quyết tranh chấp và hiệu lực hợp đồng</h2>
+        <p>1. Mọi tranh chấp phát sinh được ưu tiên giải quyết bằng thương lượng, hòa giải. Trường hợp không thỏa thuận được, mỗi bên có quyền khởi kiện tại Tòa án nhân dân có thẩm quyền theo quy định pháp luật Việt Nam.</p>
+        <p>2. Mọi sửa đổi, bổ sung (bao gồm danh sách người ở ghép, điều chỉnh dịch vụ, gia hạn) phải được lập thành phụ lục có xác nhận của hai bên và là bộ phận không tách rời hợp đồng.</p>
+        <p>3. Hợp đồng có hiệu lực kể từ ngày {editable('Ngày hiệu lực hợp đồng')}, được lập thành <strong>02 (hai) bản</strong> có giá trị pháp lý như nhau, mỗi bên giữ <strong>01 (một) bản</strong>.</p>
       </section>
 
       <footer className="contract-signatures">
-        <div><strong>BÊN THUÊ (BÊN B)</strong><span>(Ký, ghi rõ họ tên)</span><br/><br/><br/><span>{editable('Họ tên bên thuê ký')}</span></div>
         <div><strong>BÊN CHO THUÊ (BÊN A)</strong><span>(Ký, ghi rõ họ tên)</span><br/><br/><br/><span>{editable('Họ tên bên cho thuê ký')}</span></div>
+        <div><strong>BÊN THUÊ (BÊN B)</strong><span>(Ký, ghi rõ họ tên)</span><br/><br/><br/><span>{editable('Họ tên bên thuê ký')}</span></div>
       </footer>
       {readOnly && <p className="contract-footer-note">Bản mẫu từ thông tin hợp đồng hiện có; chưa thay thế hợp đồng đã ký.</p>}
     </article>
