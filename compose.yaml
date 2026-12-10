@@ -1,20 +1,50 @@
 name: hkdn
+
 services:
+  db:
+    image: mariadb:11
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-buffer-pool-size=128M
+      - --max-connections=60
+    environment:
+      MARIADB_DATABASE: ${MYSQL_DATABASE:-hkdn_db}
+      MARIADB_USER: ${MYSQL_USER:-hkdn_user}
+      MARIADB_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+      MARIADB_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+    volumes:
+      - hkdn_db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   api:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    init: true
+    depends_on:
+      db:
+        condition: service_healthy
     environment:
-      NODE_ENV: development
+      NODE_ENV: ${NODE_ENV:-production}
       HOST: 0.0.0.0
       PORT: 3000
-      WEB_ORIGIN: http://localhost:8180
-      DATABASE_URL: ${DATABASE_URL_DOCKER:?Configure MySQL host.docker.internal URL for Docker}
-      APP_SECRET: ${APP_SECRET:?Run npm run setup:local}
-      MAIL_TRANSPORT: ${MAIL_TRANSPORT:-local}
+      WEB_ORIGIN: ${WEB_ORIGIN:?Set WEB_ORIGIN in .env (e.g. https://yourdomain.com or http://180.93.195.101)}
+      DATABASE_URL: mysql://${MYSQL_USER:-hkdn_user}:${MYSQL_PASSWORD}@db:3306/${MYSQL_DATABASE:-hkdn_db}
+      APP_SECRET: ${APP_SECRET:?Set APP_SECRET (64 hex chars) in .env}
+      ALLOW_PUBLIC_REGISTRATION: ${ALLOW_PUBLIC_REGISTRATION:-false}
+      HKDN_LOCAL_STORAGE_DIR: /app/.local/uploads
+      HKDN_LOCAL_PAYMENT_TEST: ${HKDN_LOCAL_PAYMENT_TEST:-false}
+      MAIL_TRANSPORT: ${MAIL_TRANSPORT:-smtp}
       SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_SECURE: ${SMTP_SECURE:-true}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       MAIL_FROM: ${MAIL_FROM:-HKDN <no-reply@hkdn.local>}
@@ -24,10 +54,31 @@ services:
       R2_BUCKET_NAME: ${R2_BUCKET_NAME:-}
       R2_ENDPOINT: ${R2_ENDPOINT:-}
       R2_PRESIGNED_TTL_SECONDS: ${R2_PRESIGNED_TTL_SECONDS:-900}
-    init: true
+      APIPAY_BASE_URL: ${APIPAY_BASE_URL:-https://app.apipay.vn}
+      APIPAY_ACCESS_KEY: ${APIPAY_ACCESS_KEY:-}
+      APIPAY_SECRET_KEY: ${APIPAY_SECRET_KEY:-}
+      APIPAY_BANK_PUBLIC_ID: ${APIPAY_BANK_PUBLIC_ID:-}
+      APIPAY_WEBHOOK_SECRET: ${APIPAY_WEBHOOK_SECRET:-}
+    volumes:
+      - hkdn_uploads:/app/.local/uploads
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/health/ready || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
   web:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
-    ports: ['127.0.0.1:8180:8080']
-    depends_on: [api]
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-80}:8080"
+
+volumes:
+  hkdn_db_data:
+  hkdn_uploads:
