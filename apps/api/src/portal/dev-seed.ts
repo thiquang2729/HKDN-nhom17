@@ -1,34 +1,46 @@
 import type { PrismaClient } from '@prisma/client';
 import { hashPassword } from './security.js';
 
-const DEFAULT_PASSWORD = '123456789dev';
-const DEFAULT_OWNERS = [
-  { email: 'admin@hkdn.com', displayName: 'Admin HKDN', organizationName: 'HKDN' },
-  { email: 'quangthi@admin.com', displayName: 'Quang Thi', organizationName: 'HKDN Living' },
-  { email: 'vinhquang@admin.com', displayName: 'Vĩnh Quang', organizationName: 'HKDN Living - Vĩnh Quang' },
-] as const;
-
-/** Create the source project’s local demo owners only when their accounts are absent. */
+/**
+ * Optionally create an initial admin account from environment variables
+ * (`SEED_ADMIN_EMAIL` & `SEED_ADMIN_PASSWORD`) when absent.
+ * Never hardcode credentials in source code.
+ */
 export async function seedDevelopmentOwners(db: PrismaClient): Promise<void> {
-  for (const owner of DEFAULT_OWNERS) {
-    const existing = await db.user.findUnique({ where: { email: owner.email }, select: { id: true } });
-    if (existing) continue;
+  const email = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase();
+  const password = process.env.SEED_ADMIN_PASSWORD;
+  if (!email || !password || password.length < 12) {
+    return;
+  }
 
-    await db.user.create({
-      data: {
-        email: owner.email,
-        displayName: owner.displayName,
-        passwordHash: await hashPassword(DEFAULT_PASSWORD),
-        status: 'active',
-        emailVerifiedAt: new Date(),
-        memberships: {
-          create: {
-            role: 'landlord',
-            status: 'active',
-            tenant: { create: { name: owner.organizationName, address: 'Địa chỉ chưa cập nhật' } },
+  const displayName = process.env.SEED_ADMIN_NAME?.trim() || 'Admin HKDN';
+  const organizationName = process.env.SEED_ORG_NAME?.trim() || 'HKDN';
+
+  const existing = await db.user.findUnique({
+    where: { email },
+    select: { id: true },
+  });
+  if (existing) return;
+
+  await db.user.create({
+    data: {
+      email,
+      displayName,
+      passwordHash: await hashPassword(password),
+      status: 'active',
+      emailVerifiedAt: new Date(),
+      memberships: {
+        create: {
+          role: 'landlord',
+          status: 'active',
+          tenant: {
+            create: {
+              name: organizationName,
+              address: 'Địa chỉ chưa cập nhật',
+            },
           },
         },
       },
-    });
-  }
+    },
+  });
 }

@@ -39,6 +39,10 @@ services:
       WEB_ORIGIN: ${WEB_ORIGIN:?Set WEB_ORIGIN in .env (e.g. https://yourdomain.com or http://180.93.195.101)}
       DATABASE_URL: mysql://${MYSQL_USER:-hkdn_user}:${MYSQL_PASSWORD}@db:3306/${MYSQL_DATABASE:-hkdn_db}
       APP_SECRET: ${APP_SECRET:?Set APP_SECRET (64 hex chars) in .env}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+      SEED_ADMIN_NAME: ${SEED_ADMIN_NAME:-Admin HKDN}
+      SEED_ORG_NAME: ${SEED_ORG_NAME:-HKDN}
       ALLOW_PUBLIC_REGISTRATION: ${ALLOW_PUBLIC_REGISTRATION:-false}
       HKDN_LOCAL_STORAGE_DIR: /app/.local/uploads
       HKDN_LOCAL_PAYMENT_TEST: ${HKDN_LOCAL_PAYMENT_TEST:-false}
