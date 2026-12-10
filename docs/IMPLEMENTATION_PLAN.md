@@ -1,53 +1,52 @@
-# Kế hoạch code lại từ đầu
+# Kế hoạch triển khai & trạng thái thực tế
 
-**Phân công hai người:** xem [TWO_DEVELOPER_PLAN.md](TWO_DEVELOPER_PLAN.md) để biết module Người A/Người B, dependency và mốc tích hợp. Bảng dưới đây giữ thứ tự triển khai chung.
+**Cập nhật:** 2026-12-10. **Phân công hai người:** xem [TWO_DEVELOPER_PLAN.md](TWO_DEVELOPER_PLAN.md) và chi tiết theo từng đợt commit tại [HANDOFF.md](HANDOFF.md).
 
-Mỗi giai đoạn là một luồng chạy được từ UI → API → database/worker, có test và dữ liệu fixture. Checkbox dưới đây bắt đầu chưa hoàn thành; không lấy kết quả SQL/schema làm bằng chứng app đã xong.
+## 1. Khung dự án, stack & cơ sở dữ liệu
 
-## 1. Khung dự án và contract
+**Quyết định thực tế:** triển khai bằng **npm workspaces + React 19 / Vite 8 / Tailwind CSS 4 / shadcn + Express 5 TypeScript + MySQL / Prisma 6 (`database/schema.prisma`, 29 models, 18 migrations)** thay cho đề xuất Next.js/NestJS/PostgreSQL ban đầu. Xem [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md).
 
-**Quyết định khởi tạo:** thay đề xuất Next.js/NestJS/pnpm bên dưới bằng React TS/Vite + Express TS và npm workspaces theo yêu cầu chủ dự án. Xem [cấu trúc thực tế và giới hạn đã triển khai](PROJECT_STRUCTURE.md). Checklist gốc vẫn để mở vì chưa hoàn tất worker/Identity/business integration.
+- [x] Khởi tạo npm workspace (`apps/api`, `apps/web`, `packages/contracts`, `packages/api-client`), Express 5 API (`/api/v1`), React/Vite SPA, cấu hình lint/typecheck/test/build và health endpoints (`/health/live`, `/health/ready`).
+- [x] Khởi tạo schema & 18 migrations MySQL (`database/schema.prisma`, `database/migrations/`, `database/checks.sql`), khóa đồng thời `SELECT ... FOR UPDATE` trong `mutate()` và kiểm thử tích hợp MySQL (`npm run test:mysql`).
+- [ ] Đồng bộ đầy đủ `.spec/api/openapi.yaml` với toàn bộ endpoint mới phát sinh trên runtime (files, settlement, participants, reservations, ApiPay webhook, room chat, SSE notifications).
 
-- [ ] Khởi tạo pnpm workspace/Turborepo, NestJS API/worker, Next.js Admin/Resident, contracts/database/UI packages.
-- [ ] Generate client từ .spec/api/openapi.yaml; cấu hình validate/lint/test/build và health endpoints.
-- [ ] Khởi tạo PostgreSQL trống bằng SQL; owner/runtime/Identity tách riêng; chạy regression 31 tình huống và kiểm tra PostgreSQL thật khi tích hợp.
+## 2. Identity, phiên làm việc và phân quyền
 
-## 2. Identity và quyền
+- [x] Đăng nhập (`login-02`), đăng ký/xác minh OTP 6 số (tự khóa ở production khi đã có cơ sở), mật khẩu `scrypt` ≥ 12 ký tự, cookie `httpOnly` + xoay vòng refresh token 30 ngày + tự làm mới phiên 15 phút đa tab (`fetchWithSessionRefresh` trên cả Admin và Resident), logout thu hồi phiên, rate limits & CSRF Origin check.
+- [x] Ba vai trò sản phẩm `admin` (`landlord`), `manager`, `resident`; quản trị nhân sự (`/admin/accounts`); chặn `manager` nâng quyền, sửa/kích hoạt hợp đồng và xem báo cáo/sổ quỹ/webhook ở backend.
+- [x] Trang hồ sơ cá nhân tích hợp trong từng cổng (`/admin/account`, `/resident/account`, `/tai-khoan`) cho đổi avatar R2, họ tên và mật khẩu.
+- [ ] Luồng đổi Email / Số điện thoại có xác minh OTP riêng trong hồ sơ cá nhân cư dân (`FR.09.1.2`).
 
-- [ ] Đăng nhập, challenge/xác minh, refresh rotation, logout, private Identity pool; hash password/token/code, rate limits.
-- [ ] Provision admin đầu tiên không có mật khẩu mặc định. Admin tạo ba role; manager chỉ tạo resident.
-- [ ] /me/account, password, contact change và resident profile theo whitelist; đọc role/status mới, actor transaction và denial audit.
-- [ ] Chặn manager nâng quyền, sửa hợp đồng và báo cáo; resident không đọc/sửa dữ liệu người khác.
+## 3. Cơ sở, tầng, phòng và cư dân
 
-## 3. Cơ sở, phòng và cư dân
+- [x] Cấu hình cơ sở (lịch chốt, hạn đóng, timezone), quản lý tầng kèm `roomCount` sinh/giảm phòng `unconfigured`, sơ đồ phòng 6 trạng thái (`unconfigured`, `vacant`, `reserved`, `occupied`, `expiring`, `maintenance`).
+- [x] Hồ sơ cư dân, mã hóa CCCD AES-256-GCM + HMAC chống trùng, lưu trữ mềm khi hết hợp đồng.
+- [x] Lưu trữ tệp tập trung **Cloudflare R2** (`FileObject`, magic bytes, SHA-256, deferred upload, Presigned GET URL theo quyền) + `LocalObjectStorageAdapter` fallback ở dev.
 
-- [ ] Singleton property, tầng/phòng, tìm/lọc và Matrix/overdue flag; không có tenant switcher.
-- [ ] Resident hồ sơ/giấy tờ/xe, file upload/scanning/download và mã hóa CCCD.
-- [ ] Admin/manager thao tác đúng quyền; resident xem/cập nhật phần được phép.
+## 4. Đặt cọc giữ chỗ, hợp đồng và quyết toán
 
-## 4. Hợp đồng, cọc, quyết toán
+- [x] Quản lý đặt cọc giữ phòng (`/admin/reservations`), đính kèm chứng từ & dịch vụ, chuyển đổi thành hợp đồng (yêu cầu có tài khoản cư dân active khớp SĐT), hủy có hoàn cọc hoặc hủy không hoàn cọc.
+- [x] Vòng đời hợp đồng: `manager` tạo mới ở `pending_activation`, chỉ `admin` kích hoạt (`/activate`), gia hạn (`/renew`), quản lý thành viên ở cùng & người trả tiền chính (`ContractParticipant`), nhắc hết hạn 30/15 ngày (`POST /me/contracts/expiry-reminders`), in/xem trước hợp đồng (`RoomRentalContractPreview`).
+- [x] Quyết toán trả phòng 2 chế độ: quyết toán nhanh theo hóa đơn đã thanh toán (`paid_invoice` kèm `previewKey` SHA-256) và quyết toán thủ công (`manual` với chỉ số `move_out` kèm ảnh, công nợ = 0, phụ thu đã lập hóa đơn, hoàn/cấn trừ cọc).
 
-- [ ] Admin quản lý giữ chỗ/cọc. Manager tạo draft contract nguyên khối gồm participants/services; sau lưu không sửa/xóa/kích hoạt.
-- [ ] Admin activation/renewal/termination; một primary payer, không chồng phòng, nhắc 30/15 ngày.
-- [ ] PDF hợp đồng, số cuối điện/nước thủ công, tính lẻ kỳ, cấn trừ/hoàn cọc và confirmed settlement bất biến.
+## 5. Đơn giá, chỉ số, hóa đơn và thanh toán (ApiPay VietQR & thủ công)
 
-## 5. Giá, chỉ số, hóa đơn và thu tiền
+- [x] Biểu giá điện/nước cố định hoặc bậc thang lũy tiến (≥ 2 bậc) theo thời hiệu và dịch vụ (`per_room`, `per_person`, `per_vehicle`, `fixed`), khóa sửa sau khi đã dùng lập hóa đơn, `ContractService`.
+- [x] Nhập chỉ số điện/nước thủ công kèm ảnh, kiểm tra chỉ số lùi, ước tính tiền, khóa khi phát hành; preflight, phát hành lô có prorate tiền thuê/bậc thang/dịch vụ, hóa đơn PDF, hủy hóa đơn (`void`), đóng kỳ (`closed`), biểu đồ đối soát Cột/Đường/Tròn & dòng tổng bảng (Admin).
+- [x] **Tích hợp ApiPay VietQR & Webhook tự động gạch nợ** (`POST /me/resident/invoices/:id/apipay-payment`, `POST /api/v1/webhooks/apipay` HMAC-SHA256, `BankWebhookEvent`, tab Lịch sử Webhook cho Admin) song song với thu `cash`/`bank_manual` kèm chứng từ, `If-Match` + `idempotencyKey`, xử lý tiền thừa.
+- [x] Công nợ quá hạn & nhắc nợ (in-app + email), sổ quỹ append-only kèm bút toán bù trừ, báo cáo quản trị tháng (tách riêng tiền cọc, xuất CSV chống Formula Injection & in PDF — chỉ Admin).
 
-- [ ] Admin cấu hình giá fixed/tiered và dịch vụ có thời hiệu; engine tính giá/rounding, fixture biên bậc.
-- [ ] Nhập điện/nước kèm ảnh; preflight, lô đủ dữ liệu/chờ bổ sung, invoice lines/PDF bất biến.
-- [ ] Nợ cũ tham chiếu hóa đơn gốc, không lập gốc lại. Thu cash/bank_manual có chứng từ/version/idempotency, excess chờ admin.
-- [ ] Công nợ/nhắc nợ, sổ quỹ/báo cáo admin-only; resident xem invoice/reading/evidence sau phát hành.
+## 6. Vận hành cư dân, Chat & Realtime
 
-## 6. Vận hành cư dân
-
-- [ ] Ticket new → assigned/in_progress → awaiting_acceptance → resident completed/reopened; media limits, chi phí → ledger/surcharge.
-- [ ] Bảng tin đúng người nhận, revision/withdrawal, thông báo in-app và đánh dấu đọc.
-- [ ] Export cư trú/báo cáo admin-only, file restricted và audit.
+- [x] Sự cố sửa chữa (Admin Kanban & Resident `/resident/tickets`): tạo mới kèm tối đa 5 ảnh + 1 video ≤ 15 MB, phân công nhân sự active/thợ ngoài, nhật ký xử lý, nghiệm thu 1–5 sao hoặc yêu cầu làm lại, kết chuyển chi phí sổ quỹ/phụ thu.
+- [x] Bảng tin tòa nhà (Admin `/admin/notices` & Resident `/resident/notices`): hẹn lịch phát hành, đóng băng danh sách người nhận, phiên bản chỉnh sửa, tự thu hồi quá hạn qua `OutboxWorker`, tỷ lệ đọc.
+- [x] **Chat 2 chiều theo phòng** (`RoomChatWidget` dùng shadcn `Bubble`, SSE theo phòng, ảnh/video/clipboard/lightbox, lọc lịch sử cư dân theo `contract.startsOn`) và **Thông báo realtime Admin/Manager** (`AdminNotificationsBell` SSE + toast).
+- [x] **OutboxWorker in-process + SMTP Nodemailer** gửi email cho hóa đơn, nhắc hết hạn hợp đồng, nhắc nợ, thông báo và cập nhật sự cố.
+- [ ] **Xuất cư trú `.xlsx` & tra cứu Audit (`/admin/compliance`, `FR.08.1.1`)**: màn hình hiện là placeholder và job `residency_export` chưa xuất tệp thực.
 
 ## 7. Nghiệm thu và triển khai
 
-- [ ] Hoàn tất acceptance checklist; HTTP/browser E2E cả ba role, mobile/desktop, stale state và direct API/export/file denial.
-- [ ] Kiểm tra tải batch NFR.04, retry/worker restart/outbox replay và tiền đồng thời trên PostgreSQL.
-- [ ] Docker Compose + HTTPS, DB/Redis private, secrets riêng, backup/restore và smoke test.
+- [x] Unit & route tests backend (`vitest`), kiểm tra tích hợp MySQL (`test:mysql`), `typecheck`, `eslint`, `vite build`, Docker Compose (`compose.yaml` + `infra/nginx/default.conf` cấu hình upload lớn & SSE).
+- [ ] Hoàn thiện các mục còn mở (`FR.08.1.1`, OTP đổi liên hệ `FR.09.1.2`, kiểm tra độ dài video MP4 server-side trên R2), kiểm thử tải batch `NFR.04`, E2E trình duyệt 3 role và quy trình backup/restore production.
 
-Tài sản/bàn giao, IoT, QR/webhook và kiểm soát ra vào không thuộc các giai đoạn hiện tại. Không xây nhắc lịch bảo trì. Không thêm các module này để làm điều kiện hoàn thành chức năng Active.
+Tài sản/bàn giao, IoT và kiểm soát ra vào vẫn để sau; không xây nhắc lịch bảo trì.

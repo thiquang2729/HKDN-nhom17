@@ -1,5 +1,7 @@
 # Traceability — internal v2
 
+**Cập nhật:** 2026-12-10.
+
 | CP | CN | FR | Scope |
 |---|---|---|---|
 | CP.00 | CN.00.1 | [FR.00.1.1](functional-requirements/FR.00.1.1-visual-room-matrix-board.md) | Active |
@@ -10,8 +12,8 @@
 | CP.01 | CN.01.2 | [FR.01.2.1](functional-requirements/FR.01.2.1-power-overload-alert.md) | Deferred |
 | CP.01 | CN.01.3 | [FR.01.3.1](functional-requirements/FR.01.3.1-manual-meter-entry-with-photo.md) | Active |
 | CP.02 | CN.02.1 | [FR.02.1.1](functional-requirements/FR.02.1.1-batch-invoice-generation.md) | Active |
-| CP.02 | CN.02.1 | [FR.02.1.2](functional-requirements/FR.02.1.2-dynamic-vietqr-generation.md) | Deferred |
-| CP.02 | CN.02.2 | [FR.02.2.1](functional-requirements/FR.02.2.1-automated-webhook-reconciliation.md) | Deferred |
+| CP.02 | CN.02.1 | [FR.02.1.2](functional-requirements/FR.02.1.2-dynamic-vietqr-generation.md) | **Active** |
+| CP.02 | CN.02.2 | [FR.02.2.1](functional-requirements/FR.02.2.1-automated-webhook-reconciliation.md) | **Active** |
 | CP.02 | CN.02.3 | [FR.02.3.1](functional-requirements/FR.02.3.1-debt-and-overdue-tracking.md) | Active |
 | CP.02 | CN.02.4 | [FR.02.4.1](functional-requirements/FR.02.4.1-manual-payment-reconciliation.md) | Active |
 | CP.03 | CN.03.1 | [FR.03.1.1](functional-requirements/FR.03.1.1-biometric-access-activation.md) | Deferred |
@@ -34,4 +36,4 @@
 | CP.09 | CN.09.6 | [FR.09.4.1](functional-requirements/FR.09.4.1-cash-ledger.md) | Active |
 | CP.09 | CN.09.7 | [FR.09.5.1](functional-requirements/FR.09.5.1-protected-files-and-audit.md) | Active |
 
-NFR.01/03/05 áp dụng các FR Active; NFR.04 áp dụng lập hóa đơn; NFR.02 webhook Deferred. [ERD](design/06-database-erd.md), [API v2](api/openapi.yaml), [role](../docs/ROLES.md). Trạng thái scope không phải trạng thái triển khai.
+NFR.01/02/03/05 áp dụng cho các FR Active (gồm `NFR.02` cho webhook ApiPay); NFR.04 áp dụng cho lập hóa đơn hàng loạt. [ERD](design/06-database-erd.md), [API](api/openapi.yaml), [role](../docs/ROLES.md).

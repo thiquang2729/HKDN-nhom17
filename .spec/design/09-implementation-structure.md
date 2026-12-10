@@ -1,31 +1,32 @@
-# Cấu trúc triển khai đề xuất
+# Cấu trúc triển khai thực tế
+
+**Cập nhật:** 2026-12-10. Xem chi tiết cây thư mục đầy đủ tại [docs/PROJECT_STRUCTURE.md](../../docs/PROJECT_STRUCTURE.md).
 
 ```text
 apps/
-  api/             # NestJS: controller, guards, application services, repositories
-  worker/          # Invoice/PDF, notification, export, contract/debt reminders
-  admin/           # Next.js, admin và manager theo quyền
-  resident/        # Next.js mobile-first cho resident
+  api/                 # Express 5 + Prisma 6 (MySQL): src/portal/* + 12+ modules trong src/modules/* + in-process OutboxWorker + SSE hubs
+  web/                 # React 19 + Vite 8 + Tailwind CSS 4 + shadcn: Admin Portal (dashboard-01) & Resident Portal (Mobile 4 tab + Desktop) + RoomChatWidget
 packages/
-  contracts/       # Generated OpenAPI types/client và event DTO
-  database/        # SQL runner, Prisma client, actor transaction helpers
-  ui/              # Shared primitives theo docs/DESIGN.md
-database/internal/ # Physical schema và grants trong gói
-.spec/             # FR/NFR/design/API
-docs/              # Scope, role, UI, plan, acceptance
+  contracts/           # Generated OpenAPI types
+  api-client/          # Typed OpenAPI client
+database/
+  schema.prisma        # Nguồn schema MySQL hiện hành (29 models)
+  migrations/          # 18 SQL migrations MySQL đang chạy
+  checks.sql           # Ràng buộc CHECK cho MySQL
+  internal/            # Thiết kế PostgreSQL gốc (chỉ tham khảo, không chạy runtime)
+infra/nginx/           # Cấu hình Nginx cho Docker Compose (upload lớn & SSE)
+.spec/                 # FR, NFR, design docs, openapi.yaml
+docs/                  # REQUIREMENTS, ROLES, DESIGN, CONTEXT, HANDOFF, TWO_DEVELOPER_PLAN, ...
+compose.yaml           # Docker Compose (api + web, kết nối MySQL ngoài)
 ```
-
-Đây là cấu trúc để bạn tạo mới, không yêu cầu có sẵn những thư mục app/package đó trong bộ tài liệu. package.json ở gốc gói chỉ phục vụ kiểm tra SQL/API/types/docs; khi tạo monorepo hãy đưa các tool tương ứng vào workspace phù hợp.
 
 ## Quy tắc ranh giới
 
-Controller chỉ gọi application service của module. Module khác gọi public interface/event, không truy cập repository nội bộ. Domain state/outbox ghi cùng transaction; retry có idempotency. App dùng business runtime DB role và actor đã xác minh; Identity module giữ private pool riêng, không cho role sản phẩm chuyển DB role.
-
-## Nguồn dùng để code
-
-- [SQL/ORM](../../database/internal/README.md), [API](../api/openapi.yaml), [cross-layer rules](08-cross-layer-contract.md).
-- [Plan](../../docs/IMPLEMENTATION_PLAN.md), [acceptance](../../docs/ACCEPTANCE_CHECKLIST.md).
+- Route kiểm tra xác thực session, quyền theo role (`admin`/`landlord`, `manager`, `resident`) và khóa đồng thời bằng `mutate()` (`SELECT id FROM Organization WHERE id=? FOR UPDATE`).
+- Luật nghiệp vụ thuần đặt trong `<module>.domain.ts`, schema Zod trong `<module>.schemas.ts`, giao tiếp liên module qua `index.ts`.
+- Toàn bộ lưu trữ tệp đi qua `apps/api/src/modules/files/` (`CloudflareR2StorageAdapter` / `LocalObjectStorageAdapter`).
+- Mọi lời gọi API ở Frontend đi qua `fetchWithSessionRefresh` (tự làm mới phiên 15 phút đồng bộ đa tab) và dùng 100% component chuẩn theo [AGENTS.md](../../AGENTS.md).
 
 ## Ownership hai người
 
-Phân công module/UI/worker/database và interface giao nhau ở [TWO_DEVELOPER_PLAN.md](../../docs/TWO_DEVELOPER_PLAN.md). A chủ trì Identity/Property/Residents/Contracts/Files/Audit/Reporting; B chủ trì Manual Utilities/Pricing/Billing/Payments/Debts/Ledger/Tickets/Communications/worker/client/shared UI.
+Xem phân công chi tiết và trạng thái hoàn thành tại [TWO_DEVELOPER_PLAN.md](../../docs/TWO_DEVELOPER_PLAN.md) và lịch sử tích hợp tại [HANDOFF.md](../../docs/HANDOFF.md).

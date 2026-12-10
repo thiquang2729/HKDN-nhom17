@@ -11,7 +11,6 @@ export type ApiCashLedgerSourceKind = 'payment' | 'ticket' | 'adjustment' | 'man
 export interface ApiCashLedgerEntry {
   id: string;
   occurredAt: string;
-  roomCode?: string | null;
   direction: 'in' | 'out';
   category: string;
   sourceKind: ApiCashLedgerSourceKind;

@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { TableSkeleton } from '@/ported/components/page-skeleton';
 import { BriefcaseBusiness, Building2, Pencil, Plus, RefreshCw, Trash2, UserPlus, X } from 'lucide-react';
 import { useToast } from '@/ported/components/toast-provider';
-import { useActionConfirmation } from '@/components/ui/action-confirmation';
 
 type Staff = { id: string; displayName: string; email: string | null; role: string; status: 'active' | 'invited' | 'suspended' | 'revoked'; facilityIds: string[] };
 type Role = { code: string; name: string; assignable?: boolean };
@@ -22,7 +21,7 @@ export default function StaffPage() {
   const [modal, setModal] = useState<'create' | 'edit' | null>(null);
   const [editing, setEditing] = useState<Staff | null>(null);
   const [form, setForm] = useState({ displayName: '', email: '', password: '', roleCode: 'manager', facilityIds: [] as string[] });
-  const { notify } = useToast(); const confirmAction = useActionConfirmation();
+  const { notify } = useToast();
 
   const request = useCallback(async (path: string, init: RequestInit = {}) => {
     const tenantId = localStorage.getItem('hkdn_tenant_id');
@@ -82,7 +81,7 @@ export default function StaffPage() {
   }
 
   async function remove(item: Staff) {
-    if (!(await confirmAction({ title: "Xóa nhân sự", description: `Xóa ${item.displayName} khỏi danh sách nhân sự? Tài khoản và lịch sử hoạt động sẽ được giữ lại, quyền truy cập tổ chức sẽ bị thu hồi.`, confirmLabel: "Xóa nhân sự" }))) return;
+    if (!window.confirm(`Xóa ${item.displayName} khỏi danh sách nhân sự? Tài khoản và lịch sử hoạt động sẽ được giữ lại, quyền truy cập tổ chức sẽ bị thu hồi.`)) return;
     setError('');
     try { await request(`/me/tenant-memberships/members/${item.id}`, { method: 'DELETE' }); notify(`Đã xóa ${item.displayName} khỏi tổ chức.`); await load(); }
     catch (cause) { notify(cause instanceof Error ? cause.message : 'Không xóa được nhân sự.', 'error'); }

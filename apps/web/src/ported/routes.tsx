@@ -25,11 +25,6 @@ const ResidentAccount = lazy(() => import('./resident/app/account/page'));
 const LegacyLayout = lazy(() =>
   import('./legacy-routes').then((m) => ({ default: m.LegacyLayout })),
 );
-const CheckoutHistoryPage = lazy(() =>
-  import('@/features/admin/pages/checkout-history-page').then((m) => ({
-    default: m.CheckoutHistoryPage,
-  })),
-);
 const AccountPage = lazy(() =>
   import('@/features/admin/pages/account-page').then((m) => ({
     default: m.AccountPage,
@@ -58,6 +53,11 @@ const CashLedgerPage = lazy(() =>
 const ReportsPage = lazy(() =>
   import('@/features/admin/pages/reports-page').then((m) => ({
     default: m.ReportsPage,
+  })),
+);
+const CompliancePage = lazy(() =>
+  import('@/features/admin/pages/compliance-page').then((m) => ({
+    default: m.CompliancePage,
   })),
 );
 const SettingsPage = lazy(() =>
@@ -122,14 +122,7 @@ export function PortalRoutes() {
               </div>
             }
           />
-          <Route
-            path="residents"
-            element={
-              <div className="ported-portal">
-                <Residents />
-              </div>
-            }
-          />
+          <Route path="residents" element={<Residents />} />
           <Route path="members" element={<Navigate to="/admin/residents" replace />} />
           <Route path="reservations" element={<ReservationsManager />} />
           <Route path="contracts" element={<ContractsPage />} />
@@ -141,7 +134,7 @@ export function PortalRoutes() {
           <Route path="tickets" element={<TicketsPage />} />
           <Route path="notices" element={<NoticesPage />} />
           <Route path="reports" element={<ReportsPage />} />
-          <Route path="compliance" element={<CheckoutHistoryPage />} />
+          <Route path="compliance" element={<CompliancePage />} />
           <Route path="accounts" element={<StaffPage />} />
           <Route path="staff" element={<Navigate to="/admin/accounts" replace />} />
           <Route path="facilities" element={<Navigate to="/admin/accounts" replace />} />

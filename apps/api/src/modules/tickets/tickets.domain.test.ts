@@ -3,6 +3,7 @@ import {
   buildTicketEtag,
   buildTicketNumber,
   canOperatorTransition,
+  canResidentAcceptOrReopen,
   checkTicketVersionMatch,
   isEligibleOccupancyContractStatus,
   summarizeTickets,
@@ -42,20 +43,25 @@ describe('tickets.domain', () => {
     ).toMatchObject({ ok: false, status: 409 });
   });
 
-  it('permits operator completion only after work starts or for legacy tickets awaiting acceptance', () => {
+  it('enforces operator transition rules and blocks completed/reopened', () => {
     expect(canOperatorTransition('new', 'assigned')).toEqual({ ok: true });
     expect(canOperatorTransition('reopened', 'in_progress')).toEqual({ ok: true });
-    expect(canOperatorTransition('in_progress', 'awaiting_acceptance').ok).toBe(false);
-    expect(canOperatorTransition('new', 'completed').ok).toBe(false);
-    expect(canOperatorTransition('in_progress', 'completed')).toEqual({ ok: true });
+    expect(canOperatorTransition('in_progress', 'awaiting_acceptance')).toEqual({ ok: true });
     expect(canOperatorTransition('assigned', 'cancelled')).toEqual({ ok: true });
 
-    expect(canOperatorTransition('awaiting_acceptance', 'completed').ok).toBe(true);
+    // Operator cannot self-complete or reopen on behalf of resident
+    expect(canOperatorTransition('awaiting_acceptance', 'completed').ok).toBe(false);
     expect(canOperatorTransition('awaiting_acceptance', 'reopened').ok).toBe(false);
 
     // Terminal states are immutable
     expect(canOperatorTransition('completed', 'in_progress').ok).toBe(false);
     expect(canOperatorTransition('cancelled', 'in_progress').ok).toBe(false);
+  });
+
+  it('allows resident acceptance/reopen only when awaiting_acceptance', () => {
+    expect(canResidentAcceptOrReopen('awaiting_acceptance')).toEqual({ ok: true });
+    expect(canResidentAcceptOrReopen('in_progress').ok).toBe(false);
+    expect(canResidentAcceptOrReopen('completed').ok).toBe(false);
   });
 
   it('validates media limits: max 5 images, max 1 video <= 30s', () => {

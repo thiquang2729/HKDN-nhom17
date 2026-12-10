@@ -8,11 +8,13 @@ import {
   Paperclip,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Send,
   Trash2,
   Undo2,
 } from 'lucide-react';
+import { useOutletContext } from 'react-router-dom';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -73,6 +75,7 @@ import {
   TablePagination,
   usePagination,
 } from '@/features/admin/components/table-pagination';
+import type { AdminOutletContext } from '@/features/admin/components/admin-layout';
 import type {
   NoticeResidentDirectoryItem,
   NoticeSampleItem,
@@ -95,11 +98,13 @@ const NOTICE_STATUS_META: Record<NoticeStatus, { label: string; tone: StatusTone
 };
 
 export function NoticesPage() {
+  const { facilityName } = useOutletContext<AdminOutletContext>();
   const [notices, setNotices] = React.useState<NoticeSampleItem[]>([]);
   const [residentDirectory, setResidentDirectory] = React.useState<
     NoticeResidentDirectoryItem[]
   >([]);
   const [isLoading, setIsLoading] = React.useState(true);
+  const [isRefreshing, setIsRefreshing] = React.useState(false);
   const [loadError, setLoadError] = React.useState<string | null>(null);
 
   const [statusFilter, setStatusFilter] = React.useState<NoticeFilter>('all');
@@ -118,7 +123,8 @@ export function NoticesPage() {
   const [deleteTarget, setDeleteTarget] = React.useState<NoticeSampleItem | null>(null);
   const [isDeleting, setIsDeleting] = React.useState(false);
 
-  const loadNotices = React.useCallback(async () => {
+  const loadNotices = React.useCallback(async (showSpinner = false) => {
+    if (showSpinner) setIsRefreshing(true);
     setLoadError(null);
     try {
       const response = await fetchNotices();
@@ -130,11 +136,12 @@ export function NoticesPage() {
       );
     } finally {
       setIsLoading(false);
+      setIsRefreshing(false);
     }
   }, []);
 
   React.useEffect(() => {
-    void loadNotices();
+    void loadNotices(false);
   }, [loadNotices]);
 
   const publishedNotices = React.useMemo(
@@ -233,7 +240,7 @@ export function NoticesPage() {
         title: 'Đã phát hành thông báo',
         description: `"${published.title}" đã gửi tới ${published.recipients.length} cư dân.`,
       });
-      await loadNotices();
+      await loadNotices(false);
     } catch (error) {
       toast.add({
         type: 'error',
@@ -273,7 +280,7 @@ export function NoticesPage() {
       setWithdrawTarget(null);
       setWithdrawReason('');
       setWithdrawError(null);
-      await loadNotices();
+      await loadNotices(false);
     } catch (error) {
       setWithdrawError(
         error instanceof Error ? error.message : 'Không thể thu hồi thông báo.',
@@ -300,7 +307,7 @@ export function NoticesPage() {
         description: title,
       });
       setDeleteTarget(null);
-      await loadNotices();
+      await loadNotices(false);
     } catch (error) {
       toast.add({
         type: 'error',
@@ -315,11 +322,36 @@ export function NoticesPage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-end gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight text-foreground">
+            Thông báo &amp; bảng tin{facilityName ? ` · ${facilityName}` : ''}
+          </h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            Soạn, phát hành và theo dõi lượt đọc bảng tin cư dân.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            isDisabled={isRefreshing}
+            onClick={() => void loadNotices(true)}
+          >
+            {isRefreshing ? (
+              <Spinner data-icon="inline-start" aria-hidden="true" />
+            ) : (
+              <RefreshCw data-icon="inline-start" aria-hidden="true" />
+            )}
+            Làm mới
+          </Button>
           <Button type="button" size="sm" onClick={openCreateComposer}>
             <Plus data-icon="inline-start" aria-hidden="true" />
             Soạn thông báo
           </Button>
+        </div>
       </div>
 
       {loadError && (
@@ -329,7 +361,7 @@ export function NoticesPage() {
             type="button"
             variant="outline"
             size="xs"
-            onClick={() => void loadNotices()}
+            onClick={() => void loadNotices(true)}
           >
             Thử lại
           </Button>
@@ -831,7 +863,7 @@ export function NoticesPage() {
             type: 'success',
             title: message,
           });
-          void loadNotices();
+          void loadNotices(false);
         }}
       />
 

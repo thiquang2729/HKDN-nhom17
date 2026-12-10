@@ -187,42 +187,6 @@ export async function getLatestRoomReadings(
   };
 }
 
-function vietnamReadingDate(timestamp: Date) {
-  const local = new Date(timestamp.getTime() + 7 * 60 * 60 * 1000);
-  return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate()));
-}
-
-async function findAutomaticReadingPeriod(tx: Tx, tenantId: string, timestamp: Date) {
-  const date = vietnamReadingDate(timestamp);
-  const matching = await tx.billingPeriod.findFirst({
-    where: { tenantId, startsOn: { lte: date }, endsOn: { gte: date } },
-    orderBy: [{ startsOn: 'desc' }, { id: 'desc' }],
-  });
-  if (matching) return matching;
-
-  const schedule = await tx.organization.findUniqueOrThrow({
-    where: { id: tenantId },
-    select: { billingCloseDay: true, dueDays: true },
-  });
-  const year = date.getUTCFullYear();
-  const closeDay = Math.min(28, Math.max(1, schedule.billingCloseDay));
-  const month = date.getUTCMonth() + (date.getUTCDate() > closeDay ? 1 : 0);
-  const endsOn = new Date(Date.UTC(year, month, closeDay));
-  const code = endsOn.toISOString().slice(0, 7);
-  const existing = await tx.billingPeriod.findFirst({ where: { tenantId, code } });
-  if (existing) return existing;
-  return tx.billingPeriod.create({
-    data: {
-      tenantId,
-      code,
-      label: 'Tháng ' + code.slice(5) + '/' + code.slice(0, 4),
-      startsOn: new Date(Date.UTC(year, month - 1, closeDay + 1)),
-      endsOn,
-      dueOn: new Date(Date.UTC(year, month, closeDay + schedule.dueDays)),
-    },
-  });
-}
-
 async function estimateUtilityCost(db:Pick<Tx,'tariffPlan'>,tenantId:string,utility:UtilityType,consumption:number,atDate:Date){
   const tariff=await db.tariffPlan.findFirst({where:{tenantId,utility,validFrom:{lte:atDate},OR:[{validTo:null},{validTo:{gte:atDate}}]},include:{tiers:{orderBy:{position:'asc'}}},orderBy:[{validFrom:'desc'},{createdAt:'desc'}]});
   if(!tariff||!tariff.tiers.length)return null;
@@ -239,7 +203,7 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
     const input=z.object({utility:z.enum(['electricity','water']),consumption:z.coerce.number().finite().min(0).max(999999999),billingPeriodId:uuid.optional(),readAt:z.string().datetime().optional()}).parse(req.query);
     const period=input.billingPeriodId?await db.billingPeriod.findFirst({where:{id:input.billingPeriodId,tenantId:ctx.tenantId}}):null;
     if(input.billingPeriodId&&!period)return fail(404,'Không tìm thấy kỳ tính phí.');
-    const data=await estimateUtilityCost(db,ctx.tenantId,input.utility,input.consumption,period?.endsOn??vietnamReadingDate(input.readAt?new Date(input.readAt):new Date()));
+    const data=await estimateUtilityCost(db,ctx.tenantId,input.utility,input.consumption,period?.endsOn??(input.readAt?new Date(input.readAt):new Date()));
     res.json({data});
   });
 
@@ -563,12 +527,10 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
       });
       if (!room) return fail(404, 'Không tìm thấy phòng đang hoạt động.');
 
-      let billingPeriodId = input.billingPeriodId ?? null;
-      if (input.purpose === 'period_close') {
-        const bp = input.autoBillingPeriod && !billingPeriodId
-          ? await findAutomaticReadingPeriod(tx, ctx.tenantId, readAt)
-          : await tx.billingPeriod.findFirst({ where: { id: billingPeriodId ?? '', tenantId: ctx.tenantId } });
-        if (bp) billingPeriodId = bp.id;
+      if (input.purpose === 'period_close' && input.billingPeriodId) {
+        const bp = await tx.billingPeriod.findFirst({
+          where: { id: input.billingPeriodId, tenantId: ctx.tenantId },
+        });
         if (!bp) return fail(404, 'Không tìm thấy kỳ hóa đơn.');
         if (bp.status !== 'open') {
           return fail(409, 'Kỳ hóa đơn đã đóng, không thể ghi thêm chỉ số.');
@@ -578,7 +540,7 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
           where: {
             tenantId: ctx.tenantId,
             roomId: input.roomId,
-            billingPeriodId: bp.id,
+            billingPeriodId: input.billingPeriodId,
             utility: input.utility,
             purpose: 'period_close',
           },
@@ -698,7 +660,7 @@ export function createUtilitiesRouter(portal: PortalContextHelpers): Router {
         data: {
           tenantId: ctx.tenantId,
           roomId: input.roomId,
-          billingPeriodId,
+          billingPeriodId: input.billingPeriodId ?? null,
           contractId: input.contractId ?? null,
           utility: input.utility,
           purpose: input.purpose,

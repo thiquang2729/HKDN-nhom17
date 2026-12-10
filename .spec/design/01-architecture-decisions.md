@@ -1,37 +1,35 @@
-# Architecture Decisions — internal v2
+# Architecture Decisions — HKDN (Cập nhật thực tế)
 
-**Updated:** 2026-11-11. [Phạm vi](../../docs/REQUIREMENTS.md) · [Role](../../docs/ROLES.md).
+**Updated:** 2026-12-10. [Phạm vi](../../docs/REQUIREMENTS.md) · [Role](../../docs/ROLES.md).
 
-## ADR-001 — Modular monolith + worker (giữ)
+## ADR-001 — Modular monolith + In-process OutboxWorker (cập nhật từ đề xuất NestJS)
 
-NestJS chia module theo dữ liệu sở hữu; API/worker là process riêng; giao tiếp public interface hoặc outbox. Không microservices/Kubernetes.
+Triển khai bằng **Express 5 + TypeScript (ESM)** trong `npm workspaces` thay cho đề xuất NestJS ban đầu. Mã nguồn chia thành `apps/api/src/portal/` (core auth, rooms, residents, reservations, contracts, staff) và 12+ module nghiệp vụ trong `apps/api/src/modules/*`. Tác vụ nền (`OutboxWorker` gửi email SMTP và tự thu hồi thông báo quá hạn) chạy in-process (poll bảng MySQL `OutboxJob` mỗi 5 giây) cùng tiến trình API; chưa tách Redis/BullMQ hay microservices.
 
-## ADR-007 — Một cơ sở và quyền theo actor (thay SaaS)
+## ADR-007 — Mô hình một cơ sở vận hành trên schema MySQL có `Organization`/`Membership`
 
-Mỗi database phục vụ một tòa nhà/dãy trọ. property_settings dùng singleton id=1; các phòng không có tenant_id/facility_id; users có enum role đúng admin/manager/resident. Không tenant registry, membership hoặc X-Tenant-Id trong API v2.
+Về mặt sản phẩm, mỗi triển khai phục vụ nội bộ một tòa nhà/dãy trọ (trên `production`, `POST /api/v1/auth/registrations` tự khóa `403` khi đã có cơ sở trừ khi bật `ALLOW_PUBLIC_REGISTRATION=true`). Về mặt dữ liệu MySQL (`database/schema.prisma`), hệ thống sử dụng `Organization`, `Membership` và khóa cô lập `tenantId` (`X-Tenant-Id`), xác minh session qua cookie `httpOnly`, đọc lại quyền/trạng thái `membership` mới nhất từ DB trong transaction `mutate()` (`SELECT id FROM Organization WHERE id=? FOR UPDATE`), và chuẩn hóa 3 role sản phẩm `admin` (ánh xạ `landlord`), `manager`, `resident`. *(Thiết kế PostgreSQL RLS với `property_settings id=1` trong `database/internal/` chỉ giữ làm tài liệu tham khảo ban đầu.)*
 
-API xác minh session rồi đặt app.actor_id/app.request_id bằng SET LOCAL trong transaction. Role/status được đọc mới từ users, không nhận từ client. RLS giới hạn dữ liệu theo role và quan hệ cư dân. Credential tables không được runtime đọc trực tiếp; command/view bị giới hạn trường và role. SQL owner khác runtime; runtime NOSUPERUSER NOBYPASSRLS và không sở hữu bảng/hàm. Các helper SECURITY DEFINER có search_path cố định, PUBLIC EXECUTE bị thu hồi; không FORCE RLS trên bảng cần helper owner để tránh recursion, phải kiểm tra role/ownership khi cấp grant.
+## ADR-008 — Object storage (Cloudflare R2 + Local dev fallback)
 
-## ADR-008 — Object storage (giữ)
+Database lưu metadata tập trung trong bảng `FileObject` (`purpose`, `storageProvider`, `bucket`, `objectKey`, `mimeType`, `mediaKind`, `byteSize`, `checksumSha256`, `status`). Tệp nhị phân lưu trên **Cloudflare R2 (Private Bucket)** qua `@aws-sdk/client-s3` và cấp **Presigned GET URL** có hạn sau khi backend xác minh quyền truy cập đối tượng liên quan (`GET /api/v1/me/files/:id/url`). Khi chạy dev chưa cấu hình R2, tự động fallback sang `LocalObjectStorageAdapter` (`.local/uploads` + signed URL HMAC `GET /api/v1/me/files/local-content`).
 
-Database lưu metadata/purpose/checksum và liên kết FK. Bytes ở S3-compatible storage. File báo cáo doanh thu/xuất cư trú admin-only; biết UUID hoặc URL cũ không thay quyền.
+## ADR-009 — Docker Compose & Nginx reverse proxy
 
-## ADR-009 — Docker Compose/VPS (giữ)
+Docker Compose (`compose.yaml`) chạy 2 service `api` và `web` (Nginx `infra/nginx/default.conf` hỗ trợ upload tệp lớn và tắt buffering cho SSE), kết nối MySQL qua `DATABASE_URL_DOCKER`. Không cần container Redis hay MQTT; cần mở HTTPS công khai cho endpoint webhook ApiPay (`POST /api/v1/webhooks/apipay`).
 
-PostgreSQL/Redis private; HTTPS ở reverse proxy. Backup dữ liệu và object storage; không yêu cầu MQTT/banking/biometric cho bản hiện tại.
+## ADR-010 — Prisma 6 + SQL Migrations cho MySQL là nguồn physical schema đang chạy
 
-## ADR-010 — SQL là nguồn physical schema đích
+Nguồn physical schema runtime là [database/schema.prisma](../../database/schema.prisma) (29 models) cùng 18 migration SQL trong `database/migrations/` và ràng buộc kiểm tra tại `database/checks.sql`. Thư mục `database/internal/` chỉ lưu thiết kế PostgreSQL gốc ban đầu để tham khảo, không chạy ở runtime.
 
-database/internal/migrations/0001_internal.sql dành riêng database trống; schema.prisma cùng thư mục là mô hình ORM tương ứng. RLS, trigger, partial/exclusion index do SQL quản lý, không dùng prisma db push để thay SQL. Dùng schema Prisma đi cùng SQL và một migration runner mới; SQL là nguồn physical schema.
+## ADR-011 — Bảo toàn tiền, lịch sử & đối soát ApiPay
 
-## ADR-011 — Bảo toàn tiền và lịch sử
+Dòng hóa đơn phát hành, thanh toán, sổ quỹ (append-only kèm bút toán bù trừ `adjustedFromId`) và `AuditEvent` giữ nguyên lịch sử. Nợ cũ hiển thị tham chiếu (`priorDebtDisplayVnd`), thanh toán về hóa đơn gốc. Thu thủ công bắt buộc `If-Match` + `idempotencyKey` + chống trùng `externalReference`; tiền thừa chờ `admin` xử lý. **Cập nhật 2026-12-08:** bổ sung đối soát tự động qua **ApiPay VietQR & Webhook** (`POST /api/v1/webhooks/apipay` xác thực HMAC-SHA256 `ApiPay-Signature`, idempotency `BankWebhookEvent` + `Payment`, xử lý cả trường hợp tiền về sau khi hóa đơn đã `void` bằng bút toán chờ hoàn).
 
-Invoice lines phát hành, payment/allocation, sổ quỹ và audit bất biến. Nợ cũ hiển thị trên kỳ mới nhưng vẫn được thanh toán về hóa đơn gốc. Khóa hóa đơn và idempotency cho thu tiền; tiền thừa chờ admin, không tự chuyển cọc/credit. Không có webhook trong bản này.
+## ADR-012 — HTTP `/api/v1` & SSE Realtime
 
-## ADR-012 — Một API contract duy nhất
-
-[.spec/api/openapi.yaml](../api/openapi.yaml) mô tả HTTP /api/v1. Generate client/types từ file này cho cả cổng quản trị và cư dân; không duy trì contract song song. Mọi thay đổi DTO/route/quyền phải cập nhật đồng thời FR/design/test.
+Backend phục vụ REST `/api/v1` (JSON camelCase, Zod 4 validation) kèm 2 luồng **SSE** nội bộ cho **Room Chat** (`/api/v1/mc/chat/rooms/:roomId/events`) và **Thông báo quản trị realtime** (`/api/v1/me/admin/notifications/stream`). *Lưu ý:* `.spec/api/openapi.yaml` là đặc tả nền và cần tiếp tục cập nhật để bao phủ đầy đủ các endpoint mới thêm trên nhánh thực tế.
 
 ## Hợp đồng liên tầng
 
-Áp dụng [08-cross-layer-contract.md](08-cross-layer-contract.md) cho Matrix, Identity, file/evidence, ETag, invoice visibility, ticket acceptance và SQL/service responsibilities.
+Tham chiếu thêm [08-cross-layer-contract.md](08-cross-layer-contract.md) và [HANDOFF.md](../../docs/HANDOFF.md).

@@ -136,7 +136,6 @@ function createBillingTestHarness() {
   const services = [
     {
       id: 'svc-wifi',
-      code: 'hkdn-deposit-wifi',
       tenantId: TENANT_ID,
       name: 'Internet & Rác',
       billingBasis: 'per_room',
@@ -686,7 +685,7 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
     expect(resOwn.body.data[0].lines[1].meterEvidence.evidenceCode).toBe('IMG_P101_E');
   });
 
-  it('excludes old repair surcharges on issue and reissue while splitting shared room costs', async () => {
+  it('bills unbilled ticket surcharges, unlocks on void, allows re-issuing (-R2), and splits shared room costs for co-tenants (C2, C3, C4)', async () => {
     const { app, contracts, contractServices, tickets } = createBillingTestHarness();
 
     // Add a second co-tenant contract on ROOM_1_ID (P.101)
@@ -740,14 +739,14 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
     );
     expect(invA.invoiceNumber).toBe('INV-202611-P101-S1');
     expect(invB.invoiceNumber).toBe('INV-202611-P101-S2');
-    // Contract 1: rent 4,000,000 + shared 300,000 = 4,300,000
-    expect(invA.currentTotalVnd).toBe(4_300_000);
+    // Contract 1: rent 4,000,000 + shared 300,000 + surcharge 200,000 = 4,500,000
+    expect(invA.currentTotalVnd).toBe(4_500_000);
     // Contract 1B: rent 4,000,000 + shared 300,000 = 4,300,000
     expect(invB.currentTotalVnd).toBe(4_300_000);
-    expect(tickets[0]!.surchargeStatus).toBe('unbilled');
-    expect(tickets[0]!.surchargeInvoiceId).toBeNull();
+    expect(tickets[0]!.surchargeStatus).toBe('billed');
+    expect(tickets[0]!.surchargeInvoiceId).toBe(invA.id);
 
-    // Void invA -> clears activeSlotKey
+    // Void invA -> unlocks ticket surcharge back to 'unbilled' and clears activeSlotKey
     const voidRes = await request(app)
       .post(`/api/v1/me/invoices/${invA.id}/void`)
       .set('x-test-role', 'landlord')
@@ -757,7 +756,7 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
     expect(tickets[0]!.surchargeStatus).toBe('unbilled');
     expect(tickets[0]!.surchargeInvoiceId).toBeNull();
 
-    // Re-issue replacement invoice for CONTRACT_1_ID -> succeeds with -R2 suffix without a repair charge
+    // Re-issue replacement invoice for CONTRACT_1_ID -> succeeds with -R2 suffix and re-bills surcharge!
     const batch2 = await request(app)
       .post('/api/v1/me/invoices/batch')
       .set('x-test-role', 'landlord')
@@ -769,9 +768,9 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
     expect(batch2.body.data.issued).toHaveLength(1);
     const reissued = batch2.body.data.issued[0];
     expect(reissued.invoiceNumber).toBe('INV-202611-P101-S1-R2');
-    expect(reissued.currentTotalVnd).toBe(4_300_000);
-    expect(tickets[0]!.surchargeStatus).toBe('unbilled');
-    expect(tickets[0]!.surchargeInvoiceId).toBeNull();
+    expect(reissued.currentTotalVnd).toBe(4_500_000);
+    expect(tickets[0]!.surchargeStatus).toBe('billed');
+    expect(tickets[0]!.surchargeInvoiceId).toBe(reissued.id);
   });
 
   it('records cash outflow when refunding excess payment and locks resolved excess against re-mutation (C5)', async () => {
@@ -843,7 +842,7 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
 
     const preflight = await request(app).get('/api/v1/me/invoices/preflight?billingPeriodId=' + PERIOD_ID).set('x-test-role', 'landlord');
     expect(preflight.status).toBe(200);
-    expect(preflight.body.data.ready[0].estimatedTotalVnd).toBe(4_412_500);
+    expect(preflight.body.data.ready[0].estimatedTotalVnd).toBe(2_412_500);
 
     const batch = await request(app)
       .post('/api/v1/me/invoices/batch')
@@ -852,12 +851,12 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
     expect(batch.status).toBe(201);
     const inv = batch.body.data.issued[0];
 
-    // Full monthly rent even when the utility tiers are prorated.
+    // Prorated rent (15/30 days of 4,000,000 = 2,000,000)
     // Tiered prorated elec: 50,000 + 262,500 = 312,500 (2 separate lines!)
     // Water: 5 * 20,000 = 100,000
     // Service: 0 (not subscribed in ContractService)
-    expect(inv.currentTotalVnd).toBe(4_412_500);
-    expect(inv.lines.find((l: {kind:string})=>l.kind==='rent')).toMatchObject({amountVnd:4_000_000,unitLabel:'tháng'});
+    expect(inv.currentTotalVnd).toBe(2_412_500);
+    expect(inv.lines.find((l: {kind:string})=>l.kind==='rent')).toMatchObject({amountVnd:2_000_000,unitLabel:'15/30 ngày'});
     const elecLines = inv.lines.filter((l: { kind: string }) => l.kind === 'electricity');
     expect(elecLines).toHaveLength(2);
     expect(inv.lines.some((l: { kind: string }) => l.kind === 'service')).toBe(false);
@@ -893,24 +892,6 @@ describe('billing & manual payments routes (FR.02.1.1 + FR.02.4.1)', () => {
     );
     expect(detailRes.body.data.lines[1].meterEvidence.evidencePreviewUrl).toMatch(/^https:\/\//);
   });
-});
-
-it('charges a full month of rent and subscribed WiFi for a mid-month move-in', async () => {
-  const { app, contracts } = createBillingTestHarness();
-  contracts[0]!.startsOn = new Date('2026-11-16T00:00:00Z');
-  const preflight = await request(app).get('/api/v1/me/invoices/preflight?billingPeriodId=' + PERIOD_ID)
-    .set('x-test-role', 'landlord');
-  expect(preflight.status).toBe(200);
-
-  const batch = await request(app).post('/api/v1/me/invoices/batch').set('x-test-role', 'landlord')
-    .send({ billingPeriodId: PERIOD_ID, contractIds: [CONTRACT_1_ID] });
-  expect(batch.status).toBe(201);
-  const invoice = batch.body.data.issued[0];
-  expect(invoice.lines).toEqual(expect.arrayContaining([
-    expect.objectContaining({ kind: 'rent', amountVnd: 4_000_000, unitLabel: 'tháng' }),
-    expect.objectContaining({ kind: 'service', amountVnd: 150_000 }),
-  ]));
-  expect(preflight.body.data.ready[0].estimatedTotalVnd).toBe(invoice.currentTotalVnd);
 });
 
 describe('resident monthly payment requests',()=>{

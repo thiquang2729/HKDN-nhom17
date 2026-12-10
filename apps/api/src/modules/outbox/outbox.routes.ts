@@ -6,6 +6,7 @@ import { processPendingOutboxJobs, type OutboxMailSender } from './outbox.worker
 export function createOutboxRouter(
   portal: PortalContextHelpers,
   sendMail?: OutboxMailSender,
+  identitySecret?: string,
 ): Router {
   const router = Router();
   const { db, context } = portal;
@@ -16,6 +17,7 @@ export function createOutboxRouter(
       tenantId: ctx.tenantId,
       batchSize: 50,
       ...(sendMail ? { sendMail } : {}),
+      ...(identitySecret ? { identitySecret } : {}),
     });
     res.json({ data: summary });
   });
@@ -47,6 +49,7 @@ export function createOutboxRouter(
       tenantId: ctx.tenantId,
       batchSize: 10,
       ...(sendMail ? { sendMail } : {}),
+      ...(identitySecret ? { identitySecret } : {}),
     });
     const refreshed = await db.outboxJob.findUnique({ where: { id } });
 

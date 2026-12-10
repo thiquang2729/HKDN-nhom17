@@ -3,11 +3,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  CheckCircle2,
   ChevronRight,
   Clock,
   ImagePlus,
   MessageSquareText,
   Plus,
+  RefreshCw,
+  RotateCcw,
+  Star,
   Trash2,
   UserCheck,
   Video,
@@ -41,18 +45,23 @@ import {
   type StatusTone,
 } from '@/features/admin/components/status-indicator';
 import { uploadFileApi } from '@/lib/files-api';
+import {
+  compressImageForUpload,
+  isImageFile,
+} from '@/lib/image-compression';
 import { usePortalSession } from '@/ported/resident/components/auth/PortalSessionGate';
 import {
   createResidentTicket,
   fetchResidentTickets,
   resolveResidentTenantId,
+  submitResidentTicketAcceptance,
   type ResidentTicketAttachment,
   type ResidentTicketItem,
   type ResidentTicketPriority,
   type ResidentTicketStatus,
 } from '@/ported/resident/lib/resident-api';
 
-type TicketFilter = 'all' | 'active' | 'closed';
+type TicketFilter = 'all' | 'active' | 'awaiting_acceptance' | 'closed';
 
 const TICKET_CATEGORIES = [
   'Điện',
@@ -79,12 +88,13 @@ const ALLOWED_IMAGE_TYPES = new Set([
 const ALLOWED_VIDEO_TYPES = new Set(['video/mp4', 'video/webm']);
 const MAX_IMAGES = 5;
 const MAX_VIDEOS = 1;
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 15 * 1024 * 1024;
 
 type StagedMedia = {
   id: string;
-  file: File;
+  file: File | Blob;
+  fileName: string;
+  mimeType: string;
   mediaKind: 'image' | 'video';
   previewUrl: string;
   durationSeconds?: number;
@@ -120,12 +130,15 @@ function ticketStatusMeta(status: ResidentTicketStatus): {
 } {
   switch (status) {
     case 'new':
-    case 'reopened':
       return { label: 'Mới tiếp nhận', tone: 'reserved' };
     case 'assigned':
+      return { label: 'Đã phân công', tone: 'maintenance' };
     case 'in_progress':
+      return { label: 'Đang sửa chữa', tone: 'expiring' };
     case 'awaiting_acceptance':
-      return { label: 'Đang xử lý', tone: 'maintenance' };
+      return { label: 'Chờ nghiệm thu', tone: 'expiring' };
+    case 'reopened':
+      return { label: 'Yêu cầu làm lại', tone: 'overdue' };
     case 'completed':
       return { label: 'Hoàn tất', tone: 'occupied' };
     case 'cancelled':
@@ -241,11 +254,17 @@ function ResidentTicketsContent() {
   const [priority, setPriority] = useState<ResidentTicketPriority>('normal');
   const [description, setDescription] = useState('');
   const [images, setImages] = useState<StagedMedia[]>([]);
+  const [compressingMedia, setCompressingMedia] = useState(false);
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [acceptBusy, setAcceptBusy] = useState(false);
+  const [acceptRating, setAcceptRating] = useState<number>(5);
+  const [reopenMode, setReopenMode] = useState(false);
+  const [reopenNote, setReopenNote] = useState('');
+  const [acceptError, setAcceptError] = useState('');
   const [previewEvidence, setPreviewEvidence] =
     useState<PreviewEvidenceItem | null>(null);
 
@@ -294,21 +313,27 @@ function ResidentTicketsContent() {
 
   const counts = useMemo(() => {
     const active = tickets.filter((t) =>
-      ['assigned', 'in_progress', 'awaiting_acceptance'].includes(t.status),
+      ['new', 'assigned', 'in_progress', 'reopened'].includes(t.status),
+    ).length;
+    const awaiting = tickets.filter(
+      (t) => t.status === 'awaiting_acceptance',
     ).length;
     const closed = tickets.filter((t) =>
-      t.status === 'completed',
+      ['completed', 'cancelled'].includes(t.status),
     ).length;
-    return { active, closed };
+    return { active, awaiting, closed };
   }, [tickets]);
 
   const filtered = useMemo(() => {
     return tickets.filter((t) => {
       if (filter === 'active') {
-        return ['assigned', 'in_progress', 'awaiting_acceptance'].includes(t.status);
+        return ['new', 'assigned', 'in_progress', 'reopened'].includes(t.status);
+      }
+      if (filter === 'awaiting_acceptance') {
+        return t.status === 'awaiting_acceptance';
       }
       if (filter === 'closed') {
-        return t.status === 'completed';
+        return ['completed', 'cancelled'].includes(t.status);
       }
       return true;
     });
@@ -326,52 +351,69 @@ function ResidentTicketsContent() {
     setFormError('');
   }
 
-  function handlePickImages(fileList: FileList | null) {
+  async function handlePickImages(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return;
-    setFormError('');
-    const next: StagedMedia[] = [...images];
-    for (const file of Array.from(fileList)) {
-      const isVideo = ALLOWED_VIDEO_TYPES.has(file.type);
-      const isImage = ALLOWED_IMAGE_TYPES.has(file.type);
-      if (!isImage && !isVideo) {
-        setFormError('Chỉ hỗ trợ ảnh (JPG, PNG, WebP) hoặc video (MP4, WebM).');
-        continue;
-      }
-      if (isImage) {
-        if (next.filter((m) => m.mediaKind === 'image').length >= MAX_IMAGES) {
-          setFormError(`Chỉ đính kèm tối đa ${MAX_IMAGES} ảnh cho mỗi yêu cầu.`);
-          continue;
-        }
-        if (file.size > MAX_IMAGE_BYTES) {
-          setFormError(`Ảnh "${file.name}" vượt quá giới hạn 5 MB.`);
-          continue;
-        }
-        next.push({
-          id: `${file.name}-${file.size}-${Date.now()}-${Math.random()}`,
-          file,
-          mediaKind: 'image',
-          previewUrl: URL.createObjectURL(file),
-        });
-      } else {
-        if (next.filter((m) => m.mediaKind === 'video').length >= MAX_VIDEOS) {
-          setFormError(`Chỉ đính kèm tối đa ${MAX_VIDEOS} video (≤ 30 giây) cho mỗi yêu cầu.`);
-          continue;
-        }
-        if (file.size > MAX_VIDEO_BYTES) {
-          setFormError(`Video "${file.name}" vượt quá giới hạn 15 MB.`);
-          continue;
-        }
-        next.push({
-          id: `${file.name}-${file.size}-${Date.now()}-${Math.random()}`,
-          file,
-          mediaKind: 'video',
-          previewUrl: URL.createObjectURL(file),
-          durationSeconds: 15,
-        });
-      }
-    }
-    setImages(next);
+    const files = Array.from(fileList);
     if (fileInputRef.current) fileInputRef.current.value = '';
+    setFormError('');
+    setCompressingMedia(true);
+    try {
+      const next: StagedMedia[] = [...images];
+      for (const file of files) {
+        const isVideo = ALLOWED_VIDEO_TYPES.has(file.type);
+        const isImage = !isVideo && isImageFile(file);
+        if (!isImage && !isVideo) {
+          setFormError('Chỉ hỗ trợ ảnh hoặc video (MP4, WebM).');
+          continue;
+        }
+        if (isImage) {
+          if (next.filter((m) => m.mediaKind === 'image').length >= MAX_IMAGES) {
+            setFormError(`Chỉ đính kèm tối đa ${MAX_IMAGES} ảnh cho mỗi yêu cầu.`);
+            continue;
+          }
+          const compressed = await compressImageForUpload(
+            file,
+            'ticket_attachment',
+            file.name,
+          );
+          next.push({
+            id: `${compressed.fileName}-${compressed.byteSize}-${Date.now()}-${Math.random()}`,
+            file: compressed.blob,
+            fileName: compressed.fileName,
+            mimeType: compressed.mimeType,
+            mediaKind: 'image',
+            previewUrl: URL.createObjectURL(compressed.blob),
+          });
+        } else {
+          if (next.filter((m) => m.mediaKind === 'video').length >= MAX_VIDEOS) {
+            setFormError(`Chỉ đính kèm tối đa ${MAX_VIDEOS} video (≤ 30 giây) cho mỗi yêu cầu.`);
+            continue;
+          }
+          if (file.size > MAX_VIDEO_BYTES) {
+            setFormError(`Video "${file.name}" vượt quá giới hạn 15 MB.`);
+            continue;
+          }
+          next.push({
+            id: `${file.name}-${file.size}-${Date.now()}-${Math.random()}`,
+            file,
+            fileName: file.name,
+            mimeType: file.type,
+            mediaKind: 'video',
+            previewUrl: URL.createObjectURL(file),
+            durationSeconds: 15,
+          });
+        }
+      }
+      setImages(next);
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể xử lý nén ảnh. Vui lòng thử ảnh khác.',
+      );
+    } finally {
+      setCompressingMedia(false);
+    }
   }
 
   function removeImage(id: string) {
@@ -411,7 +453,7 @@ function ResidentTicketsContent() {
       for (const item of images) {
         const uploaded = await uploadFileApi(item.file, 'ticket_attachment', {
           tenantId,
-          fileName: item.file.name,
+          fileName: item.fileName,
         });
         const mimeType =
           ALLOWED_IMAGE_TYPES.has(uploaded.mimeType) ||
@@ -422,7 +464,7 @@ function ResidentTicketsContent() {
                 | 'image/webp'
                 | 'video/mp4'
                 | 'video/webm')
-            : (item.file.type as
+            : (item.mimeType as
                 | 'image/jpeg'
                 | 'image/png'
                 | 'image/webp'
@@ -467,8 +509,58 @@ function ResidentTicketsContent() {
     }
   }
 
-  function openTicketDetail(ticket: ResidentTicketItem) {
+  async function handleAcceptance(
+    ticket: ResidentTicketItem,
+    decision: 'completed' | 'reopened',
+  ) {
+    if (acceptBusy) return;
+    const trimmedNote = reopenNote.trim();
+    if (decision === 'reopened' && trimmedNote.length < 3) {
+      setAcceptError('Vui lòng nhập lý do cần xử lý lại (tối thiểu 3 ký tự).');
+      return;
+    }
+
+    setAcceptBusy(true);
+    setAcceptError('');
+    try {
+      const updated = await submitResidentTicketAcceptance(
+        tenantId,
+        ticket.id,
+        {
+          expectedVersion: ticket.version,
+          decision,
+          ...(decision === 'completed' ? { rating: acceptRating } : {}),
+          ...(trimmedNote ? { note: trimmedNote } : {}),
+        },
+      );
+      setTickets((prev) =>
+        prev.map((t) => (t.id === updated.id ? updated : t)),
+      );
+      setReopenMode(false);
+      setReopenNote('');
+      toast.add({
+        title:
+          decision === 'completed'
+            ? 'Đã xác nhận hoàn tất sửa chữa'
+            : 'Đã gửi yêu cầu xử lý lại',
+        type: 'success',
+      });
+    } catch (err) {
+      setAcceptError(
+        err instanceof Error
+          ? err.message
+          : 'Không cập nhật được trạng thái nghiệm thu.',
+      );
+    } finally {
+      setAcceptBusy(false);
+    }
+  }
+
+  function openTicketDetail(ticket: ResidentTicketItem, startReopen = false) {
     setSelectedId(ticket.id);
+    setReopenMode(startReopen);
+    setReopenNote('');
+    setAcceptError('');
   }
 
   if (loading) return <ResidentContentSkeleton />;
@@ -477,12 +569,38 @@ function ResidentTicketsContent() {
     <div className="mx-auto max-w-3xl space-y-3 pb-4">
       {/* Thanh đầu trang mobile gọn gàng */}
       <Card className="gap-3 rounded-xl border px-4 py-3.5 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-foreground">Báo cáo sự cố</h2>
-          <Button type="button" size="sm" onClick={() => { setFormError(''); setCreateOpen(true); }}>
-            <Plus data-icon="inline-start" aria-hidden="true" />
-            Tạo báo cáo
-          </Button>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-50 text-amber-700">
+              <Wrench className="h-4 w-4" />
+            </span>
+            <h2 className="text-sm font-semibold text-foreground">
+              Báo cáo sự cố
+            </h2>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Tải lại danh sách sự cố"
+              onClick={() => { setLoading(true); void loadTickets(); }}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="h-8 rounded-full px-3 text-xs"
+              onClick={() => {
+                setFormError('');
+                setCreateOpen(true);
+              }}
+            >
+              <Plus className="h-3.5 w-3.5" data-icon="inline-start" />
+              Báo sự cố
+            </Button>
+          </div>
         </div>
 
         {/* Ô gợi ý tạo nhanh giống "Bạn đang nghĩ gì?" trên Facebook Mobile */}
@@ -511,19 +629,25 @@ function ResidentTicketsContent() {
           <TabsList className="no-scrollbar flex w-full justify-start gap-1.5 overflow-x-auto bg-transparent p-0">
             <TabsTrigger
               value="all"
-              className="min-w-fit flex-1 rounded-full border border-border bg-slate-100 px-3 py-1.5 text-xs data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="shrink-0 rounded-full border border-border bg-slate-100 px-3 py-1.5 text-xs data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               Tất cả ({tickets.length})
             </TabsTrigger>
             <TabsTrigger
               value="active"
-              className="min-w-fit flex-1 rounded-full border border-border bg-slate-100 px-3 py-1.5 text-xs data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="shrink-0 rounded-full border border-border bg-slate-100 px-3 py-1.5 text-xs data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               Đang xử lý ({counts.active})
             </TabsTrigger>
             <TabsTrigger
+              value="awaiting_acceptance"
+              className="shrink-0 rounded-full border border-border bg-slate-100 px-3 py-1.5 text-xs data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+            >
+              Nghiệm thu ({counts.awaiting})
+            </TabsTrigger>
+            <TabsTrigger
               value="closed"
-              className="min-w-fit flex-1 rounded-full border border-border bg-slate-100 px-3 py-1.5 text-xs data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="shrink-0 rounded-full border border-border bg-slate-100 px-3 py-1.5 text-xs data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               Hoàn tất ({counts.closed})
             </TabsTrigger>
@@ -584,12 +708,17 @@ function ResidentTicketsContent() {
         <div className="space-y-3">
           {filtered.map((ticket) => {
             const meta = ticketStatusMeta(ticket.status);
+            const isAwaiting = ticket.status === 'awaiting_acceptance';
             const isUrgent = ticket.priority === 'urgent';
             return (
               <Card
                 key={ticket.id}
                 className={`gap-0 overflow-hidden rounded-xl border py-0 shadow-xs ${
-                  isUrgent ? 'border-destructive/40' : 'border-border'
+                  isAwaiting
+                    ? 'border-amber-300'
+                    : isUrgent
+                      ? 'border-destructive/40'
+                      : 'border-border'
                 }`}
               >
                 {/* Header thẻ sự cố */}
@@ -644,6 +773,50 @@ function ResidentTicketsContent() {
                   ticketTitle={`${ticket.ticketNumber} · ${ticket.title}`}
                   onPreview={setPreviewEvidence}
                 />
+
+                {/* Thanh nghiệm thu nhanh khi đang chờ nghiệm thu */}
+                {isAwaiting && (
+                  <div className="space-y-2 border-t border-amber-200 bg-amber-50/70 px-4 py-3">
+                    <p className="text-xs font-medium text-amber-900">
+                      Ban quản lý đã báo sửa xong. Bạn đã kiểm tra chưa?
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="h-9 text-xs"
+                        isDisabled={acceptBusy}
+                        onClick={() =>
+                          void handleAcceptance(ticket, 'completed')
+                        }
+                      >
+                        {acceptBusy ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <CheckCircle2
+                            className="h-4 w-4"
+                            data-icon="inline-start"
+                          />
+                        )}
+                        Hoàn tất
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-9 bg-white text-xs"
+                        isDisabled={acceptBusy}
+                        onClick={() => openTicketDetail(ticket, true)}
+                      >
+                        <RotateCcw
+                          className="h-3.5 w-3.5"
+                          data-icon="inline-start"
+                        />
+                        Làm lại
+                      </Button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Thanh chân thẻ mở chi tiết & nhật ký */}
                 <Separator />
@@ -783,28 +956,39 @@ function ResidentTicketsContent() {
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-foreground">
-                    Ảnh / video hiện trạng
+                    Ảnh / video hiện trạng ({images.length}/{MAX_IMAGES + MAX_VIDEOS})
                   </span>
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"
+                    accept="image/*,video/mp4,video/webm"
                     multiple
                     className="hidden"
-                    onChange={(e) => handlePickImages(e.target.files)}
+                    onChange={(e) => void handlePickImages(e.target.files)}
                   />
                   <Button
                     type="button"
                     variant="outline"
                     size="xs"
-                    isDisabled={submitting || images.length >= MAX_IMAGES + MAX_VIDEOS}
+                    isDisabled={
+                      submitting ||
+                      compressingMedia ||
+                      images.length >= MAX_IMAGES + MAX_VIDEOS
+                    }
                     onClick={() => fileInputRef.current?.click()}
                   >
-                    <ImagePlus
-                      className="h-3.5 w-3.5"
-                      data-icon="inline-start"
-                    />
-                    Thêm ảnh/video
+                    {compressingMedia ? (
+                      <Spinner
+                        className="h-3.5 w-3.5"
+                        data-icon="inline-start"
+                      />
+                    ) : (
+                      <ImagePlus
+                        className="h-3.5 w-3.5"
+                        data-icon="inline-start"
+                      />
+                    )}
+                    {compressingMedia ? 'Đang nén ảnh…' : 'Thêm ảnh/video'}
                   </Button>
                 </div>
 
@@ -819,21 +1003,21 @@ function ResidentTicketsContent() {
                           <div className="flex h-20 w-full flex-col items-center justify-center gap-1 bg-slate-900 text-white">
                             <Video className="h-5 w-5" />
                             <span className="max-w-full truncate px-1 text-[10px]">
-                              {img.file.name}
+                              {img.fileName}
                             </span>
                           </div>
                         ) : (
                           <img
                             src={img.previewUrl}
-                            alt={img.file.name}
+                            alt={img.fileName}
                             className="h-20 w-full object-cover"
                           />
                         )}
                         <button
                           type="button"
-                          aria-label={`Xóa ảnh ${img.file.name}`}
+                          aria-label={`Xóa ảnh ${img.fileName}`}
                           onClick={() => removeImage(img.id)}
-                          disabled={submitting}
+                          disabled={submitting || compressingMedia}
                           className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white hover:bg-black/80"
                         >
                           <Trash2 className="h-3 w-3" />
@@ -871,7 +1055,7 @@ function ResidentTicketsContent() {
               type="submit"
               form="resident-ticket-create-form"
               className="flex-1"
-              isDisabled={submitting}
+              isDisabled={submitting || compressingMedia}
             >
               {submitting && <Spinner data-icon="inline-start" />}
               {submitting ? 'Đang gửi...' : 'Gửi báo cáo'}
@@ -884,7 +1068,7 @@ function ResidentTicketsContent() {
       <Sheet
         open={Boolean(selectedTicket)}
         onOpenChange={(open) => {
-          if (!open) setSelectedId(null);
+          if (!open && !acceptBusy) setSelectedId(null);
         }}
       >
         <SheetContent side={sheetSide} className={sheetClassName}>
@@ -996,6 +1180,125 @@ function ResidentTicketsContent() {
                         ) : null,
                       )}
                     </div>
+                  </div>
+                )}
+
+                {selectedTicket.status === 'awaiting_acceptance' && (
+                  <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
+                    <p className="text-xs font-semibold text-amber-900">
+                      Ban quản lý đã báo hoàn tất sửa chữa. Vui lòng đánh giá và xác nhận:
+                    </p>
+                    {!reopenMode && (
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs text-amber-900">Đánh giá:</span>
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <button
+                            key={star}
+                            type="button"
+                            aria-label={`Đánh giá ${star} sao`}
+                            disabled={acceptBusy}
+                            onClick={() => setAcceptRating(star)}
+                            className="p-0.5 text-amber-500 transition-transform hover:scale-110"
+                          >
+                            <Star
+                              className={`h-5 w-5 ${
+                                star <= acceptRating
+                                  ? 'fill-amber-400 text-amber-500'
+                                  : 'text-amber-300'
+                              }`}
+                            />
+                          </button>
+                        ))}
+                        <span className="ml-1 text-xs font-medium text-amber-900">
+                          {acceptRating}/5
+                        </span>
+                      </div>
+                    )}
+                    {reopenMode ? (
+                      <div className="space-y-2">
+                        <Textarea
+                          rows={2}
+                          placeholder="Nhập lý do cần xử lý lại..."
+                          value={reopenNote}
+                          onChange={(e) => setReopenNote(e.target.value)}
+                          disabled={acceptBusy}
+                          className="bg-white"
+                        />
+                        <div className="flex gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="flex-1 bg-white"
+                            isDisabled={acceptBusy}
+                            onClick={() => {
+                              setReopenMode(false);
+                              setReopenNote('');
+                              setAcceptError('');
+                            }}
+                          >
+                            Quay lại
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="destructive"
+                            className="flex-1"
+                            isDisabled={acceptBusy}
+                            onClick={() =>
+                              void handleAcceptance(selectedTicket, 'reopened')
+                            }
+                          >
+                            {acceptBusy && <Spinner data-icon="inline-start" />}
+                            Gửi yêu cầu làm lại
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="flex-1"
+                          isDisabled={acceptBusy}
+                          onClick={() =>
+                            void handleAcceptance(selectedTicket, 'completed')
+                          }
+                        >
+                          {acceptBusy ? (
+                            <Spinner data-icon="inline-start" />
+                          ) : (
+                            <CheckCircle2
+                              className="h-4 w-4"
+                              data-icon="inline-start"
+                            />
+                          )}
+                          Xác nhận hoàn tất
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="flex-1 bg-white"
+                          isDisabled={acceptBusy}
+                          onClick={() => {
+                            setReopenMode(true);
+                            setAcceptError('');
+                          }}
+                        >
+                          <RotateCcw
+                            className="h-4 w-4"
+                            data-icon="inline-start"
+                          />
+                          Yêu cầu làm lại
+                        </Button>
+                      </div>
+                    )}
+                    {acceptError && (
+                      <p role="alert" className="text-xs text-red-700">
+                        {acceptError}
+                      </p>
+                    )}
                   </div>
                 )}
 

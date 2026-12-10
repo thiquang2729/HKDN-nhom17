@@ -65,7 +65,7 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
       },
       {
         id: 'reservations',
-        label: 'Đặt cọc',
+        label: 'Cọc & giữ chỗ',
         path: '/admin/reservations',
         screenCode: 'A06',
         icon: BookmarkCheck,
@@ -145,7 +145,7 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
         icon: Wrench,
         roles: ['admin', 'manager'],
         summary:
-          'Tiếp nhận báo cáo, theo dõi xử lý và ghi chi phí sửa chữa của chủ nhà.',
+          'Tiếp nhận, phân công tài khoản admin/manager, cập nhật Kanban, ghi chi phí sửa chữa hoặc phụ thu; chờ cư dân nghiệm thu.',
       },
       {
         id: 'notices',
@@ -176,13 +176,13 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
       },
       {
         id: 'compliance',
-        label: 'Lịch sử trả phòng',
+        label: 'Đăng ký tạm trú',
         path: '/admin/compliance',
         screenCode: 'A12',
         icon: FileSpreadsheet,
         roles: ['admin'],
         summary:
-          'Các lượt trả phòng đã quyết toán.',
+          'Theo dõi trạng thái đăng ký tạm trú/lưu trú từng cư dân, xuất danh sách Excel theo mẫu ASM/Cổng DVC và in tờ khai CT01.',
       },
       {
         id: 'accounts',

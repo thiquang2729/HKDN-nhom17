@@ -125,7 +125,6 @@ function createTestHarness() {
     });
 
   const fakeDb = {
-    organization: { findUniqueOrThrow: async () => ({ billingCloseDay: 25, dueDays: 5 }) },
     resident:{findFirst:async()=>({id:"44444444-4444-4444-8444-444444444444"})},
     tariffPlan:{findFirst:async ({where}:{where:{utility:string}})=>({pricingMethod:"fixed",tiers:[{position:1,fromQuantity:0,toQuantity:null,unitPriceVnd:where.utility==="electricity"?3500:15000}]})},
     fileObject: {
@@ -139,14 +138,12 @@ function createTestHarness() {
     },
     billingPeriod: {
       findMany: async () => billingPeriods,
-      findFirst: async ({ where }: { where: { id?: string; code?: string; tenantId: string; startsOn?: { lte: Date }; endsOn?: { gte: Date } } }) =>
+      findFirst: async ({ where }: { where: { id?: string; code?: string; tenantId: string } }) =>
         billingPeriods.find(
           (bp) =>
             bp.tenantId === where.tenantId &&
             (where.id ? bp.id === where.id : true) &&
-            (where.code ? bp.code === where.code : true) &&
-            (!where.startsOn || bp.startsOn <= where.startsOn.lte) &&
-            (!where.endsOn || bp.endsOn >= where.endsOn.gte),
+            (where.code ? bp.code === where.code : true),
         ) ?? null,
       create: async ({ data }: { data: Record<string, unknown> }) => {
         const created = {
@@ -507,24 +504,6 @@ describe('utilities.routes (FR.01.3.1)', () => {
     expect(detailRes.status).toBe(200);
     expect(detailRes.body.data.evidenceFileId).toBe(EVIDENCE_FILE_ID);
     expect(detailRes.body.data.evidencePreviewUrl).toMatch(/^https:\/\//);
-  });
-});
-
-describe('automatic billing period', () => {
-  it('previews the configured price without a period and assigns one when saving', async () => {
-    const { app } = createTestHarness();
-    const readAt = '2026-12-10T06:02:00.000Z';
-    const estimate = await request(app).get('/api/v1/me/meter-readings/estimate')
-      .set('x-test-role', 'manager').query({ utility: 'electricity', consumption: 10, readAt });
-    expect(estimate.status).toBe(200);
-    expect(estimate.body.data).toMatchObject({ amountVnd: 35000, unitPriceVnd: 3500 });
-
-    const reading = await request(app).post('/api/v1/me/meter-readings')
-      .set('x-test-role', 'manager')
-      .send({ roomId: ROOM_ID, autoBillingPeriod: true, utility: 'electricity',
-        previousValue: 1, currentValue: 11, readAt, evidenceCode: 'IMG_REAL', evidenceFileId: EVIDENCE_FILE_ID });
-    expect(reading.status).toBe(201);
-    expect(reading.body.data).toMatchObject({ periodCode: '2026-12', consumption: 10 });
   });
 });
 

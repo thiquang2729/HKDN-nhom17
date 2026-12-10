@@ -608,3 +608,95 @@ Tài liệu này ghi nhận các phần đã hoàn thành theo quy tắc bàn gi
 - `npm test -w @hkdn/api`: **Pass — 23/23 test files, 107/107 tests** (gồm `files.domain.test.ts` và `files.routes.test.ts`)
 - `npx eslint` trên toàn bộ file mới/chỉnh sửa: **Pass (0 lỗi)**
 - `npm run build -w @hkdn/api` & `npm run build -w @hkdn/web`: **Pass**.
+
+
+---
+
+## 2026-11-27 → 2026-12-06 — Bố cục Admin `dashboard-01`, Chat phòng, Giữ chỗ & Vòng đời Hợp đồng/Quyết toán (Bên A & Bên B)
+
+### 1. Giao diện Admin `dashboard-01` & Hạ tầng Docker (Thi — `440762e`, `42ee61a`)
+- Chuyển khung giao diện Admin (`admin-layout.tsx`, `admin-sidebar.tsx`) sang phong cách **shadcn `dashboard-01`**: `Sidebar variant="inset"`, `collapsible="icon"`, `NavUser` dropdown ở footer, bỏ mã `screenCode` trên thanh tiêu đề và sửa lỗi thanh cuộn ngang `DropdownMenu`.
+- Cập nhật `compose.yaml` bổ sung 6 biến môi trường Cloudflare R2 (`R2_*`).
+
+### 2. Đặt cọc giữ phòng, Chat phòng SSE, Quyết toán & Yêu cầu thanh toán (Quang — `2a4b872`, `d3d9d54`, `2ea2738`)
+- **Database & Migrations (4 migrations MySQL):**
+  - `20261202120000_room_chat`: thêm bảng `RoomChatMessage`.
+  - `20261203190000_room_reservation`: thêm bảng `RoomReservation` (đặt cọc giữ chỗ có thời hạn, chuyển hợp đồng, hủy).
+  - `20261205190000_contract_settlement`: thêm bảng `ContractSettlement`, cột hủy/hoàn cọc trên `RoomReservation` và `Contract.depositPaidVnd`.
+  - `20261205200000_resident_payment_requests`: thêm bảng `PaymentRequest` và thông tin tài khoản nhận chuyển khoản trên `Organization`.
+- **Backend (`portal/app.ts`, `communications.routes.ts`, `payments.routes.ts`, `utilities.routes.ts`, `r2-storage.ts`, `files.routes.ts`):**
+  - Bổ sung `LocalObjectStorageAdapter` lưu tệp cục bộ `.local/uploads` + signed URL HMAC (`GET /api/v1/me/files/local-content`) làm fallback dev khi chưa cấu hình Cloudflare R2.
+  - Thêm cụm API **Room Chat SSE**: `GET /mc/chat/rooms`, `GET /mc/chat/rooms/:roomId/unread`, `GET/POST /mc/chat/rooms/:roomId/messages`, `GET /mc/chat/rooms/:roomId/events`.
+  - Thêm cụm API **Đặt cọc giữ chỗ**: `GET /me/reservations`, `POST /me/rooms/:id/reservations`, `POST /me/reservations/:id/cancel`, `POST /me/reservations/:id/convert`.
+  - Hoàn thiện **vòng đời hợp đồng & quyết toán**: `PATCH /me/contracts/:id/renew`, `GET /me/contracts/:id/settlement-preview`, `POST /me/contracts/:id/settlement` (hỗ trợ 2 chế độ `manual` và `paid_invoice` kèm `previewKey` SHA-256), khóa trực tiếp endpoint `terminate` (`409`) để bắt buộc đi qua quyết toán.
+  - Thêm ước tính chỉ số điện nước (`GET /me/meter-readings/estimate`, `GET /me/resident/meter-readings`) và yêu cầu báo trả tiền mặt từ cư dân (`POST /me/resident/invoices/:id/payment-requests`); vô hiệu hóa luồng test/sandbox payment (`403` cho `/test-payment` và `/sandbox-payment`).
+- **Frontend:** Khởi tạo `ReservationsManager` (`/admin/reservations`), `RoomChatWidget.tsx`, `resident-invoice-card.tsx`, `resident-live-data.tsx`, và kết nối quy trình quyết toán/gia hạn trong `contracts-page.tsx`.
+
+---
+
+## 2026-12-08 — Cổng cư dân 4 tab Responsive, Tích hợp ApiPay VietQR/Webhook, Chat Bubble & Khắc phục Audit P0/P1 (Thi — `4f39f9f`, `d7aea38`, `2bf9dbd`, `67a81f8`, `976711e`)
+
+### 1. Cổng Cư dân hoàn chỉnh Mobile + Desktop (`4f39f9f`, `2bf9dbd`)
+- Tạo layout chung `ResidentLayout.tsx` (nested routes `/resident`, `/resident/notices`, `/resident/tickets`, `/resident/account`) để chuyển tab không bị re-mount thanh điều hướng và session.
+- **Responsive Mobile & Desktop (`ResidentPortalShell.tsx`):** Mobile dùng bottom nav 4 tab (`Trang chủ`, `Bảng tin` có badge chưa đọc, `Sửa chữa`, `Tài khoản`); Desktop (`>= lg`) dùng thanh nav ngang căn giữa `max-w-5xl`, bố cục 2 cột trên Trang chủ & Tài khoản, `Sheet` sự cố trượt bên phải trên Desktop / dưới lên trên Mobile.
+- Bổ sung đủ 4 màn hình live API: Trang chủ (căn hộ, hợp đồng, công nợ `ResidentDebtCard`, hóa đơn + ảnh công tơ + tải PDF, biểu đồ điện/nước), Bảng tin (`/resident/notices`), Báo cáo sự cố (`/resident/tickets` — ảnh/video, nghiệm thu 1–5 sao hoặc làm lại), Tài khoản (`/resident/account` — avatar R2, họ tên, hồ sơ cư trú, đổi mật khẩu).
+- Cài component **shadcn `Bubble`** (`apps/web/src/components/ui/bubble.tsx`) và chuẩn hóa `RoomChatWidget.tsx` dùng chung cho cả Admin và Resident; tối ưu SSE chỉ mở theo phòng đang xem (tránh cạn 6 kết nối HTTP/1.1 của trình duyệt).
+
+### 2. Tích hợp Thanh toán Ngân hàng VietQR & Webhook Tự động (ApiPay) (`d7aea38`)
+- **Database & Migrations (2 migrations MySQL):**
+  - `20261208170000_apipay_bank_payments`: thêm bảng `BankWebhookEvent` và các cột ApiPay trên `PaymentRequest` (`providerPublicId`, `paymentCode`, `payUrl`, `qrUrl`, `bankCode`, `accountNumber`, `transferContent`, `expiresAt`).
+  - `20261208173500_payment_channel_apipay_check`: cập nhật `CHECK` constraint `Payment_amounts_check` cho phép kênh `'bank_apipay'` song song với `'cash'` và `'bank_manual'`.
+- **Backend (`apps/api/src/modules/payments/apipay.client.ts`, `apipay.webhook.ts`, `payments.routes.ts`, `portal/app.ts`):**
+  - Biến môi trường `.env`: `APIPAY_BASE_URL`, `APIPAY_ACCESS_KEY`, `APIPAY_SECRET_KEY`, `APIPAY_BANK_PUBLIC_ID`, `APIPAY_WEBHOOK_SECRET`.
+  - Cư dân tạo phiên VietQR (`POST /api/v1/me/resident/invoices/:id/apipay-payment`, TTL 30 phút, mã đối soát `HKDN[A-Z0-9]{10}`), xem trạng thái qua `GET /api/v1/me/resident/invoices/:id/apipay-payment`.
+  - Endpoint `POST /api/v1/webhooks/apipay` (mount trước `express.json()` và CSRF Origin check, rate limit `120 req/phút`): xác thực HMAC-SHA256 header `ApiPay-Signature`, chống trùng theo `(provider, transactionId)`, bỏ qua sandbox, khóa `Organization FOR UPDATE`, tự động gạch nợ, tạo `Payment` (`bank_apipay`), ghi `CashLedgerEntry`, cập nhật `Invoice` & `PaymentRequest`, ghi `AuditEvent('payments.apipay.reconciled')` (xử lý cả trường hợp tiền về sau khi hóa đơn đã `void` bằng bút toán treo chờ hoàn).
+  - Admin xem lịch sử webhook qua `GET /api/v1/me/apipay-webhooks` (`ApiPayWebhooksPanel` trên `/admin/invoices`, chặn `manager`).
+
+### 3. Khắc phục Audit P0/P1, Thành viên Hợp đồng, Outbox Email SMTP & Biểu đồ Hóa đơn (`67a81f8`, `976711e`)
+- **Database (`20261208200000_contract_participants_and_fks`):** thêm bảng `ContractParticipant`, bổ sung khóa ngoại SQL cho `RoomReservation`, `ContractSettlement`, `PaymentRequest`, `RoomChatMessage`; xóa `database/internal/schema.prisma` (chỉ giữ tài liệu PostgreSQL tham khảo).
+- **Nghiệp vụ & Bảo mật (`67a81f8`):**
+  - Khắc phục `proration` tiền thuê phòng (`rentVnd`), sửa lỗi múi giờ tổng hợp biểu đồ tháng sang `Asia/Ho_Chi_Minh`, tách tiền cọc giữ phòng khỏi doanh thu vận hành trên báo cáo tháng, bổ sung đóng kỳ thanh toán `POST /me/billing-periods/:id/close`.
+  - Chặn cư dân tự kích hoạt `issueBatch` qua `/me/resident/invoices/current`; buộc `manager` tạo hợp đồng ở trạng thái `pending_activation` và chỉ `admin` gọi `POST /me/contracts/:id/activate`; mở lại quyền quản lý cư dân cho `manager`; tự khóa `POST /auth/registrations` trên `production` khi đã có cơ sở (trừ khi bật `ALLOW_PUBLIC_REGISTRATION=true`).
+  - Lọc lịch sử chat của cư dân theo `createdAt >= contract.startsOn`; cấp quyền xem tệp media chat cho cư dân cùng phòng; đồng bộ tự làm mới phiên 15 phút (`keepAliveTimer` 12 phút) cho `PortalSessionGate` phía Cư dân.
+  - Bổ sung quản lý thành viên ở cùng & đổi người đại diện thanh toán (`/me/contracts/:id/participants*`) và nhắc hợp đồng sắp hết hạn 30/15 ngày (`POST /me/contracts/expiry-reminders`).
+  - Nối `sendMail` (Nodemailer SMTP) vào `OutboxWorker` cho đủ 5 loại email: `invoice_pdf`, `contract_expiry_reminder`, `debt_reminder`, `notice_delivery`, `ticket_notification`.
+  - Cập nhật `infra/nginx/default.conf` (tăng `client_max_body_size` cho upload R2 và tắt buffering cho SSE) và `tools/test-portal.mjs`.
+- **Biểu đồ Hóa đơn (`976711e`):** Gộp biểu đồ trên `/admin/invoices` thành 1 khung có `ToggleGroup` chuyển đổi **`Cột` / `Đường` / `Tròn`**, bổ sung dòng **Tổng cộng** (`<TableFooter>`) cuối bảng cho Admin.
+
+---
+
+## 2026-12-09 — Thông báo Realtime Admin SSE, Login-02, Tài khoản Admin & Mở rộng Tầng/Phòng/Giữ chỗ/Chat (Thi `9435ad7` & Quang `e785a44`)
+
+### 1. Thông báo Realtime Admin, Login-02 & Hồ sơ cá nhân Admin (Thi — `9435ad7`)
+- **Backend (`apps/api/src/modules/notifications/`):** tạo `admin-notifications.hub.ts` (SSE theo `tenantId`) và `admin-notifications.routes.ts` (`GET /me/admin/notifications`, `GET /me/admin/notifications/stream` cho `admin`/`manager`), phát sự kiện realtime từ `apipay.webhook.ts` (`bank_payment`) và `tickets.routes.ts` (`ticket_created`).
+- **Frontend:**
+  - `AdminNotificationsBell` (`admin-notifications-bell.tsx`) trên thanh header Admin: nhận SSE + fallback polling 30s, bật toast kèm nút `Xem`, đếm tin chưa đọc theo `localStorage`.
+  - Trang đăng nhập mới theo block shadcn **`login-02`** (`components/login-form.tsx`, `dang-nhap/page.tsx`, ảnh `assets/login-building.jpg`).
+  - Trang **Hồ sơ cá nhân Admin (`/admin/account` — `account-page.tsx`)** tích hợp trực tiếp trong `AdminLayout` (tự chuyển hướng `/tai-khoan?portal=admin` → `/admin/account`).
+  - Đồng bộ `useToast` legacy sang `@/components/ui/toast`, thu gọn padding 3 thẻ tóm tắt Sổ quỹ.
+
+### 2. Sinh phòng tự động theo tầng (`roomCount`), Chứng từ giữ chỗ, Chat nâng cao & Skeleton cư dân (Quang — `e785a44`)
+- **Backend (`settings.schemas.ts`, `settings.routes.ts`, `portal/app.ts`):**
+  - `POST /me/floors` và `PATCH /me/floors/:id` hỗ trợ `roomCount` để tự sinh hoặc giảm hàng loạt phòng ở trạng thái `unconfigured` (mã `P.101`, `P.102`, ...; chỉ cho xóa phòng `unconfigured` chưa có dữ liệu liên quan).
+  - `GET /me/rooms` map trạng thái `unconfigured`; `GET /me/contracts/options` ẩn phòng `unconfigured`; `PATCH /me/rooms/:id` khóa sửa `code`/`floor` và bắt buộc đủ `roomType` (`Bình thường`/`VIP`), `areaSqm`, `operationalStatus` khi cấu hình phòng `unconfigured`.
+  - `POST /me/rooms/:id/reservations` & `GET /me/reservations`: hỗ trợ `evidenceFileId` (`ledger_evidence`, ảnh) gắn vào bút toán thu cọc sổ quỹ.
+- **Frontend:**
+  - `floor-dialog.tsx` & `settings-page.tsx`: thêm/sửa số phòng theo tầng (`roomCount`), đổi tiêu đề bảng thành *Danh sách phòng*.
+  - `rooms/page.tsx` & `reservations-manager.tsx`: hiển thị phòng `unconfigured`, đặt cọc kèm dịch vụ tham khảo & upload chứng từ (`EvidenceUploadField` thêm `minimalLabels`), bắt buộc có tài khoản cư dân active khớp SĐT trước khi chuyển hợp đồng, hỗ trợ **hủy không hoàn cọc** (`cancelWithoutRefund`) và xem ảnh chứng từ cọc.
+  - `contracts-page.tsx`: gọn hóa thanh công cụ, gom *Tạo hợp đồng*, *Làm mới*, *Nhắc hết hạn 30/15 ngày* vào menu `⋯`.
+  - `RoomChatWidget.tsx`: hỗ trợ dán ảnh từ clipboard (`onPaste`) có thanh xem trước draft, bấm ảnh mở lightbox `Dialog`, thêm skeleton tải chat cư dân.
+  - `room-rental-contract.tsx` & `resident/app/page.tsx`: thêm chế độ `readOnly` dùng trực tiếp để xem/in hợp đồng trên trang chủ cư dân.
+  - `page-skeleton.tsx` & 4 trang cư dân: bổ sung `ResidentCardSkeleton`, `ResidentContentSkeleton` khớp từng route.
+
+---
+
+## Tổng kết trạng thái & hạng mục còn tồn đọng tính đến 2026-12-10
+
+- **Đã hoàn tất & vận hành live API (MySQL + Express 5 + React 19/Vite + Cloudflare R2 + ApiPay + SSE + OutboxWorker SMTP):**
+  - 29 bảng Prisma (`database/schema.prisma`), 18 migrations MySQL.
+  - Toàn bộ màn hình Admin Portal (`/admin/rooms`, `/residents`, `/reservations`, `/contracts`, `/meter-readings`, `/invoices`, `/debts`, `/cash-ledger`, `/tickets`, `/notices`, `/reports`, `/accounts`, `/settings`, `/account`) và Resident Portal (`/resident`, `/resident/notices`, `/resident/tickets`, `/resident/account`) + Chat phòng & Thông báo realtime.
+- **Các hạng mục còn mở (chưa triển khai hoàn chỉnh so với đặc tả gốc):**
+  1. **`FR.08.1.1` (`/admin/compliance`):** hiện đang dùng `AdminModulePlaceholderPage`; chưa có API xuất `.xlsx` tạm trú (`residency_export` trong `outbox.worker.ts` đang là no-op) và chưa có giao diện tra cứu `AuditEvent`.
+  2. **`FR.09.1.2` (Đổi liên hệ cư dân qua OTP):** trang `/resident/account` mới hỗ trợ cập nhật avatar, họ tên, mật khẩu; chưa có luồng xác minh OTP khi đổi Email / SĐT.
+  3. **Đo thời lượng video MP4 ≤ 30 giây phía server trên R2:** hiện kiểm tra MIME/magic-bytes và giới hạn dung lượng ≤ 15 MB.
+  4. **Đồng bộ `.spec/api/openapi.yaml`:** đặc tả OpenAPI vẫn chưa liệt kê hết một số endpoint mới thêm trên nhánh thực tế (`/me/files/*`, `/me/contracts/:id/settlement*`, `/me/contracts/:id/participants*`, `/me/reservations*`, `/webhooks/apipay`, `/mc/chat/*`, `/me/admin/notifications*`).

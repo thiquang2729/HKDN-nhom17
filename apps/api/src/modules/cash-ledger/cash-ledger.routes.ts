@@ -152,49 +152,14 @@ export function createCashLedgerRouter(portal: PortalContextHelpers): Router {
       return true;
     });
 
-    const originalById = new Map(allEntries.map(entry => [entry.id, entry]));
-    const sources = filtered.map(entry => originalById.get(entry.adjustedFromId ?? '') ?? entry);
-    const ids = (values: Array<string | null | undefined>) =>
-      [...new Set(values.filter((value): value is string => Boolean(value)))];
-    const reference = (entry: CashLedgerRow, prefixes: string[]) => {
-      const key = entry.idempotencyKey ?? '';
-      const prefix = prefixes.find(value => key.startsWith(value + ':'));
-      return prefix ? key.slice(prefix.length + 1) : null;
-    };
-    const reservationId = (entry: CashLedgerRow) => reference(entry, ['reservation', 'reservation-refund']);
-    const contractId = (entry: CashLedgerRow) => reference(entry, ['settlement', 'settlement-deposit']);
-    const invoiceIds = ids(sources.map(entry => entry.sourceInvoiceId));
-    const ticketIds = ids(sources.map(entry => entry.sourceTicketId));
-    const reservationIds = ids(sources.map(reservationId));
-    const contractIds = ids(sources.map(contractId));
-    const select = { id: true, room: { select: { code: true } } } as const;
-    const tenantId = ctx.tenantId;
-    const [invoices, tickets, reservations, contracts, urlMap] = await Promise.all([
-      invoiceIds.length ? db.invoice.findMany({ where: { tenantId, id: { in: invoiceIds } }, select }) : [],
-      ticketIds.length ? db.ticket.findMany({ where: { tenantId, id: { in: ticketIds } }, select }) : [],
-      reservationIds.length ? db.roomReservation.findMany({ where: { tenantId, id: { in: reservationIds } }, select }) : [],
-      contractIds.length ? db.contract.findMany({ where: { tenantId, id: { in: contractIds } }, select }) : [],
-      signFileUrlMap(filtered.map(entry => entry.evidenceFile)),
-    ]);
-    const roomCodes = (rows: Array<{ id: string; room: { code: string } }>) =>
-      new Map(rows.map(row => [row.id, row.room.code]));
-    const invoiceRooms = roomCodes(invoices);
-    const ticketRooms = roomCodes(tickets);
-    const reservationRooms = roomCodes(reservations);
-    const contractRooms = roomCodes(contracts);
-    const roomCode = (entry: CashLedgerRow) => {
-      const source = originalById.get(entry.adjustedFromId ?? '') ?? entry;
-      return invoiceRooms.get(source.sourceInvoiceId ?? '') ?? ticketRooms.get(source.sourceTicketId ?? '')
-        ?? reservationRooms.get(reservationId(source) ?? '') ?? contractRooms.get(contractId(source) ?? '') ?? null;
-    };
-    const serializedEntries = filtered.map(entry => ({
-      ...serializeCashLedgerEntry(
+    const urlMap = await signFileUrlMap(filtered.map((entry) => entry.evidenceFile));
+    const serializedEntries = filtered.map((entry) =>
+      serializeCashLedgerEntry(
         entry,
         adjustedByOriginal.get(entry.id) ?? 0,
         entry.evidenceFileId ? (urlMap.get(entry.evidenceFileId) ?? null) : null,
       ),
-      roomCode: roomCode(entry),
-    }));
+    );
     const summary = buildCashLedgerSummary(serializedEntries);
 
     res.json({

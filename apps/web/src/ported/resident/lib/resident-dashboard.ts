@@ -22,7 +22,6 @@ export type ResidentDashboard = {
   requiredDepositVnd?: string;
   depositPaidVnd?: string | null;
   contractStatus?: string;
-  services?: Array<{ serviceId: string; name: string; monthlyVnd: number | null }>;
   invoiceNumber?: string | null;
   invoiceOutstandingVnd?: string | null;
   invoiceTotalVnd?: string | null;

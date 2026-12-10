@@ -36,7 +36,7 @@ export default function RegisterBuildingOwner() {
     } finally { setBusy(false); }
   }
 
-  return <AuthShell title="Đăng ký chủ tòa nhà" kind="auth-register" icon="building">
+  return <AuthShell title="Đăng ký chủ tòa nhà" subtitle="Tạo tài khoản chủ nhà và tổ chức quản lý tòa nhà. Sau khi xác minh email, bạn có thể thêm quản lý, nhân viên và cư dân." icon="building">
     <form onSubmit={submit}>
       <Feedback error={error}/>
       <div className="field"><label htmlFor="name">Họ và tên chủ nhà <span>*</span></label><input id="name" value={name} onChange={e => setName(e.target.value)} placeholder="Nguyễn Văn An" autoComplete="name" minLength={2} maxLength={120} required/></div>

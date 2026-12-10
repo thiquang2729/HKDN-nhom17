@@ -24,7 +24,7 @@ Chia theo module nghiệp vụ xuyên suốt **Database (Prisma/MySQL) → API (
 | Database | Chủ trì `database/schema.prisma`, migration chung/auth/A và kiểm tra toàn vẹn dữ liệu cư trú | Migration Prisma cho các module B; review chéo trước khi tạo migration, không tự sửa bảng của A |
 | Nghiệm thu | Chủ trì kiểm quyền, session/bảo mật, hợp đồng, quyết toán và dữ liệu cá nhân | Chủ trì kiểm tiền đồng thời, batch performance (`NFR.04`), worker và deployment smoke |
 
-Không triển khai tài sản/bàn giao, IoT, QR/webhook, kiểm soát ra vào hoặc nhắc lịch bảo trì trong kế hoạch này.
+Không triển khai tài sản/bàn giao, IoT, kiểm soát ra vào hoặc nhắc lịch bảo trì trong kế hoạch này. *(Cập nhật 2026-12-10: **VietQR & Webhook ngân hàng ApiPay**, **Chat 2 chiều theo phòng (SSE + shadcn Bubble)** và **Thông báo realtime Admin (SSE)** đã được bổ sung và triển khai thực tế.)*
 
 ---
 
@@ -43,15 +43,15 @@ Không triển khai tài sản/bàn giao, IoT, QR/webhook, kiểm soát ra vào 
 
 **Resident Portal của A:** màn hình **Cá nhân / Tài khoản** và **Hợp đồng** (xem hợp đồng/PDF và tiền cọc theo quyền).
 
-### Checklist công việc Bên A
-- [ ] **A1 · Nền tảng dự án & DB:** monorepo/API/web skeleton, cấu hình môi trường/CI, MySQL/Prisma bootstrap và quy ước error/validation; cùng B chốt DTO và ranh giới module `/api/v1`.
-- [ ] **A2 · Identity & Phân quyền:** ba role (`admin`/`landlord`, `manager`, `resident`), đăng ký/xác minh OTP, đăng nhập/refresh rotation/đăng xuất, quản lý tài khoản/mật khẩu/hồ sơ cá nhân và permission guards.
-- [ ] **A3 · Cơ sở, Phòng & Cư dân:** cấu hình cơ sở, tầng/phòng/Sơ đồ phòng (Matrix)/cờ quá hạn; hồ sơ cư dân, giấy tờ, xe, mã hóa CCCD và phạm vi dữ liệu riêng của cư dân.
-- [ ] **A4 · Files & Nhật ký (Audit):** lưu trữ/kiểm tra/metadata/phân loại file, tải file đúng quyền; ghi và tra cứu `AuditEvent` (kể cả từ chối truy cập), không lộ dữ liệu nhạy cảm.
-- [ ] **A5 · Giữ chỗ & Hợp đồng:** admin quản lý đặt cọc giữ phòng; manager tạo hợp đồng mới nguyên khối (gồm cư dân, dịch vụ đã chọn) nhưng không được sửa/xóa/kích hoạt; admin kích hoạt, gia hạn, chấm dứt, quản lý primary payer, chống trùng phòng và in/PDF hợp đồng.
-- [ ] **A6 · Quyết toán trả phòng:** điều phối quy trình quyết toán bằng dữ liệu chỉ số cuối, tính phí lẻ kỳ và công nợ từ public interface của B; admin xác nhận quyết toán bất biến, xử lý cọc và giải phóng phòng.
-- [ ] **A7 · Xuất cư trú & Dữ liệu nền báo cáo:** chức năng xuất cư trú (admin-only); cung cấp public query trạng thái phòng và thời gian cư trú cho B tổng hợp báo cáo.
-- [ ] **A8 · Hoàn thiện UI & Kiểm thử A:** hoàn thiện toàn bộ UI Admin & Resident của A, test phân quyền/cô lập dữ liệu và E2E; review chéo invariant tiền và schema cùng B.
+### Checklist công việc Bên A (cập nhật 2026-12-10)
+- [x] **A1 · Nền tảng dự án & DB:** monorepo/API/web skeleton, cấu hình môi trường/CI, MySQL/Prisma bootstrap (`database/schema.prisma`, 29 models, 18 migrations) và quy ước error/validation.
+- [x] **A2 · Identity & Phân quyền:** ba role (`admin`/`landlord`, `manager`, `resident`), đăng ký/xác minh OTP (khóa trên production khi đã có cơ sở), đăng nhập `login-02`/refresh rotation 15 phút đa tab/đăng xuất, quản lý nhân sự (`/admin/accounts`), hồ sơ cá nhân (`/admin/account`, `/resident/account`) và permission guards.
+- [x] **A3 · Cơ sở, Phòng & Cư dân:** cấu hình cơ sở, tầng kèm `roomCount` sinh/giảm phòng `unconfigured`, sơ đồ phòng 6 trạng thái (`unconfigured`, `vacant`, `reserved`, `occupied`, `expiring`, `maintenance`); hồ sơ cư dân, mã hóa CCCD AES-256-GCM và cô lập dữ liệu cư dân.
+- [x] **A4 · Files & Nhật ký (Audit):** lưu trữ Cloudflare R2 (`FileObject`, magic bytes, SHA-256, Presigned URL theo quyền) + `LocalObjectStorageAdapter` fallback dev; ghi `AuditEvent` trên backend *(chưa có màn hình tra cứu Audit UI)*.
+- [x] **A5 · Giữ chỗ, Hợp đồng & Chat phòng:** đặt cọc giữ phòng (`/admin/reservations`, chứng từ, hủy có/không hoàn cọc); vòng đời hợp đồng (`pending_activation` cho manager, admin kích hoạt/gia hạn/quản lý thành viên `ContractParticipant`/nhắc hết hạn 30–15 ngày/in hợp đồng `RoomRentalContractPreview`); Chat 2 chiều theo phòng (`RoomChatMessage`, SSE, shadcn `Bubble`, dán ảnh clipboard, lightbox).
+- [x] **A6 · Quyết toán trả phòng:** hoàn thiện 2 chế độ quyết toán (`paid_invoice` nhanh kèm `previewKey` và `manual` kèm chỉ số `move_out` & cấn trừ/hoàn cọc), khóa trực tiếp `terminate`.
+- [ ] **A7 · Xuất cư trú & Tra cứu Audit (`/admin/compliance`):** chưa triển khai API xuất `.xlsx` tạm trú (`FR.08.1.1`) và giao diện xem `AuditEvent`; public query trạng thái phòng cho báo cáo đã nối xong.
+- [ ] **A8 · Hoàn thiện UI & Kiểm thử A:** đã hoàn thiện UI Admin & Resident (trừ `/admin/compliance` và đổi liên hệ OTP ở `/resident/account`); cần bổ sung E2E trình duyệt 3 role.
 
 ---
 
@@ -72,19 +72,19 @@ Không triển khai tài sản/bàn giao, IoT, QR/webhook, kiểm soát ra vào 
 
 **Resident Portal của B:** màn hình **Hóa đơn** (xem hóa đơn/PDF/chỉ số/ảnh minh chứng, công nợ), **Yêu cầu sửa chữa** (gửi báo hỏng, nghiệm thu/đánh giá) và **Bảng tin** (thông báo tòa nhà, trạng thái đã đọc).
 
-### Checklist công việc Bên B
-- [ ] **B1 · Shared UI, API client & Worker foundation:** UI primitives theo `docs/DESIGN.md`, cấu trúc module `/api/v1` cho B, hạ tầng queue/outbox/retry/idempotency và job status (phục vụ PDF, gửi thông báo, export); không mạo danh quyền admin.
-- [ ] **B2 · Quản lý điện nước (Manual utilities):** nhập chỉ số điện/nước theo phòng/kỳ/trả phòng, bắt buộc ảnh minh chứng, kiểm tra chỉ số trước/sau và đóng băng (freeze) ảnh/chỉ số khi đã dùng lập hóa đơn.
-- [ ] **B3 · Cấu hình đơn giá & dịch vụ:** biểu giá cố định/bậc thang (`fixed`/`tiered`) theo ngày hiệu lực, dịch vụ theo phòng/người/xe; engine tính giá/làm tròn/tính lẻ kỳ (proration) và giữ nguyên đơn giá đã dùng ở kỳ cũ.
-- [ ] **B4 · Lập hóa đơn & PDF:** kỳ hóa đơn (`billing periods`), preflight/lập hóa đơn theo lô (`batch`), trạng thái chờ chỉ số (`pending-meter`), dòng hóa đơn bất biến (`immutable invoice lines`), xuất PDF/evidence và màn hình hóa đơn cho resident; không làm QR.
-- [ ] **B5 · Thu tiền, Công nợ, Sổ quỹ & Báo cáo:** thu `cash`/`bank_manual` kèm chứng từ, xử lý thu một phần/đủ/dư (`partial`/`full`/`excess`), kiểm soát đồng thời (`version`/`idempotency`/lock); công nợ & nhắc nợ (không gạch nợ tự động, không tính trùng gốc nợ cũ); **Sổ quỹ** và **Báo cáo tháng/tổng hợp** (admin-only, lấy thêm trạng thái phòng & thời gian cư trú từ A).
-- [ ] **B6 · Xử lý báo hỏng (Tickets):** cư dân gửi báo hỏng kèm ảnh, phân công admin/manager, Kanban/work log, cư dân nghiệm thu/đánh giá (`completed`/`reopened`), đẩy chi phí sang sổ quỹ (`expense`) hoặc phụ thu (`surcharge`); không làm nhắc lịch bảo trì.
-- [ ] **B7 · Thông báo tòa nhà & Bảng tin:** tạo thông báo theo nhóm đối tượng, sửa phiên bản (`revision`), thu hồi (`withdrawal`), bảng tin resident, thông báo in-app, trạng thái đã đọc và job gửi thông báo.
-- [ ] **B8 · Hoàn thiện UI, Kiểm thử & Release:** hoàn thiện toàn bộ UI Admin & Resident của B, test thanh toán đồng thời (concurrency), load test batch (`NFR.04`), worker tests và Docker Compose/deployment smoke; phối hợp A kiểm quyền và Files/Export.
+### Checklist công việc Bên B (cập nhật 2026-12-10)
+- [x] **B1 · Shared UI, API client & Worker foundation:** 33+ shadcn primitives (gồm `Bubble`, `Chart`, `Sidebar`, `Toast`), bố cục `dashboard-01` & Resident responsive 4 tab, cấu trúc module `/api/v1` cho B, `OutboxWorker` in-process gửi email SMTP Nodemailer (hóa đơn, nhắc hết hạn, nhắc nợ, thông báo, sự cố) và tự thu hồi thông báo hết hạn.
+- [x] **B2 · Quản lý điện nước (Manual utilities):** nhập chỉ số điện/nước theo phòng/kỳ/trả phòng kèm ảnh R2, ước tính tiền, kiểm tra chỉ số lùi và khóa (`lockedForBilling`) khi lập hóa đơn.
+- [x] **B3 · Cấu hình đơn giá & dịch vụ:** biểu giá cố định/bậc thang (≥ 2 bậc) theo ngày hiệu lực, dịch vụ theo phòng/người/xe/cố định (`ContractService`), prorate theo ngày ở thực tế, khóa sửa khi đã lên hóa đơn.
+- [x] **B4 · Lập hóa đơn & PDF:** kỳ hóa đơn (kèm đóng kỳ `closed`), preflight/phát hành lô, hủy hóa đơn (`void`), PDF, biểu đồ đối soát Cột/Đường/Tròn + footer tổng bảng (Admin), màn hình hóa đơn cư dân kèm ảnh công tơ & tải PDF.
+- [x] **B5 · Thu tiền (ApiPay VietQR + thủ công), Công nợ, Sổ quỹ & Báo cáo:** tích hợp **ApiPay VietQR & Webhook tự động gạch nợ** (`POST /api/v1/webhooks/apipay`, `BankWebhookEvent`, tab Lịch sử Webhook cho Admin) song song thu `cash`/`bank_manual` (đủ/một phần/tiền thừa, `If-Match`, `idempotencyKey`); công nợ & nhắc nợ; sổ quỹ append-only + bút toán bù trừ; báo cáo quản trị tháng (admin-only, tách tiền cọc, xuất CSV/in PDF).
+- [x] **B6 · Xử lý báo hỏng (Tickets):** cư dân gửi báo hỏng kèm ảnh/video (`/resident/tickets`), phân công nhân sự active/thợ ngoài, Kanban/work log (`/admin/tickets`), nghiệm thu 1–5 sao hoặc làm lại, kết chuyển chi phí sổ quỹ hoặc phụ thu kỳ sau.
+- [x] **B7 · Thông báo tòa nhà, Bảng tin & Realtime Admin:** bảng tin có hẹn lịch, đóng băng người nhận, revision, tự thu hồi, giao diện feed cư dân (`/resident/notices`); bổ sung **Thông báo realtime Admin SSE** (`AdminNotificationsBell` + toast) khi có thanh toán ngân hàng ApiPay hoặc cư dân báo sự cố.
+- [ ] **B8 · Kiểm thử chuyên sâu & Release:** đã đạt toàn bộ unit/route tests (`vitest`), `typecheck`, `eslint`, `build`, `test:mysql`; còn cần kiểm thử tải batch (`NFR.04`), E2E trình duyệt 3 role và diễn tập backup/restore production.
 
 ---
 
-## 4. Ánh xạ toàn bộ 20 FR Active
+## 4. Ánh xạ toàn bộ 22 FR Active
 
 | FR | Bên chủ trì | Bên phối hợp / review |
 |---|---|---|
@@ -93,23 +93,25 @@ Không triển khai tài sản/bàn giao, IoT, QR/webhook, kiểm soát ra vào 
 | FR.00.2.2 · Hợp đồng & Quyết toán | A | B cung cấp chỉ số cuối, tính phí lẻ kỳ, công nợ và ghi nhận thu/hoàn tiền |
 | FR.01.3.1 · Chỉ số điện nước thủ công | B | A cung cấp scope phòng/cư dân và Files |
 | FR.02.1.1 · Hóa đơn & PDF | B | A cung cấp hợp đồng/dịch vụ hiệu lực, review quyền & file scope |
+| FR.02.1.2 · VietQR động (ApiPay) | B | A review luồng thanh toán & giao diện cư dân |
+| FR.02.2.1 · Webhook & gạch nợ tự động (ApiPay) | B | A review bảo mật webhook, sổ quỹ và audit |
 | FR.02.3.1 · Công nợ | B | A review quyền truy cập của resident |
 | FR.02.4.1 · Thu tiền thủ công | B | A review phân quyền và audit |
 | FR.05.1.1 · Gửi báo hỏng | B | A cung cấp scope cư dân/phòng và Files |
 | FR.05.2.1 · Xử lý ticket & chi phí | B | A review quyền, nghiệm thu và audit |
-| FR.06.1.1 · Quản lý thông báo | B | A cung cấp danh sách tài khoản/vai trò/phòng và file scope |
+| FR.06.1.1 · Quản lý thông báo (+ SSE Admin) | B | A cung cấp danh sách tài khoản/vai trò/phòng và file scope |
 | FR.06.2.1 · Bảng tin cư dân | B | A review đúng phạm vi người nhận |
 | FR.07.1.1 · Báo cáo tháng / tổng hợp | B | A cung cấp trạng thái phòng & thời gian cư trú; review admin-only end-to-end |
-| FR.08.1.1 · Xuất cư trú | A | B hỗ trợ hạ tầng queue/export job |
+| FR.08.1.1 · Xuất cư trú *(chưa triển khai)* | A | B hỗ trợ hạ tầng outbox/export job |
 | FR.09.1.1 · Tài khoản / Session / Quyền | A | B tích hợp auth guard vào các module B |
 | FR.09.1.2 · Tự quản lý hồ sơ cá nhân | A | B review UI primitives |
 | FR.09.2.1 · Cơ sở & Phòng | A | B dùng public room query/scope |
 | FR.09.2.2 · Hồ sơ cư dân | A | B dùng public resident/payer scope |
 | FR.09.3.1 · Cấu hình đơn giá & dịch vụ | B | A dùng danh mục dịch vụ khi tạo hợp đồng |
 | FR.09.4.1 · Sổ quỹ (Thu chi) | B | A review admin-only và audit |
-| FR.09.5.1 · Files & Audit | A | B gọi public upload/download & append audit cho module B |
+| FR.09.5.1 · Files & Audit | A + B | B triển khai R2 adapter & `files` module; A phối hợp kiểm quyền và audit |
 
-`NFR.01` / `NFR.03` / `NFR.05`: A chủ trì nền tảng, cả hai kiểm tra trên module của mình. `NFR.04`: B chủ trì load test batch hóa đơn, A hỗ trợ hạ tầng. `NFR.02` và mọi FR Deferred/Removed không thuộc scope hiện tại.
+`NFR.01` / `NFR.03` / `NFR.05`: A chủ trì nền tảng, cả hai kiểm tra trên module của mình. `NFR.02` (Webhook ApiPay) và `NFR.04` (Batch hóa đơn): B chủ trì, A hỗ trợ hạ tầng. Mọi FR Deferred/Removed còn lại không thuộc scope hiện tại.
 
 ---
 

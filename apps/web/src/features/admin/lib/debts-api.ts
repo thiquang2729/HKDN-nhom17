@@ -42,7 +42,6 @@ export interface ApiDebtItem {
   pendingExcessVnd: number;
   reminderCount: number;
   lastRemindedAt: string | null;
-  nextReminderAt: string | null;
   reminders: ApiDebtReminderItem[];
 }
 
@@ -60,7 +59,6 @@ export interface ApiDebtSummary {
 export interface ApiDebtsResponse {
   summary: ApiDebtSummary;
   items: ApiDebtItem[];
-  pagination?: { hasMore: boolean };
 }
 
 export interface SendDebtReminderPayload {
@@ -84,7 +82,6 @@ export interface ApiPaymentExceptionItem {
   roomCode: string;
   primaryPayer: string;
   periodLabel: string;
-  periodCode: string;
   channel: string;
   amountVnd: number;
   allocatedVnd: number;
@@ -192,17 +189,8 @@ export async function fetchDebtsApi(params?: {
   if (params?.overdueOnly) query.set('overdueOnly', 'true');
   if (params?.roomId) query.set('roomId', params.roomId);
   if (params?.search?.trim()) query.set('search', params.search.trim());
-  query.set('pageSize', '200');
-  query.set('page', '1');
-  const first = await apiRequest<ApiDebtsResponse>('/me/debts?' + query);
-  const items = [...first.items];
-  let current = first;
-  for (let page = 2; current.pagination?.hasMore; page += 1) {
-    query.set('page', String(page));
-    current = await apiRequest<ApiDebtsResponse>('/me/debts?' + query);
-    items.push(...current.items);
-  }
-  return { summary: first.summary, items };
+  const suffix = query.toString() ? `?${query.toString()}` : '';
+  return apiRequest<ApiDebtsResponse>(`/me/debts${suffix}`);
 }
 
 export async function sendDebtRemindersApi(

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { uuid } from '../../portal/validation.js';
 import {
   OPERATOR_TARGET_STATUSES,
+  TICKET_COST_ALLOCATIONS,
   TICKET_MEDIA_LIMITS,
   TICKET_PRIORITIES,
   TICKET_STATUSES,
@@ -67,7 +68,7 @@ export const updateTicketSchema = z
     assigneeId: uuid.nullable().optional(),
     externalContractorNote: z.string().trim().max(500).nullable().optional(),
     costVnd: z.number().int().min(0).max(1_000_000_000).optional(),
-    costAllocation: z.enum(['none', 'expense']).optional(),
+    costAllocation: z.enum(TICKET_COST_ALLOCATIONS).optional(),
     workLogNote: z.string().trim().min(2).max(500).optional(),
     cancelledReason: z.string().trim().min(3).max(500).optional(),
   })
@@ -104,9 +105,36 @@ export const addWorkLogSchema = z
 export const recordTicketCostSchema = z
   .object({
     expectedVersion: z.number().int().min(1).optional(),
-    costAllocation: z.enum(['none', 'expense']),
+    costAllocation: z.enum(TICKET_COST_ALLOCATIONS),
     costVnd: z.number().int().min(0).max(1_000_000_000),
     note: z.string().trim().min(2).max(500).optional(),
     evidenceFileId: uuid.nullable().optional(),
   })
   .strict();
+
+export const residentTicketAcceptanceSchema = z
+  .object({
+    expectedVersion: z.number().int().min(1).optional(),
+    decision: z.enum(['completed', 'reopened']),
+    rating: z.number().int().min(1).max(5).optional(),
+    note: z.string().trim().max(500).optional(),
+  })
+  .strict()
+  .superRefine((val, ctx) => {
+    if (val.decision === 'reopened') {
+      if (val.rating !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['rating'],
+          message: 'Không chấm điểm sao khi yêu cầu xử lý lại.',
+        });
+      }
+      if (!val.note || val.note.trim().length < 3) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['note'],
+          message: 'Vui lòng mô tả lý do cần xử lý lại (tối thiểu 3 ký tự).',
+        });
+      }
+    }
+  });

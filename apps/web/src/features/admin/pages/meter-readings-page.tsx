@@ -7,11 +7,13 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  RefreshCw,
+  Search,
 } from 'lucide-react';
 import { useOutletContext } from 'react-router-dom';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   DropdownMenu,
   DropdownMenuGroup,
@@ -20,7 +22,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { NativeSelect } from '@/components/ui/native-select';
+import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
@@ -48,8 +50,10 @@ import {
   fetchMeterReadingByIdApi,
   fetchMeterReadingOptions,
   fetchMeterReadings,
+  fetchMeterReadingSummary,
   type ApiMeterReadingItem,
   type ApiMeterReadingOptions,
+  type ApiMeterReadingSummary,
 } from '@/features/admin/lib/utilities-api';
 import { cn } from '@/lib/utils';
 
@@ -103,27 +107,15 @@ function buildCurrentMonthPeriodPayload(schedule?: {
   };
 }
 
-const meterMonthFormat = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Asia/Ho_Chi_Minh',
-  year: 'numeric',
-  month: '2-digit',
-});
-
-function readingMonthKey(reading: ApiMeterReadingItem) {
-  if (reading.periodCode && /^\d{4}-(0[1-9]|1[0-2])$/.test(reading.periodCode)) return reading.periodCode;
-  return meterMonthFormat.format(new Date(reading.readAt));
-}
-
 export function MeterReadingsPage() {
-  const { role } = useOutletContext<AdminOutletContext>();
+  const { role, facilityName } = useOutletContext<AdminOutletContext>();
 
   const [filter, setFilter] = React.useState<ReadingLockFilter>('all');
   const [utilityFilter, setUtilityFilter] = React.useState<UtilityTypeFilter>('all');
-  const currentYear = meterMonthFormat.format(new Date()).slice(0, 4);
-  const [year, setYear] = React.useState(currentYear);
-  const [month, setMonth] = React.useState('all');
+  const [searchQuery, setSearchQuery] = React.useState('');
 
   const [apiReadings, setApiReadings] = React.useState<ApiMeterReadingItem[]>([]);
+  const [apiSummary, setApiSummary] = React.useState<ApiMeterReadingSummary | null>(null);
   const [apiOptions, setApiOptions] = React.useState<ApiMeterReadingOptions | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState<string | null>(null);
@@ -139,11 +131,13 @@ export function MeterReadingsPage() {
     setLoading(true);
     setLoadError(null);
     try {
-      const [list, opts] = await Promise.all([
+      const [list, summary, opts] = await Promise.all([
         fetchMeterReadings(),
+        fetchMeterReadingSummary(),
         fetchMeterReadingOptions(),
       ]);
       setApiReadings(list);
+      setApiSummary(summary);
       setApiOptions(opts);
     } catch (err) {
       setLoadError(
@@ -190,42 +184,23 @@ export function MeterReadingsPage() {
     [],
   );
 
-  const readingsByPeriod = React.useMemo(
-    () => apiReadings.map(reading => ({ reading, monthKey: readingMonthKey(reading) })),
-    [apiReadings],
-  );
-  const years = [...new Set([currentYear, ...readingsByPeriod.map(item => item.monthKey.slice(0, 4))])]
-    .sort((left, right) => right.localeCompare(left));
-  const selectedReadings = readingsByPeriod.filter(({ monthKey }) =>
-    monthKey.startsWith(year + '-') && (month === 'all' || monthKey.endsWith('-' + month)),
-  );
-  const monthReadings = selectedReadings.map(({ reading }) => reading);
-  const lockedCount = monthReadings.filter(reading => reading.lockedForBilling).length;
-  const utilityTotals = { electricity: 0, water: 0 };
-  const chartSeries: UtilitySeriesPoint[] = [];
+  const chartSeries: readonly UtilitySeriesPoint[] = React.useMemo(() => {
+    const raw = apiSummary?.series ?? [];
+    if (raw.length === 0) return [];
+    const maxElec = Math.max(...raw.map((p) => p.electricityKwh), 0);
+    return raw.map((point) => ({
+      month: point.monthLabel,
+      electricityKwh: point.electricityKwh,
+      waterCubicMeters: point.waterCubicMeters,
+      isPeak: maxElec > 0 && point.electricityKwh === maxElec,
+    }));
+  }, [apiSummary]);
 
-  if (role === 'admin') {
-    const monthlyTotals = new Map<string, { electricity: number; water: number }>();
-    for (const { reading, monthKey } of selectedReadings) {
-      const totals = monthlyTotals.get(monthKey) ?? { electricity: 0, water: 0 };
-      totals[reading.utility] += reading.consumption;
-      utilityTotals[reading.utility] += reading.consumption;
-      monthlyTotals.set(monthKey, totals);
-    }
-    const peak = Math.max(0, ...Array.from(monthlyTotals.values(), totals => totals.electricity));
-    for (const monthKey of [...monthlyTotals.keys()].sort()) {
-      const totals = monthlyTotals.get(monthKey)!;
-      chartSeries.push({
-        month: 'T' + Number(monthKey.slice(5)) + '/' + monthKey.slice(0, 4),
-        electricityKwh: Math.round(totals.electricity * 1000) / 1000,
-        waterCubicMeters: Math.round(totals.water * 1000) / 1000,
-        isPeak: month === 'all' && peak > 0 && totals.electricity === peak,
-      });
-    }
-  }
+  const latestUtility = chartSeries[chartSeries.length - 1];
 
   const normalizedRows = React.useMemo(() => {
-    return monthReadings
+    const query = searchQuery.trim().toLowerCase();
+    return apiReadings
       .map((item) => ({
         id: item.id,
         roomCode: item.roomCode,
@@ -244,9 +219,16 @@ export function MeterReadingsPage() {
       .filter((item) => {
         if (filter === 'unlocked' && item.lockedForBilling) return false;
         if (filter === 'locked' && !item.lockedForBilling) return false;
-        return utilityFilter === 'all' || item.utility === utilityFilter;
+        if (utilityFilter !== 'all' && item.utility !== utilityFilter) return false;
+        if (!query) return true;
+        return (
+          item.roomCode.toLowerCase().includes(query) ||
+          item.evidenceCode.toLowerCase().includes(query) ||
+          item.periodLabel.toLowerCase().includes(query) ||
+          (item.auditNote?.toLowerCase().includes(query) ?? false)
+        );
       });
-  }, [monthReadings, filter, utilityFilter]);
+  }, [apiReadings, filter, utilityFilter, searchQuery]);
 
   const {
     currentPage,
@@ -295,43 +277,31 @@ export function MeterReadingsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
-        <div className="grid w-full grid-cols-2 gap-2 sm:w-auto sm:min-w-64">
-          <NativeSelect aria-label="Lọc theo tháng" value={month} onChange={event => {
-            setMonth(event.target.value);
-            setPage(1);
-          }}>
-            <option value="all">Tất cả tháng</option>
-            {Array.from({ length: 12 }, (_, index) => index + 1).map(value => (
-              <option key={value} value={String(value).padStart(2, '0')}>Tháng {value}</option>
-            ))}
-          </NativeSelect>
-          <NativeSelect aria-label="Lọc theo năm" value={year} onChange={event => {
-            setYear(event.target.value);
-            setPage(1);
-          }}>
-            {years.map(value => <option key={value} value={value}>Năm {value}</option>)}
-          </NativeSelect>
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight text-foreground">
+            Chỉ số điện nước thủ công{facilityName ? ` · ${facilityName}` : ''}
+          </h2>
         </div>
 
         <div className="flex flex-wrap items-center gap-5">
-          {(!loadError || apiOptions !== null) &&
+          {(!loadError || apiSummary !== null) &&
             (role === 'admin' ? (
               <div className="flex gap-6 text-left sm:text-right">
                 <div>
                   <div className="text-xs text-muted-foreground">
-                    Điện
+                    Điện {latestUtility?.month ?? 'gần nhất'}
                   </div>
                   <div className="text-lg font-semibold text-foreground tabular-nums">
-                    {formatNumber(utilityTotals.electricity)} kWh
+                    {formatNumber(latestUtility?.electricityKwh ?? 0)} kWh
                   </div>
                 </div>
                 <div>
                   <div className="text-xs text-muted-foreground">
-                    Nước
+                    Nước {latestUtility?.month ?? 'gần nhất'}
                   </div>
                   <div className="text-lg font-semibold text-foreground tabular-nums">
-                    {formatNumber(utilityTotals.water)} m³
+                    {formatNumber(latestUtility?.waterCubicMeters ?? 0)} m³
                   </div>
                 </div>
               </div>
@@ -340,19 +310,34 @@ export function MeterReadingsPage() {
                 <div>
                   <div className="text-xs text-muted-foreground">Chờ lập hóa đơn</div>
                   <div className="text-lg font-semibold text-foreground tabular-nums">
-                    {monthReadings.length - lockedCount} bản ghi
+                    {apiSummary?.counts.unlocked ?? 0} bản ghi
                   </div>
                 </div>
                 <div>
                   <div className="text-xs text-muted-foreground">Đã chốt</div>
                   <div className="text-lg font-semibold text-foreground tabular-nums">
-                    {lockedCount} bản ghi
+                    {apiSummary?.counts.locked ?? 0} bản ghi
                   </div>
                 </div>
               </div>
             ))}
 
           <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              isDisabled={loading}
+              onClick={() => void loadLiveData()}
+            >
+              <RefreshCw
+                data-icon="inline-start"
+                aria-hidden="true"
+                className={cn(loading && 'animate-spin')}
+              />
+              Tải lại
+            </Button>
+
             {hasNoPeriodsLive && role === 'admin' && (
               <Button
                 type="button"
@@ -396,24 +381,50 @@ export function MeterReadingsPage() {
         </Alert>
       )}
 
-      {role === 'admin' && (!loadError || apiOptions !== null) && (
+      {role === 'admin' && (!loadError || apiSummary !== null) && (
         <Card className="shadow-none">
-          <CardContent>
+          <CardHeader className="border-b border-border pb-0">
+            <CardTitle className="text-base">Sản lượng tiêu thụ toàn tòa theo kỳ</CardTitle>
+          </CardHeader>
+          <CardContent className="pt-0">
             {loading ? (
               <Skeleton className="mt-4 h-56 w-full rounded-lg" />
             ) : chartSeries.length === 0 ? (
               <div className="py-10 text-center text-xs text-muted-foreground">
-                Chưa có dữ liệu tiêu thụ trong kỳ đã chọn.
+                Chưa có dữ liệu chỉ số để vẽ biểu đồ tiêu thụ theo kỳ.
               </div>
             ) : (
-              <UtilityConsumptionChart data={chartSeries} showMonthNavigation={false} />
+              <UtilityConsumptionChart data={chartSeries} />
             )}
           </CardContent>
         </Card>
       )}
 
       <Card className="shadow-none">
-        <CardHeader className="flex flex-row flex-wrap justify-end gap-2 border-b border-border pb-4">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+          <div>
+            <CardTitle className="text-base">Danh sách chỉ số nhập tay</CardTitle>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-full sm:w-48">
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+              />
+              <Input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Tìm phòng, mã ảnh..."
+                aria-label="Tìm kiếm chỉ số"
+                className="h-8 pl-8 text-xs"
+              />
+            </div>
+
             <div
               role="group"
               aria-label="Lọc loại công tơ"
@@ -468,6 +479,7 @@ export function MeterReadingsPage() {
                 );
               })}
             </div>
+          </div>
         </CardHeader>
 
         <CardContent className="pt-0">
@@ -610,7 +622,7 @@ export function MeterReadingsPage() {
                 totalItems={totalItems}
                 startIndex={startIndex}
                 endIndex={endIndex}
-                showSummary={false}
+                itemLabel="chỉ số"
                 onPageChange={setPage}
               />
             </>

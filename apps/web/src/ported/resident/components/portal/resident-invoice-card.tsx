@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Bell,
   Camera,
   CheckCircle2,
   Copy,
   ExternalLink,
+  FileDown,
   QrCode,
   Receipt,
   RefreshCw,
@@ -26,7 +28,7 @@ import {
   type PreviewEvidenceItem,
 } from '@/features/admin/components/evidence-preview-dialog';
 import type { PortalUser } from '@/ported/resident/lib/portal-auth';
-import { formatInvoiceLineForDisplay, type ApiInvoiceItem } from '@/features/admin/lib/billing-api';
+import type { ApiInvoiceItem } from '@/features/admin/lib/billing-api';
 import {
   createApiPayPayment,
   loadApiPayInvoiceStatus,
@@ -39,6 +41,7 @@ import {
   type PaymentRequest,
 } from '@/lib/payment-requests-api';
 import {
+  downloadResidentInvoicePdf,
   resolveResidentTenantId,
 } from '@/ported/resident/lib/resident-api';
 
@@ -46,6 +49,7 @@ const labels = {
   rent: 'Tiền thuê phòng',
   electricity: 'Tiền điện',
   water: 'Tiền nước',
+  service: 'Tiền dịch vụ',
   surcharge: 'Phụ phí',
 } as const;
 const date = (v: string) => new Date(v).toLocaleDateString('vi-VN');
@@ -73,6 +77,7 @@ export function ResidentInvoiceCard({ user }: { user: PortalUser }) {
   const [apiPaySettled, setApiPaySettled] = useState(false);
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [month, setMonth] = useState(currentMonth);
   const [formError, setFormError] = useState('');
   const [previewEvidence, setPreviewEvidence] =
@@ -121,6 +126,26 @@ export function ResidentInvoiceCard({ user }: { user: PortalUser }) {
     unpaid.find((i) => i.periodLabel === month) ??
     unpaid[0];
   const future = Boolean(invoice && isFuture(invoice, month));
+
+  async function handleDownloadPdf() {
+    if (!invoice || downloadingPdf) return;
+    setDownloadingPdf(true);
+    try {
+      await downloadResidentInvoicePdf(
+        tenantId,
+        invoice.id,
+        `hoa-don-${invoice.invoiceNumber || invoice.periodLabel}.pdf`,
+      );
+    } catch (e) {
+      toast.add({
+        title: 'Không tải được PDF hóa đơn',
+        description: e instanceof Error ? e.message : 'Vui lòng thử lại sau.',
+        type: 'error',
+      });
+    } finally {
+      setDownloadingPdf(false);
+    }
+  }
 
   const pending = requests.find(
     (r) => r.invoiceId === invoice?.id && r.status === 'pending',
@@ -287,6 +312,12 @@ export function ResidentInvoiceCard({ user }: { user: PortalUser }) {
           </Button>
         </div>
       )}
+      {unpaid.length > 0 && (
+        <div className="flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm font-medium text-blue-800">
+          <Bell className="h-4 w-4 shrink-0" />
+          Bạn có {unpaid.length} hóa đơn cần thanh toán.
+        </div>
+      )}
       {invoice && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -321,6 +352,20 @@ export function ResidentInvoiceCard({ user }: { user: PortalUser }) {
               Phòng {invoice.roomCode} · Hạn đóng {date(invoice.dueOn)}
             </p>
             <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                isDisabled={downloadingPdf}
+                onClick={() => void handleDownloadPdf()}
+              >
+                {downloadingPdf ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <FileDown className="h-3.5 w-3.5" data-icon="inline-start" />
+                )}
+                Tải PDF
+              </Button>
               <select
                 aria-label="Chọn hóa đơn"
                 className="rounded border border-border bg-white p-1 text-charcoal"
@@ -350,6 +395,19 @@ export function ResidentInvoiceCard({ user }: { user: PortalUser }) {
                 <div key={key} className="flex justify-between gap-3">
                   <dt className="text-muted-foreground">
                     {label}
+                    {key === 'rent' &&
+                      invoice.lines
+                        .find((l) => l.kind === 'rent')
+                        ?.unitLabel.match(/\d+\/\d+/) && (
+                        <span className="block text-xs">
+                          (
+                          {
+                            invoice.lines.find((l) => l.kind === 'rent')
+                              ?.unitLabel
+                          }
+                          )
+                        </span>
+                      )}
                   </dt>
                   <dd className="font-medium tabular-nums text-charcoal">
                     {paymentMoney(
@@ -360,12 +418,6 @@ export function ResidentInvoiceCard({ user }: { user: PortalUser }) {
                   </dd>
                 </div>
               ))}
-            {invoice.lines.filter(line => line.kind === 'service').map(line => (
-              <div key={line.id} className="flex justify-between gap-3">
-                <dt className="text-muted-foreground">{formatInvoiceLineForDisplay(line).description.replace(/\s*\(\d{4}-\d{2}\)/u, '')}</dt>
-                <dd className="shrink-0 font-medium tabular-nums">{paymentMoney(line.amountVnd)}</dd>
-              </div>
-            ))}
             <div className="flex justify-between font-medium text-charcoal">
               <dt>Tổng hóa đơn</dt>
               <dd className="tabular-nums">

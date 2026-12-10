@@ -107,8 +107,6 @@ function createCashLedgerTestHarness() {
   let seq = 1;
 
   const mockDb = {
-    invoice: { findMany: async () => [{ id: 'inv-1', room: { code: 'P.101' } }] },
-    ticket: { findMany: async () => [{ id: 'ticket-1', room: { code: 'P.102' } }] },
     cashLedgerEntry: {
       async findMany(args: { where: { tenantId: string; adjustedFromId?: string } }) {
         return entries
@@ -268,8 +266,6 @@ describe('cash-ledger.routes', () => {
       totalCount: 3,
     });
     expect(allRes.body.data.monthlySeries.length).toBeGreaterThanOrEqual(6);
-    expect(allRes.body.data.entries.find((entry: LedgerMockRow) => entry.id === ENTRY_PAYMENT_ID).roomCode).toBe('P.101');
-    expect(allRes.body.data.entries.find((entry: LedgerMockRow) => entry.id === ENTRY_MANUAL_ID).roomCode).toBeNull();
     expect(allRes.body.data.entries.map((e: { sourceKind: string }) => e.sourceKind)).toEqual([
       'ticket',
       'payment',

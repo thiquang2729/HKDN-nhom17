@@ -53,7 +53,6 @@ function createDebtsTestHarness() {
   ];
 
   const reminders: Array<Record<string, unknown>> = [];
-  const notices: Array<Record<string, unknown>> = [];
   const outboxJobs: Array<Record<string, unknown>> = [];
   const auditLogs: Array<{ action: string; targetId: string }> = [];
   let seq = 1;
@@ -145,16 +144,7 @@ function createDebtsTestHarness() {
   });
 
   const fakeDb = {
-    notice: {
-      create: async ({ data }: { data: Record<string, unknown> }) => {
-        notices.push(data);
-        return data;
-      },
-    },
     resident: {
-      findMany: async ({ where }: { where: { id: { in: string[] } } }) =>
-        residents.filter(resident => where.id.in.includes(resident.id))
-          .map(resident => ({ ...resident, user: { displayName: 'Cư dân' } })),
       findFirst: async ({ where }: { where: { userId: string } }) =>
         residents.find((r) => r.userId === where.userId) ?? null,
     },
@@ -207,13 +197,9 @@ function createDebtsTestHarness() {
           }),
     },
     debtReminder: {
-      findMany: async ({ where }: { where?: { invoiceId?: string | { in: string[] }; sentAt?: { gt: Date } } }) =>
+      findMany: async ({ where }: { where?: { invoiceId?: string } }) =>
         reminders
-          .filter((r) => {
-            if (typeof where?.invoiceId === 'string' && r.invoiceId !== where.invoiceId) return false;
-            if (typeof where?.invoiceId === 'object' && !where.invoiceId.in.includes(String(r.invoiceId))) return false;
-            return !where?.sentAt || (r.sentAt as Date) > where.sentAt.gt;
-          })
+          .filter((r) => !where?.invoiceId || r.invoiceId === where.invoiceId)
           .map((r) => {
             const inv = invoices.find((i) => i.id === r.invoiceId)!;
             return {
@@ -224,7 +210,7 @@ function createDebtsTestHarness() {
       create: async ({ data }: { data: Record<string, unknown> }) => {
         const created = {
           id: `88888888-8888-4888-8888-00000000000${seq++}`,
-          sentAt: new Date(),
+          sentAt: new Date('2026-11-24T10:00:00Z'),
           ...data,
         };
         reminders.push(created);
@@ -294,7 +280,7 @@ function createDebtsTestHarness() {
   };
   app.use(errorHandler);
 
-  return { app, reminders, outboxJobs, auditLogs, notices };
+  return { app, reminders, outboxJobs, auditLogs };
 }
 
 describe('debts routes (FR.02.3.1)', () => {
@@ -400,26 +386,6 @@ describe('debts routes (FR.02.3.1)', () => {
     expect(history.status).toBe(200);
     expect(history.body.data).toHaveLength(1);
     expect(history.body.data[0].invoiceNumber).toBe('INV-202610-P101');
-  });
-
-  it('publishes a private resident notice and blocks retries for 72 hours', async () => {
-    const { app, reminders, notices } = createDebtsTestHarness();
-    const send = () => request(app).post('/api/v1/me/debts/reminders')
-      .set('x-test-role', 'manager')
-      .send({ invoiceId: INV_OVERDUE_ID, channel: 'in_app', reason: 'Nhắc cư dân thanh toán hóa đơn' });
-
-    expect((await send()).status).toBe(201);
-    expect(notices).toHaveLength(1);
-    expect(notices[0]).toMatchObject({
-      status: 'published',
-      targetScope: 'selected_residents',
-      recipients: { create: { residentId: RESIDENT_1_ID, userId: USER_RESIDENT_1 } },
-    });
-    expect((await send()).status).toBe(429);
-    expect(notices).toHaveLength(1);
-    reminders[0]!.sentAt = new Date(Date.now() - 72 * 60 * 60 * 1000);
-    expect((await send()).status).toBe(201);
-    expect(notices).toHaveLength(2);
   });
 
   it('restricts GET /me/payment-exceptions strictly to Admin (landlord)', async () => {

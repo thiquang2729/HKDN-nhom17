@@ -21,9 +21,20 @@ import {
   type ReportPaymentInput,
   type ReportRoomInput,
 } from './reports.domain.js';
+import { resolveAuditTargetDetail } from './audit-log-detail.resolver.js';
 import {
+  AUDIT_MODULE_LABELS,
+  buildAuditLogsCsv,
+  classifyAuditAction,
+  type AuditLogItem,
+} from './audit-logs.domain.js';
+import {
+  AUDIT_MODULES,
+  auditLogsQuerySchema,
   exportReportQuerySchema,
   reportFilterQuerySchema,
+  type AuditLogsQuery,
+  type AuditModuleKey,
   type ReportFilterQuery,
 } from './reports.schemas.js';
 
@@ -82,7 +93,7 @@ export function createReportsRouter(portal: PortalContextHelpers): Router {
         include: {
           billingPeriod: { select: { code: true } },
           room: { select: { id: true, code: true, floor: true } },
-          lines: { select: { kind: true, description: true, amountVnd: true } },
+          lines: { select: { kind: true, amountVnd: true } },
         },
         orderBy: { issuedAt: 'asc' },
       }),
@@ -181,7 +192,7 @@ export function createReportsRouter(portal: PortalContextHelpers): Router {
         currentTotalVnd: totalVnd,
         paidVnd,
         outstandingVnd,
-        lines: inv.lines.map((l) => ({ kind: l.kind, description: l.description, amountVnd: Number(l.amountVnd) })),
+        lines: inv.lines.map((l) => ({ kind: l.kind, amountVnd: Number(l.amountVnd) })),
       };
     });
 
@@ -285,9 +296,7 @@ export function createReportsRouter(portal: PortalContextHelpers): Router {
 
     const billingReconciliation = buildBillingReconciliationSeries(seriesInvoices);
     const cashFlow = buildCashFlowSeries(seriesLedger);
-    const utilityConsumption = buildUtilityConsumptionSeries(
-      seriesReadings.map((reading) => ({ ...reading, billingPeriodCode: null })),
-    );
+    const utilityConsumption = buildUtilityConsumptionSeries(seriesReadings);
     const roomBreakdown = buildRoomPerformanceBreakdown(
       scopedRooms,
       filteredInvoices,
@@ -309,12 +318,6 @@ export function createReportsRouter(portal: PortalContextHelpers): Router {
       filterOptions: {
         floors,
         rooms: roomOptions,
-        monthKeys: [...new Set([
-          ...rawInvoices.map((row) => toVietnamDateIso(row.issuedAt).slice(0, 7)),
-          ...rawPayments.map((row) => toVietnamDateIso(row.receivedAt).slice(0, 7)),
-          ...rawLedgerEntries.map((row) => toVietnamDateIso(row.occurredAt).slice(0, 7)),
-          ...rawMeterReadings.map((row) => toVietnamDateIso(row.readAt).slice(0, 7)),
-        ])],
       },
       occupancy,
       financials,
@@ -376,6 +379,249 @@ export function createReportsRouter(portal: PortalContextHelpers): Router {
         exportedBy: ctx.user.displayName,
         exportedAt: new Date().toISOString(),
         report,
+      },
+    });
+  });
+
+  async function queryAuditLogs(tenantId: string, query: AuditLogsQuery) {
+    const createdAtFilter: { gte?: Date; lte?: Date } = {};
+    if (query.from) {
+      createdAtFilter.gte = new Date(`${query.from}T00:00:00+07:00`);
+    }
+    if (query.to) {
+      createdAtFilter.lte = new Date(`${query.to}T23:59:59.999+07:00`);
+    }
+
+    const [rawEvents, memberships] = await Promise.all([
+      db.auditEvent.findMany({
+        where: {
+          tenantId,
+          action: { not: 'files.uploaded' },
+          ...(query.actorId ? { actorId: query.actorId } : {}),
+          ...(query.from || query.to ? { createdAt: createdAtFilter } : {}),
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 2000,
+      }),
+      db.membership.findMany({
+        where: { tenantId },
+        include: {
+          user: {
+            select: {
+              id: true,
+              displayName: true,
+              email: true,
+            },
+          },
+        },
+      }),
+    ]);
+
+    const actorMap = new Map<
+      string,
+      { id: string; name: string; email: string; role: string }
+    >();
+    for (const m of memberships) {
+      actorMap.set(m.userId, {
+        id: m.userId,
+        name: m.user.displayName,
+        email: m.user.email,
+        role: m.role === 'landlord' ? 'admin' : m.role,
+      });
+    }
+
+    // Lấy thêm thông tin user nếu có actorId không còn trong membership
+    const missingActorIds = Array.from(
+      new Set(
+        rawEvents
+          .map((e) => e.actorId)
+          .filter((id): id is string => Boolean(id) && !actorMap.has(id!)),
+      ),
+    );
+    if (missingActorIds.length > 0) {
+      const extraUsers = await db.user.findMany({
+        where: { id: { in: missingActorIds } },
+        select: { id: true, displayName: true, email: true },
+      });
+      for (const u of extraUsers) {
+        actorMap.set(u.id, {
+          id: u.id,
+          name: u.displayName,
+          email: u.email,
+          role: 'system',
+        });
+      }
+    }
+
+    const normalizedQuery = query.q?.toLocaleLowerCase('vi');
+    const enriched: AuditLogItem[] = [];
+
+    for (const ev of rawEvents) {
+      const meta = classifyAuditAction(ev.action);
+      if (query.module && meta.module !== query.module) {
+        continue;
+      }
+
+      const actor = ev.actorId ? actorMap.get(ev.actorId) : undefined;
+      const actorName = actor?.name ?? (ev.actorId ? 'Tài khoản đã gỡ' : 'Hệ thống');
+      const actorEmail = actor?.email ?? null;
+      const actorRole = actor?.role ?? (ev.actorId ? null : 'system');
+
+      if (normalizedQuery) {
+        const haystack = [
+          ev.action,
+          meta.actionLabel,
+          meta.moduleLabel,
+          actorName,
+          actorEmail ?? '',
+          ev.targetId ?? '',
+          ev.id,
+        ]
+          .join(' ')
+          .toLocaleLowerCase('vi');
+        if (!haystack.includes(normalizedQuery)) {
+          continue;
+        }
+      }
+
+      enriched.push({
+        id: ev.id,
+        action: ev.action,
+        actionLabel: meta.actionLabel,
+        module: meta.module,
+        moduleLabel: meta.moduleLabel,
+        isSensitive: meta.isSensitive,
+        actorId: ev.actorId,
+        actorName,
+        actorEmail,
+        actorRole,
+        targetId: ev.targetId,
+        targetPath: meta.targetPath,
+        createdAt: ev.createdAt.toISOString(),
+      });
+    }
+
+    const uniqueActorIds = new Set<string>();
+    let sensitiveEvents = 0;
+    const moduleCounts: Record<AuditModuleKey, number> = {
+      rooms: 0,
+      contracts: 0,
+      utilities: 0,
+      billing: 0,
+      payments: 0,
+      tickets: 0,
+      notices: 0,
+      settings: 0,
+      compliance: 0,
+      other: 0,
+    };
+
+    for (const item of enriched) {
+      if (item.actorId) uniqueActorIds.add(item.actorId);
+      if (item.isSensitive) sensitiveEvents += 1;
+      moduleCounts[item.module] += 1;
+    }
+
+    const totalItems = enriched.length;
+    const totalPages = Math.max(1, Math.ceil(totalItems / query.pageSize));
+    const currentPage = Math.min(query.page, totalPages);
+    const startIndex = (currentPage - 1) * query.pageSize;
+    const pageItems = enriched.slice(startIndex, startIndex + query.pageSize);
+
+    const actors = Array.from(actorMap.values()).sort((a, b) =>
+      a.name.localeCompare(b.name, 'vi'),
+    );
+
+    const modules = AUDIT_MODULES.map((key) => ({
+      key,
+      label: AUDIT_MODULE_LABELS[key],
+      count: moduleCounts[key],
+    }));
+
+    return {
+      allItems: enriched,
+      items: pageItems,
+      pagination: {
+        page: currentPage,
+        pageSize: query.pageSize,
+        totalItems,
+        totalPages,
+      },
+      summary: {
+        totalEvents: totalItems,
+        sensitiveEvents,
+        uniqueActors: uniqueActorIds.size,
+        latestEventAt: enriched[0]?.createdAt ?? null,
+      },
+      filterOptions: {
+        actors,
+        modules,
+      },
+    };
+  }
+
+  // GET /me/reports/audit-logs — Admin-only (NFR.05 & Báo cáo quản trị)
+  router.get('/me/reports/audit-logs', async (req, res) => {
+    const ctx = await context(req, 'reports.read');
+    const query = auditLogsQuerySchema.parse(req.query);
+    const result = await queryAuditLogs(ctx.tenantId, query);
+    res.json({
+      data: {
+        items: result.items,
+        pagination: result.pagination,
+        summary: result.summary,
+        filterOptions: result.filterOptions,
+      },
+    });
+  });
+
+  // GET /me/reports/audit-logs/export — Admin-only CSV export
+  router.get('/me/reports/audit-logs/export', async (req, res) => {
+    const ctx = await context(req, 'reports.read');
+    const query = auditLogsQuerySchema.parse(req.query);
+    const result = await queryAuditLogs(ctx.tenantId, query);
+
+    await db.auditEvent.create({
+      data: {
+        tenantId: ctx.tenantId,
+        actorId: ctx.user.id,
+        action: 'reports.exported.audit_csv',
+        targetId: ctx.tenantId,
+      },
+    });
+
+    const csv = buildAuditLogsCsv(result.allItems);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="nhat-ky-audit-${dateStamp}.csv"`,
+    );
+    res.status(200).send(csv);
+  });
+
+  // GET /me/reports/audit-logs/:id — Admin-only chi tiết đối tượng của 1 sự kiện Audit
+  router.get('/me/reports/audit-logs/:id', async (req, res) => {
+    const ctx = await context(req, 'reports.read');
+    const eventId = String(req.params.id ?? '').trim();
+    if (!eventId) return fail(400, 'Thiếu mã sự kiện kiểm toán.');
+
+    const event = await db.auditEvent.findFirst({
+      where: { id: eventId, tenantId: ctx.tenantId },
+    });
+    if (!event) return fail(404, 'Không tìm thấy sự kiện kiểm toán.');
+
+    const targetDetail = await resolveAuditTargetDetail(
+      db,
+      ctx.tenantId,
+      event.action,
+      event.targetId,
+    );
+
+    res.json({
+      data: {
+        id: event.id,
+        targetDetail,
       },
     });
   });

@@ -4,7 +4,9 @@ import {
   Check,
   FileText,
   Image as ImageIcon,
+  Paperclip,
   Save,
+  Search,
   Send,
   Trash2,
   Upload,
@@ -13,11 +15,12 @@ import { Button } from '@/components/ui/button';
 import { DateTimePicker } from '@/components/ui/date-picker';
 import {
   Dialog,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Field, FieldError, FieldLabel } from '@/components/ui/field';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
@@ -30,6 +33,10 @@ import {
   type EvidenceAttachmentValue,
 } from '@/features/admin/components/evidence-upload-field';
 import { uploadFileApi } from '@/lib/files-api';
+import {
+  compressImageForUpload,
+  isImageFile,
+} from '@/lib/image-compression';
 import type {
   NoticeAudience,
   NoticeImportance,
@@ -94,8 +101,10 @@ export function NoticeComposerDialog({
   const [audience, setAudience] = React.useState<NoticeAudience>('all_residents');
   const [selectedResidentIds, setSelectedResidentIds] = React.useState<string[]>([]);
   const [targetFilter, setTargetFilter] = React.useState('');
+  const [residentSearch, setResidentSearch] = React.useState('');
   const [attachments, setAttachments] = React.useState<EvidenceAttachmentValue[]>([]);
   const [attachmentError, setAttachmentError] = React.useState<string | null>(null);
+  const [isCompressingFiles, setIsCompressingFiles] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [changeNote, setChangeNote] = React.useState('');
   const [scheduleEnabled, setScheduleEnabled] = React.useState(false);
@@ -108,6 +117,7 @@ export function NoticeComposerDialog({
     if (!open) return;
     setErrorMessage(null);
     setAttachmentError(null);
+    setResidentSearch('');
     setChangeNote('');
 
     if (editingNotice) {
@@ -146,19 +156,16 @@ export function NoticeComposerDialog({
     }
   }, [open, editingNotice]);
 
-  const selectedTargets = targetFilter.split(',').map((value) => value.trim()).filter(Boolean);
-  const directoryTargets = residentDirectory.map((resident) =>
-    audience === 'floor'
-      ? String(resident.floor ?? resident.floorName.match(/\d+/)?.[0] ?? '')
-      : resident.roomCode,
-  );
-  const targetOptions = [
-    ...new Map(
-      [...directoryTargets, ...selectedTargets]
-        .filter((value) => value && value !== 'Chưa gán phòng')
-        .map((value) => [value.toLowerCase(), value]),
-    ).values(),
-  ].sort((a, b) => a.localeCompare(b, 'vi', { numeric: true }));
+  const filteredResidents = React.useMemo(() => {
+    const query = residentSearch.trim().toLowerCase();
+    if (!query) return residentDirectory;
+    return residentDirectory.filter(
+      (item) =>
+        item.roomCode.toLowerCase().includes(query) ||
+        item.fullName.toLowerCase().includes(query) ||
+        item.floorName.toLowerCase().includes(query),
+    );
+  }, [residentSearch, residentDirectory]);
 
   const toggleResident = (residentId: string) => {
     setSelectedResidentIds((prev) =>
@@ -178,37 +185,70 @@ export function NoticeComposerDialog({
       return;
     }
 
-    const MAX_BYTES = 5 * 1024 * 1024;
-    const ALLOWED = new Set([
-      'image/png',
-      'image/jpeg',
-      'image/webp',
-      'application/pdf',
-    ]);
+    const MAX_PDF_BYTES = 5 * 1024 * 1024;
 
     for (const file of selectedFiles) {
-      if (file.size > MAX_BYTES) {
-        setAttachmentError(`Tệp "${file.name}" vượt quá giới hạn 5 MB.`);
-        return;
-      }
-      if (!ALLOWED.has(file.type)) {
+      const isPdf =
+        file.type === 'application/pdf' ||
+        file.name.toLowerCase().endsWith('.pdf');
+      const isImage = isImageFile(file);
+
+      if (isPdf) {
+        if (file.size > MAX_PDF_BYTES) {
+          setAttachmentError(`Tệp PDF "${file.name}" vượt quá giới hạn 5 MB.`);
+          return;
+        }
+      } else if (!isImage) {
         setAttachmentError(
-          `Tệp "${file.name}" không hợp lệ. Chỉ hỗ trợ ảnh (PNG, JPG, WebP) hoặc PDF.`,
+          `Tệp "${file.name}" không hợp lệ. Chỉ hỗ trợ ảnh hoặc PDF.`,
         );
         return;
       }
     }
 
     setAttachmentError(null);
-    const localItems: EvidenceAttachmentValue[] = selectedFiles.map((file) => ({
-      file,
-      evidenceCode: buildCodeFromFileName(file.name, 'TB'),
-      fileName: file.name,
-      mimeType: file.type,
-      byteSize: file.size,
-      previewUrl: URL.createObjectURL(file),
-    }));
-    setAttachments((prev) => [...prev, ...localItems]);
+    setIsCompressingFiles(true);
+    try {
+      const localItems: EvidenceAttachmentValue[] = [];
+      for (const file of selectedFiles) {
+        const isPdf =
+          file.type === 'application/pdf' ||
+          file.name.toLowerCase().endsWith('.pdf');
+        if (isPdf) {
+          localItems.push({
+            file,
+            evidenceCode: buildCodeFromFileName(file.name, 'TB'),
+            fileName: file.name,
+            mimeType: 'application/pdf',
+            byteSize: file.size,
+            previewUrl: URL.createObjectURL(file),
+          });
+        } else {
+          const compressed = await compressImageForUpload(
+            file,
+            'notice_attachment',
+            file.name,
+          );
+          localItems.push({
+            file: compressed.blob,
+            evidenceCode: buildCodeFromFileName(compressed.fileName, 'TB'),
+            fileName: compressed.fileName,
+            mimeType: compressed.mimeType,
+            byteSize: compressed.byteSize,
+            previewUrl: URL.createObjectURL(compressed.blob),
+          });
+        }
+      }
+      setAttachments((prev) => [...prev, ...localItems]);
+    } catch (err) {
+      setAttachmentError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể xử lý nén ảnh đính kèm. Vui lòng thử lại.',
+      );
+    } finally {
+      setIsCompressingFiles(false);
+    }
   };
 
   const handleRemoveAttachment = (index: number) => {
@@ -377,6 +417,11 @@ export function NoticeComposerDialog({
               ? 'Sửa bản nháp'
               : 'Soạn thông báo'}
         </DialogTitle>
+        <DialogDescription>
+          {isRevisingPublished
+            ? 'Lưu thành phiên bản mới trong lịch sử chỉnh sửa.'
+            : 'Gửi tới bảng tin cư dân trong cơ sở.'}
+        </DialogDescription>
       </DialogHeader>
 
       <form onSubmit={handleFormSubmit} className="max-h-[75vh] space-y-4 overflow-y-auto pr-1">
@@ -405,13 +450,9 @@ export function NoticeComposerDialog({
                   nextValue === 'rooms'
                 ) {
                   setAudience(nextValue);
-                  if (audience !== nextValue) setTargetFilter('');
                 }
               }}
-              className={cn(
-                'grid-cols-1 gap-2',
-                editingNotice?.audience === 'selected_residents' ? 'sm:grid-cols-4' : 'sm:grid-cols-3',
-              )}
+              className="grid-cols-2 gap-2 sm:grid-cols-4"
             >
               {(
                 [
@@ -423,7 +464,10 @@ export function NoticeComposerDialog({
                   {
                     value: 'selected_residents',
                     id: 'audience-selected',
-                    label: 'Cư dân đã chọn',
+                    label:
+                      selectedResidentIds.length > 0
+                        ? `Chọn (${selectedResidentIds.length})`
+                        : 'Chọn cư dân',
                   },
                   {
                     value: 'floor',
@@ -436,8 +480,6 @@ export function NoticeComposerDialog({
                     label: 'Theo phòng',
                   },
                 ] as const
-              ).filter((opt) =>
-                opt.value !== 'selected_residents' || editingNotice?.audience === 'selected_residents',
               ).map((opt) => (
                 <Label
                   key={opt.value}
@@ -457,38 +499,71 @@ export function NoticeComposerDialog({
           </Field>
 
           {(audience === 'floor' || audience === 'rooms') && (
-            <fieldset className="space-y-2">
-              <legend className="text-sm font-medium">
-                {audience === 'floor' ? 'Chọn tầng' : 'Chọn phòng'}
-              </legend>
-              <div className="grid max-h-40 grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3">
-                {targetOptions.map((token) => {
-                  const checked = selectedTargets.some(
-                    (value) => value.toLowerCase() === token.toLowerCase(),
-                  );
-                  return (
-                    <label key={token} className="flex items-center gap-2 rounded-md border p-2">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => {
-                          const next = checked
-                            ? selectedTargets.filter(
-                                (value) => value.toLowerCase() !== token.toLowerCase(),
+            <Field>
+              <FieldLabel htmlFor="notice-target-filter">
+                {audience === 'floor'
+                  ? 'Các tầng nhận thông báo (ngăn cách bằng dấu phẩy)'
+                  : 'Các mã phòng nhận thông báo (ngăn cách bằng dấu phẩy)'}
+              </FieldLabel>
+              <Input
+                id="notice-target-filter"
+                value={targetFilter}
+                onChange={(e) => setTargetFilter(e.target.value)}
+                placeholder={audience === 'floor' ? 'Ví dụ: 1, 2, 3' : 'Ví dụ: P.101, P.203'}
+                maxLength={500}
+              />
+              {residentDirectory.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {Array.from(
+                    new Set(
+                      audience === 'floor'
+                        ? residentDirectory
+                            .map((r) => {
+                              if (typeof r.floor === 'number') return String(r.floor);
+                              const m = r.floorName.match(/\d+/);
+                              return m?.[0] ?? '';
+                            })
+                            .filter(Boolean)
+                        : residentDirectory
+                            .map((r) => r.roomCode)
+                            .filter((code) => code && code !== 'Chưa gán phòng'),
+                    ),
+                  ).map((tokenValue) => {
+                    const currentTokens = targetFilter
+                      .split(',')
+                      .map((s) => s.trim().toLowerCase())
+                      .filter(Boolean);
+                    const active = currentTokens.includes(tokenValue.toLowerCase());
+                    return (
+                      <button
+                        key={tokenValue}
+                        type="button"
+                        onClick={() => {
+                          const rawList = targetFilter
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean);
+                          const nextList = active
+                            ? rawList.filter(
+                                (s) => s.toLowerCase() !== tokenValue.toLowerCase(),
                               )
-                            : [...selectedTargets, token];
-                          setTargetFilter(next.join(', '));
+                            : [...rawList, tokenValue];
+                          setTargetFilter(nextList.join(', '));
                         }}
-                      />
-                      {audience === 'floor' ? `Tầng ${token}` : token}
-                    </label>
-                  );
-                })}
-              </div>
-              {targetOptions.length === 0 && (
-                <p className="text-sm text-muted-foreground">Chưa có lựa chọn.</p>
+                        className={cn(
+                          'rounded-md border px-2 py-0.5 text-xs transition-colors',
+                          active
+                            ? 'border-primary bg-primary text-primary-foreground'
+                            : 'border-border bg-card text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        {audience === 'floor' ? `Tầng ${tokenValue}` : tokenValue}
+                      </button>
+                    );
+                  })}
+                </div>
               )}
-            </fieldset>
+            </Field>
           )}
 
           <Field>
@@ -523,7 +598,21 @@ export function NoticeComposerDialog({
 
         {audience === 'selected_residents' && (
           <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-2.5">
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="relative flex-1">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  type="search"
+                  value={residentSearch}
+                  onChange={(event) => setResidentSearch(event.target.value)}
+                  placeholder="Tìm phòng hoặc tên..."
+                  aria-label="Lọc cư dân"
+                  className="h-8 bg-card pl-8 text-xs"
+                />
+              </div>
               <Button
                 type="button"
                 variant="outline"
@@ -544,7 +633,7 @@ export function NoticeComposerDialog({
 
             <ScrollArea className="h-36">
               <div className="grid gap-1.5 pr-3 sm:grid-cols-2">
-                {residentDirectory.map((resident) => {
+                {filteredResidents.map((resident) => {
                   const checked = selectedResidentIds.includes(resident.id);
                   return (
                     <button
@@ -579,7 +668,7 @@ export function NoticeComposerDialog({
                     </button>
                   );
                 })}
-                {residentDirectory.length === 0 && (
+                {filteredResidents.length === 0 && (
                   <div className="col-span-full py-3 text-center text-xs text-muted-foreground">
                     Không tìm thấy cư dân.
                   </div>
@@ -664,9 +753,19 @@ export function NoticeComposerDialog({
               Tệp đính kèm ({attachments.length}/10)
             </FieldLabel>
             {attachments.length < 10 && (
-              <Button type="button" variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
-                <Upload data-icon="inline-start" aria-hidden="true" />
-                Chọn tệp
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                isDisabled={isCompressingFiles}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                {isCompressingFiles ? (
+                  <Spinner data-icon="inline-start" aria-hidden="true" />
+                ) : (
+                  <Upload data-icon="inline-start" aria-hidden="true" />
+                )}
+                {isCompressingFiles ? 'Đang nén…' : 'Thêm tệp'}
               </Button>
             )}
           </div>
@@ -676,12 +775,37 @@ export function NoticeComposerDialog({
             id="notice-attachment-input"
             type="file"
             multiple
-            accept="image/png,image/jpeg,image/webp,application/pdf"
+            accept="image/*,application/pdf"
             onChange={(event) => void handleSelectFiles(event)}
             className="sr-only"
           />
 
-          {attachments.length > 0 && (
+          {attachments.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-dashed border-input bg-card px-3 py-2.5">
+              <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                <Paperclip aria-hidden="true" className="size-4 shrink-0" />
+                <span className="truncate">
+                  {isCompressingFiles
+                    ? 'Đang nén ảnh trước khi đính kèm…'
+                    : 'Chưa có tệp đính kèm (ảnh tự động nén hoặc PDF ≤ 5 MB/tệp)'}
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                isDisabled={isCompressingFiles}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                {isCompressingFiles ? (
+                  <Spinner data-icon="inline-start" aria-hidden="true" />
+                ) : (
+                  <Upload data-icon="inline-start" aria-hidden="true" />
+                )}
+                {isCompressingFiles ? 'Đang nén…' : 'Chọn tệp'}
+              </Button>
+            </div>
+          ) : (
             <div className="space-y-2">
               {attachments.map((att, idx) => {
                 const isPdf = Boolean(
@@ -737,6 +861,9 @@ export function NoticeComposerDialog({
             </div>
           )}
 
+          <FieldDescription>
+            Ảnh mọi kích thước (tự động nén trước khi tải lên) hoặc PDF tối đa 5 MB/tệp (tối đa 10 tệp).
+          </FieldDescription>
           {attachmentError && <FieldError>{attachmentError}</FieldError>}
         </Field>
 
@@ -772,7 +899,7 @@ export function NoticeComposerDialog({
                 type="button"
                 variant="outline"
                 size="sm"
-                isDisabled={submittingMode !== null}
+                isDisabled={submittingMode !== null || isCompressingFiles}
                 onClick={() => void handleSave(false)}
               >
                 {submittingMode === 'draft' ? (
@@ -782,7 +909,11 @@ export function NoticeComposerDialog({
                 )}
                 Lưu nháp
               </Button>
-              <Button type="submit" size="sm" isDisabled={submittingMode !== null}>
+              <Button
+                type="submit"
+                size="sm"
+                isDisabled={submittingMode !== null || isCompressingFiles}
+              >
                 {submittingMode === 'publish' ? (
                   <Spinner data-icon="inline-start" aria-hidden="true" />
                 ) : (
@@ -792,7 +923,11 @@ export function NoticeComposerDialog({
               </Button>
             </>
           ) : (
-            <Button type="submit" size="sm" isDisabled={submittingMode !== null}>
+            <Button
+              type="submit"
+              size="sm"
+              isDisabled={submittingMode !== null || isCompressingFiles}
+            >
               {submittingMode !== null ? (
                 <Spinner data-icon="inline-start" aria-hidden="true" />
               ) : (

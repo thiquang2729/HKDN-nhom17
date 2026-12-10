@@ -220,3 +220,24 @@ export async function createResidentTicket(
   );
   return res.data;
 }
+
+export async function submitResidentTicketAcceptance(
+  tenantId: string,
+  ticketId: string,
+  payload: {
+    expectedVersion: number;
+    decision: 'completed' | 'reopened';
+    rating?: number;
+    note?: string;
+  },
+): Promise<ResidentTicketItem> {
+  const res = await residentRequest<{ data: ResidentTicketItem }>(
+    tenantId,
+    `/me/resident/tickets/${encodeURIComponent(ticketId)}/acceptance`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+  return res.data;
+}

@@ -6,6 +6,7 @@ import {
   Lock,
   MoreHorizontal,
   Plus,
+  ReceiptText,
   Trash2,
 } from 'lucide-react';
 import {
@@ -29,6 +30,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
+import { Switch } from '@/components/ui/switch';
 import {
   Table,
   TableBody,
@@ -39,6 +41,7 @@ import {
 } from '@/components/ui/table';
 import { toast } from '@/components/ui/toast';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { ServiceDialog } from '@/features/admin/components/service-dialog';
 import { ServiceRatesSheet } from '@/features/admin/components/service-rates-sheet';
 import {
   StatusIndicator,
@@ -59,7 +62,9 @@ import {
   type ApiServiceBillingBasis,
   type ApiServiceItem,
   type ApiTariffPlan,
+  deleteServiceApi,
   deleteTariffPlanApi,
+  updateServiceApi,
 } from '@/features/admin/lib/settings-api';
 
 type UtilityFilter = 'all' | 'electricity' | 'water';
@@ -145,9 +150,17 @@ export function PricingManagementPanel({
   );
   const [isDeletingPlan, setIsDeletingPlan] = React.useState(false);
 
+  const [serviceDialogOpen, setServiceDialogOpen] = React.useState(false);
+  const [editingService, setEditingService] = React.useState<ApiServiceItem | null>(
+    null,
+  );
   const [ratesSheetServiceId, setRatesSheetServiceId] = React.useState<string | null>(
     null,
   );
+  const [togglingServiceId, setTogglingServiceId] = React.useState<string | null>(null);
+  const [deleteServiceTarget, setDeleteServiceTarget] =
+    React.useState<ApiServiceItem | null>(null);
+  const [isDeletingService, setIsDeletingService] = React.useState(false);
 
   const filteredPlans = React.useMemo(
     () =>
@@ -180,6 +193,31 @@ export function PricingManagementPanel({
     [services, ratesSheetServiceId],
   );
 
+  const handleToggleServiceActive = async (
+    service: ApiServiceItem,
+    nextActive: boolean,
+  ) => {
+    if (!canManage || togglingServiceId) return;
+    setTogglingServiceId(service.id);
+    try {
+      await updateServiceApi(service.id, { active: nextActive }, service.etag);
+      toast.add({
+        type: 'success',
+        title: nextActive ? 'Đã bật cung cấp dịch vụ' : 'Đã tạm ngừng dịch vụ',
+        description: service.name,
+      });
+      await onReload();
+    } catch (error) {
+      toast.add({
+        type: 'error',
+        title: 'Không cập nhật được trạng thái dịch vụ',
+        description: error instanceof Error ? error.message : 'Vui lòng thử lại.',
+      });
+    } finally {
+      setTogglingServiceId(null);
+    }
+  };
+
   const handleConfirmDeletePlan = async () => {
     if (!deletePlanTarget || isDeletingPlan) return;
     const target = deletePlanTarget;
@@ -202,6 +240,31 @@ export function PricingManagementPanel({
       setDeletePlanTarget(null);
     } finally {
       setIsDeletingPlan(false);
+    }
+  };
+
+  const handleConfirmDeleteService = async () => {
+    if (!deleteServiceTarget || isDeletingService) return;
+    const target = deleteServiceTarget;
+    setIsDeletingService(true);
+    try {
+      await deleteServiceApi(target.id, target.etag);
+      toast.add({
+        type: 'info',
+        title: 'Đã xóa dịch vụ',
+        description: target.name,
+      });
+      setDeleteServiceTarget(null);
+      await onReload();
+    } catch (error) {
+      toast.add({
+        type: 'error',
+        title: 'Không thể xóa dịch vụ',
+        description: error instanceof Error ? error.message : 'Vui lòng thử lại.',
+      });
+      setDeleteServiceTarget(null);
+    } finally {
+      setIsDeletingService(false);
     }
   };
 
@@ -255,7 +318,7 @@ export function PricingManagementPanel({
           {isLoading ? (
             <div className="space-y-3 py-4">
               {Array.from({ length: 3 }).map((_, idx) => (
-                <div key={idx} className="grid grid-cols-5 items-center gap-4">
+                <div key={idx} className="grid grid-cols-6 items-center gap-4">
                   <Skeleton className="h-4 w-36" />
                   <Skeleton className="h-5 w-16" />
                   <Skeleton className="h-4 w-28" />
@@ -448,6 +511,20 @@ export function PricingManagementPanel({
             </ToggleGroup>
           </div>
 
+          {canManage && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setEditingService(null);
+                setServiceDialogOpen(true);
+              }}
+            >
+              <Plus data-icon="inline-start" aria-hidden="true" />
+              Thêm dịch vụ
+            </Button>
+          )}
         </CardHeader>
 
         <CardContent className="px-5 py-0">
@@ -459,6 +536,7 @@ export function PricingManagementPanel({
                   <Skeleton className="h-5 w-16" />
                   <Skeleton className="h-4 w-24" />
                   <Skeleton className="h-4 w-24" />
+                  <Skeleton className="h-5 w-10" />
                   <Skeleton className="ml-auto h-7 w-7" />
                 </div>
               ))}
@@ -466,6 +544,9 @@ export function PricingManagementPanel({
           ) : servicesPagination.pageItems.length === 0 ? (
             <div className="py-10 text-center">
               <p className="text-sm font-medium text-foreground">Chưa có dịch vụ nào</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Thêm các dịch vụ như Internet, gửi xe, vệ sinh theo phòng hoặc nhân khẩu.
+              </p>
             </div>
           ) : (
             <>
@@ -476,6 +557,7 @@ export function PricingManagementPanel({
                     <TableHead>Mã</TableHead>
                     <TableHead>Đơn vị tính</TableHead>
                     <TableHead className="text-right">Đơn giá hiện hành</TableHead>
+                    <TableHead>Cung cấp</TableHead>
                     <TableHead className="w-12 pr-0 text-right">
                       <span className="sr-only">Thao tác</span>
                     </TableHead>
@@ -484,8 +566,13 @@ export function PricingManagementPanel({
                 <TableBody>
                   {servicesPagination.pageItems.map((service) => {
                     const currentRate = getCurrentServiceRate(service, todayIso);
+                    const hasUsedRate = service.rates.some((r) => r.usedOnIssuedInvoice);
                     return (
-                      <TableRow key={service.id}>
+                      <TableRow
+                        key={service.id}
+                        className="cursor-pointer"
+                        onClick={() => setRatesSheetServiceId(service.id)}
+                      >
                         <TableCell className="pl-0 font-medium text-foreground">
                           {service.name}
                         </TableCell>
@@ -498,18 +585,69 @@ export function PricingManagementPanel({
                         <TableCell className="text-right font-medium tabular-nums">
                           {currentRate !== null ? formatVnd(currentRate) : '—'}
                         </TableCell>
-                        <TableCell className="pr-0 text-right">
-                          {canManage && (
+                        <TableCell onClick={(event) => event.stopPropagation()}>
+                          {canManage ? (
+                            <Switch
+                              size="sm"
+                              checked={service.active}
+                              disabled={togglingServiceId === service.id}
+                              onCheckedChange={(checked) =>
+                                void handleToggleServiceActive(service, checked)
+                              }
+                              aria-label={`Bật hoặc tắt dịch vụ ${service.name}`}
+                            />
+                          ) : (
+                            <StatusIndicator
+                              label={service.active ? 'Đang cung cấp' : 'Tạm ngừng'}
+                              tone={service.active ? 'occupied' : 'neutral'}
+                            />
+                          )}
+                        </TableCell>
+                        <TableCell
+                          className="pr-0 text-right"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          <DropdownMenuTrigger>
                             <Button
                               type="button"
                               variant="ghost"
-                              size="icon-sm"
-                              aria-label={`Sửa giá ${service.name}`}
-                              onClick={() => setRatesSheetServiceId(service.id)}
+                              size="icon-xs"
+                              aria-label={`Thao tác dịch vụ ${service.name}`}
                             >
-                              <Edit3 aria-hidden="true" />
+                              <MoreHorizontal aria-hidden="true" />
                             </Button>
-                          )}
+                            <DropdownMenu>
+                              <DropdownMenuItem
+                                onAction={() => setRatesSheetServiceId(service.id)}
+                              >
+                                <ReceiptText aria-hidden="true" />
+                                Lịch sử &amp; thêm đơn giá
+                              </DropdownMenuItem>
+                              {canManage && (
+                                <DropdownMenuItem
+                                  onAction={() => {
+                                    setEditingService(service);
+                                    setServiceDialogOpen(true);
+                                  }}
+                                >
+                                  <Edit3 aria-hidden="true" />
+                                  Chỉnh sửa dịch vụ
+                                </DropdownMenuItem>
+                              )}
+                              {canManage && !hasUsedRate && (
+                                <>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuItem
+                                    variant="destructive"
+                                    onAction={() => setDeleteServiceTarget(service)}
+                                  >
+                                    <Trash2 aria-hidden="true" />
+                                    Xóa dịch vụ
+                                  </DropdownMenuItem>
+                                </>
+                              )}
+                            </DropdownMenu>
+                          </DropdownMenuTrigger>
                         </TableCell>
                       </TableRow>
                     );
@@ -517,19 +655,17 @@ export function PricingManagementPanel({
                 </TableBody>
               </Table>
 
-              {servicesPagination.totalPages > 1 && (
-                <div className="pb-4">
-                  <TablePagination
-                    currentPage={servicesPagination.currentPage}
-                    totalPages={servicesPagination.totalPages}
-                    totalItems={servicesPagination.totalItems}
-                    startIndex={servicesPagination.startIndex}
-                    endIndex={servicesPagination.endIndex}
-                    itemLabel="dịch vụ"
-                    onPageChange={servicesPagination.setPage}
-                  />
-                </div>
-              )}
+              <div className="pb-4">
+                <TablePagination
+                  currentPage={servicesPagination.currentPage}
+                  totalPages={servicesPagination.totalPages}
+                  totalItems={servicesPagination.totalItems}
+                  startIndex={servicesPagination.startIndex}
+                  endIndex={servicesPagination.endIndex}
+                  itemLabel="dịch vụ"
+                  onPageChange={servicesPagination.setPage}
+                />
+              </div>
             </>
           )}
         </CardContent>
@@ -565,14 +701,27 @@ export function PricingManagementPanel({
         }}
       />
 
-      {canManage && ratesSheetService && (
-        <ServiceRatesSheet
-          key={ratesSheetService.id}
-          service={ratesSheetService}
-          onClose={() => setRatesSheetServiceId(null)}
-          onChanged={() => void onReload()}
-        />
-      )}
+      <ServiceDialog
+        open={serviceDialogOpen}
+        onOpenChange={setServiceDialogOpen}
+        editingService={editingService}
+        onSaved={(_service, message) => {
+          toast.add({ type: 'success', title: message });
+          void onReload();
+        }}
+      />
+
+      <ServiceRatesSheet
+        service={ratesSheetService}
+        open={ratesSheetService !== null}
+        canManage={canManage}
+        onOpenChange={(open) => {
+          if (!open) setRatesSheetServiceId(null);
+        }}
+        onChanged={() => {
+          void onReload();
+        }}
+      />
 
       <AlertDialog
         open={deletePlanTarget !== null}
@@ -603,6 +752,42 @@ export function PricingManagementPanel({
             >
               {isDeletingPlan && <Spinner data-icon="inline-start" aria-hidden="true" />}
               Xóa biểu giá
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={deleteServiceTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !isDeletingService) setDeleteServiceTarget(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Xóa dịch vụ?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Xóa dịch vụ{' '}
+              <span className="font-medium text-foreground">
+                {deleteServiceTarget?.name}
+              </span>{' '}
+              và toàn bộ mức giá chưa sử dụng kèm theo.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isDeletingService}>Hủy</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={isDeletingService}
+              onClick={(event) => {
+                event.preventDefault();
+                void handleConfirmDeleteService();
+              }}
+            >
+              {isDeletingService && (
+                <Spinner data-icon="inline-start" aria-hidden="true" />
+              )}
+              Xóa dịch vụ
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

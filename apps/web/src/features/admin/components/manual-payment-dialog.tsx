@@ -1,20 +1,24 @@
 import * as React from 'react';
 import {
   Banknote,
+  Check,
   FileText,
   Landmark,
+  ShieldCheck,
   Wallet,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DateTimePicker } from '@/components/ui/date-picker';
 import {
   Dialog,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
 import {
   Field,
+  FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
@@ -35,6 +39,7 @@ import type {
 import { recordManualPaymentApi } from '@/features/admin/lib/billing-api';
 import {
   formatVnd,
+  formatVndInWords,
   getCurrentDateTimeLocalValue,
 } from '@/features/admin/lib/format';
 import { cn } from '@/lib/utils';
@@ -104,11 +109,13 @@ export function ManualPaymentDialog({
 
   const parsedAmount = Number(amountText.replace(/[.,\s]/g, ''));
   const validAmount = Number.isSafeInteger(parsedAmount) && parsedAmount > 0;
+  const amountWords = validAmount ? formatVndInWords(parsedAmount) : '';
   const isUnsafeOverflow =
     amountText.trim() !== '' &&
     Number.isFinite(parsedAmount) &&
     parsedAmount > 0 &&
     !Number.isSafeInteger(parsedAmount);
+  const isExactFullPayment = validAmount && parsedAmount === invoice.outstandingVnd;
   const allocatedPreview = validAmount
     ? Math.min(parsedAmount, invoice.outstandingVnd)
     : 0;
@@ -179,14 +186,17 @@ export function ManualPaymentDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange} className="sm:max-w-2xl">
       <DialogHeader className="pr-8">
-        <div className="flex items-center gap-3">
+        <div className="flex items-start gap-3">
           <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
             <Wallet aria-hidden="true" className="size-4.5" />
           </div>
           <div className="min-w-0 space-y-0.5">
             <DialogTitle className="text-base sm:text-lg">
-              Ghi nhận thanh toán
+              Ghi nhận thanh toán &amp; Gạch nợ thủ công
             </DialogTitle>
+            <DialogDescription>
+              Đối soát hóa đơn trực tiếp · Ghi nhận thực thu vào Sổ quỹ (FR.02.4.1)
+            </DialogDescription>
           </div>
         </div>
       </DialogHeader>
@@ -255,9 +265,28 @@ export function ManualPaymentDialog({
 
             <div className="grid items-start gap-4 sm:grid-cols-2">
               <Field>
-                <FieldLabel htmlFor="mp-amount" className="min-h-5">
-                  2. Số tiền thực nhận
-                </FieldLabel>
+                <div className="flex min-h-5 flex-wrap items-center justify-between gap-2">
+                  <FieldLabel htmlFor="mp-amount">
+                    2. Số tiền thực nhận (VNĐ){' '}
+                    <span className="text-[var(--status-overdue)]" aria-hidden="true">
+                      *
+                    </span>
+                  </FieldLabel>
+                  {isExactFullPayment ? (
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
+                      <Check aria-hidden="true" className="size-3.5" />
+                      Thu đủ 100%
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setAmountText(String(invoice.outstandingVnd))}
+                      className="text-xs font-medium text-primary hover:underline focus-visible:underline focus-visible:outline-none"
+                    >
+                      Thu đủ {formatVnd(invoice.outstandingVnd)}
+                    </button>
+                  )}
+                </div>
 
                 <div className="relative">
                   <Input
@@ -276,6 +305,18 @@ export function ManualPaymentDialog({
                   </span>
                 </div>
 
+                {validAmount && (
+                  <FieldDescription className="space-y-0.5 tabular-nums">
+                    <span className="block font-medium text-foreground">
+                      {formatVnd(parsedAmount)}
+                      {amountWords ? ` · ${amountWords}` : ''}
+                    </span>
+                    <span className="block text-muted-foreground">
+                      Phân bổ gạch nợ: {formatVnd(allocatedPreview)} · Còn nợ:{' '}
+                      {formatVnd(remainingPreview)}
+                    </span>
+                  </FieldDescription>
+                )}
                 {isUnsafeOverflow && (
                   <FieldError>Số tiền vượt quá giới hạn xử lý an toàn.</FieldError>
                 )}
@@ -298,6 +339,9 @@ export function ManualPaymentDialog({
                   value={receivedAt}
                   onChange={setReceivedAt}
                 />
+                <FieldDescription>
+                  Mốc thời gian thực nhận tiền dùng để đối soát Sổ quỹ thu chi.
+                </FieldDescription>
               </Field>
             </div>
 
@@ -329,7 +373,6 @@ export function ManualPaymentDialog({
               id="mp-evidence-file"
               purpose="payment_evidence"
               variant="preview-card"
-              hideAttachmentDetails
               accept="image/png,image/jpeg,image/webp,application/pdf"
               label={
                 channel === 'bank_manual'
@@ -365,19 +408,30 @@ export function ManualPaymentDialog({
 
         {formError && <FieldError>{formError}</FieldError>}
 
-        <DialogFooter className="border-t border-border pt-4">
-          <Button
-            type="button"
-            variant="outline"
-            isDisabled={saving}
-            onClick={() => onOpenChange(false)}
-          >
-            Hủy bỏ
-          </Button>
-          <Button type="submit" isDisabled={saving}>
-            {saving && <Spinner data-icon="inline-start" aria-hidden="true" />}
-            Xác nhận
-          </Button>
+        <DialogFooter className="border-t border-border pt-4 sm:items-center sm:justify-between">
+          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
+            <span>Tự động phân bổ gạch nợ hóa đơn &amp; ghi vào Sổ quỹ thu chi</span>
+          </span>
+
+          <div className="flex flex-col-reverse gap-2 sm:flex-row">
+            <Button
+              type="button"
+              variant="outline"
+              isDisabled={saving}
+              onClick={() => onOpenChange(false)}
+            >
+              Hủy bỏ
+            </Button>
+            <Button type="submit" isDisabled={saving}>
+              {saving ? (
+                <Spinner data-icon="inline-start" aria-hidden="true" />
+              ) : (
+                <ShieldCheck data-icon="inline-start" aria-hidden="true" />
+              )}
+              Xác nhận gạch nợ &amp; Ghi nhận thu
+            </Button>
+          </div>
         </DialogFooter>
       </form>
     </Dialog>

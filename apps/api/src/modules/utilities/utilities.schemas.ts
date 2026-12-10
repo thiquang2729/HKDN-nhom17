@@ -34,7 +34,6 @@ export const createMeterReadingSchema = z
   .object({
     roomId: uuid,
     billingPeriodId: uuid.optional(),
-    autoBillingPeriod: z.literal(true).optional(),
     contractId: uuid.optional(),
     previousReadingId: uuid.optional(),
     utility: z.enum(['electricity', 'water']),
@@ -49,8 +48,7 @@ export const createMeterReadingSchema = z
   })
   .strict()
   .superRefine((val, ctx) => {
-    const automatic = val.autoBillingPeriod && val.purpose === 'period_close' && !val.billingPeriodId && !val.contractId;
-    const purposeError = automatic ? null : validateReadingPurpose(val.purpose, val.billingPeriodId, val.contractId);
+    const purposeError = validateReadingPurpose(val.purpose, val.billingPeriodId, val.contractId);
     if (purposeError) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

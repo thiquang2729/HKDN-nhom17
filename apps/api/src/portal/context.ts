@@ -105,6 +105,7 @@ export function permissions(role: string): string[] {
           'payments.excess.resolve',
           'ledger.manage',
           'reports.read',
+          'compliance.manage',
         ]
       : []),
     ...(normalized === 'resident'

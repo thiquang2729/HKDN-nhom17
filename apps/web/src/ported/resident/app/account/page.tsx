@@ -22,6 +22,7 @@ import { ResidentContentSkeleton } from '@/ported/components/page-skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { uploadFileApi } from '@/lib/files-api';
+import { compressAvatarImage } from '@/lib/image-compression';
 import Link from '@/ported/compat/link';
 import { usePortalSession } from '@/ported/resident/components/auth/PortalSessionGate';
 import {
@@ -63,35 +64,6 @@ function dateLabel(value?: string): string {
   return Number.isNaN(d.getTime())
     ? 'Chưa có thông tin'
     : d.toLocaleDateString('vi-VN');
-}
-
-async function prepareAvatarBlob(file: File): Promise<Blob> {
-  if (!file.type.startsWith('image/')) {
-    throw new Error('Hãy chọn một tệp ảnh.');
-  }
-  if (file.size > 8 * 1024 * 1024) {
-    throw new Error('Ảnh gốc không được lớn hơn 8 MB.');
-  }
-  const bitmap = await createImageBitmap(file);
-  try {
-    const scale = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('Trình duyệt không thể đọc ảnh này.');
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    return await new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob(
-        (value) =>
-          value ? resolve(value) : reject(new Error('Không thể xử lý ảnh.')),
-        'image/jpeg',
-        0.85,
-      ),
-    );
-  } finally {
-    bitmap.close();
-  }
 }
 
 function PasswordInput({
@@ -199,7 +171,7 @@ function ResidentAccountContent() {
     if (!file || saving) return;
     setError('');
     try {
-      const avatarBlob = await prepareAvatarBlob(file);
+      const avatarBlob = await compressAvatarImage(file);
       const previewUrl = URL.createObjectURL(avatarBlob);
       setPendingAvatar((prev) => {
         if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);

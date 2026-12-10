@@ -2,8 +2,6 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ActionDialog } from '@/components/ui/action-dialog';
-import { useActionConfirmation } from '@/components/ui/action-confirmation';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -42,7 +40,6 @@ type Hold = {
   cancellationNote?: string | null;
   evidenceFileId?: string | null;
   evidenceFileName?: string | null;
-  depositServices?: DepositServiceId[];
 };
 
 type ReservationRoom = {
@@ -76,12 +73,6 @@ type Resident = {
 };
 
 const API = '/api/v1';
-const depositServiceOptions = [
-  { id: 'parking', label: 'Tiền giữ xe', amount: 100000 },
-  { id: 'trash', label: 'Tiền rác', amount: 50000 },
-  { id: 'wifi', label: 'Tiền WiFi', amount: 100000 },
-] as const;
-type DepositServiceId = (typeof depositServiceOptions)[number]['id'];
 const money = (v: string) =>
   `${new Intl.NumberFormat('vi-VN').format(Number(v))} đ`;
 const date = (v: string) =>
@@ -102,9 +93,6 @@ const statusMeta: Record<
 };
 
 export function ReservationsManager() {
-  const confirmAction = useActionConfirmation();
-  const [refundHold, setRefundHold] = useState<Hold | null>(null);
-  const [refundError, setRefundError] = useState('');
   const [rows, setRows] = useState<Hold[]>([]);
   const [residents, setResidents] = useState<Resident[]>([]);
   const [loading, setLoading] = useState(true);
@@ -113,11 +101,6 @@ export function ReservationsManager() {
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<Hold | null>(null);
   const [selectedRoom, setSelectedRoom] = useState<ReservationRoom | null>(null);
-  const depositServices = selected?.depositServices ?? [];
-  const depositServicesTotal = depositServiceOptions.reduce(
-    (sum, service) => sum + (depositServices.includes(service.id) ? service.amount : 0),
-    0,
-  );
   const [conversionEvidenceUrl, setConversionEvidenceUrl] = useState<string | null>(null);
   const [evidencePreview, setEvidencePreview] = useState<PreviewEvidenceItem | null>(null);
   const [evidenceLoading, setEvidenceLoading] = useState<string | null>(null);
@@ -242,11 +225,6 @@ export function ReservationsManager() {
 
   async function cancelWithoutRefund(row: Hold) {
     if (saving || checkingId || row.status !== 'active') return;
-    if (!(await confirmAction({
-      title: 'Hủy giữ chỗ',
-      description: 'Hủy giữ chỗ phòng ' + row.roomCode + ' và giữ lại tiền cọc?',
-      confirmLabel: 'Hủy giữ chỗ',
-    }))) return;
     setSaving(true);
     setError('');
     try {
@@ -266,36 +244,43 @@ export function ReservationsManager() {
     }
   }
 
-  async function submitRefund(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!refundHold || saving || checkingId) return;
-    const data = new FormData(event.currentTarget);
-    const amount = String(data.get('refundVnd') ?? '').trim();
+  async function cancel(row: Hold) {
+    const amount = window.prompt(
+      'Tiền cọc hoàn thực tế (đ), nhập 0 nếu không hoàn:',
+      row.amountVnd,
+    );
+    if (amount === null) return;
     const refundVnd = Number(amount);
-    const note = String(data.get('note') ?? '').trim();
-    const evidenceCode = String(data.get('evidenceCode') ?? '').trim();
-
-    if (!amount || !Number.isSafeInteger(refundVnd) || refundVnd < 0 || refundVnd > Number(refundHold.amountVnd)) {
-      setRefundError('Số tiền hoàn phải từ 0 đ đến số tiền cọc.');
+    if (
+      !amount.trim() ||
+      !Number.isSafeInteger(refundVnd) ||
+      refundVnd < 0 ||
+      refundVnd > Number(row.amountVnd)
+    ) {
+      setError('Số tiền hoàn không hợp lệ.');
       return;
     }
-    if (note.length < 5 || evidenceCode.length < 2) {
-      setRefundError('Nhập lý do ít nhất 5 ký tự và mã chứng từ ít nhất 2 ký tự.');
+    const note = window.prompt('Lý do hủy và xử lý cọc:');
+    if (!note || note.trim().length < 5) return;
+    const evidenceCode = window.prompt('Mã chứng từ hoàn cọc hoặc xác nhận:');
+    if (!evidenceCode || evidenceCode.trim().length < 2) return;
+    if (
+      !window.confirm(
+        `Xác nhận đã xử lý cọc và hủy phiếu phòng ${row.roomCode}?`,
+      )
+    ) {
       return;
     }
     setSaving(true);
-    setRefundError('');
     setError('');
     try {
-      await request('/me/reservations/' + refundHold.id + '/cancel', {
+      await request(`/me/reservations/${row.id}/cancel`, {
         method: 'POST',
         body: JSON.stringify({ refundVnd, note, evidenceCode }),
       });
-      setRefundHold(null);
-      toast.add({ type: 'success', title: 'Đã xử lý tiền cọc.' });
       await load();
     } catch (e) {
-      setRefundError(e instanceof Error ? e.message : 'Không xử lý được tiền cọc.');
+      setError(e instanceof Error ? e.message : 'Không hủy được phiếu.');
     } finally {
       setSaving(false);
     }
@@ -418,7 +403,7 @@ export function ReservationsManager() {
                               variant="outline"
                               size="xs"
                               isDisabled={saving || checkingId !== null}
-                              onClick={() => { setRefundError(''); setRefundHold(r); }}
+                              onClick={() => void cancel(r)}
                             >
                               Xử lý cọc
                             </Button>
@@ -459,32 +444,6 @@ export function ReservationsManager() {
         )}
       </section>
 
-      {refundHold && (
-        <ActionDialog
-          title={'Xử lý cọc phòng ' + refundHold.roomCode}
-          description="Nhập số tiền đã hoàn thực tế, hoặc nhập 0 nếu không hoàn cọc."
-          confirmLabel="Xác nhận xử lý cọc"
-          busy={saving}
-          onCancel={() => setRefundHold(null)}
-          onConfirm={event => void submitRefund(event)}
-        >
-          <label className="grid gap-1.5 text-sm">
-            Tiền cọc đã hoàn (đ)
-            <Input name="refundVnd" type="number" min="0" max={refundHold.amountVnd} step="1"
-              defaultValue={refundHold.amountVnd} required disabled={saving} />
-          </label>
-          <label className="grid gap-1.5 text-sm">
-            Lý do hủy và xử lý cọc
-            <Input name="note" minLength={5} maxLength={500} required disabled={saving} />
-          </label>
-          <label className="grid gap-1.5 text-sm">
-            Mã chứng từ hoàn cọc hoặc xác nhận
-            <Input name="evidenceCode" minLength={2} maxLength={64} required disabled={saving} />
-          </label>
-          {refundError && <p role="alert" className="text-sm text-destructive">{refundError}</p>}
-        </ActionDialog>
-      )}
-
       <EvidencePreviewDialog item={evidencePreview} onOpenChange={(open) => { if (!open) setEvidencePreview(null); }} />
 
       <Dialog
@@ -522,26 +481,6 @@ export function ReservationsManager() {
                 ))}
               </dl>
             </section>
-            <fieldset disabled aria-label="Dịch vụ" className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-4">
-              {depositServiceOptions.map(service => (
-                <label key={service.id} className="flex min-w-0 flex-col gap-1 text-sm text-foreground">
-                  <span className="flex items-center gap-2 font-medium">
-                    <span>{service.label}</span>
-                    <input
-                      type="checkbox"
-                      checked={depositServices.includes(service.id)}
-                      className="size-4 shrink-0 accent-primary"
-                    />
-                  </span>
-                  <span className="tabular-nums text-muted-foreground">{money(String(service.amount))}</span>
-                </label>
-              ))}
-              <div className="flex flex-col gap-1 border-l border-border pl-3 text-sm text-foreground">
-                <span className="font-medium">Phí dịch vụ/tháng</span>
-                <output aria-live="polite" className="font-semibold tabular-nums text-primary">{money(String(depositServicesTotal))}</output>
-              </div>
-            </fieldset>
-            
             <p className="rounded border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-slate-800">
               Tiền cọc phòng: <strong className="font-semibold">{money(selected.amountVnd)}</strong>
             </p>

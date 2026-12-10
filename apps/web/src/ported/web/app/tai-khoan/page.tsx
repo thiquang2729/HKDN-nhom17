@@ -5,6 +5,7 @@ import { useRouter } from '@/ported/compat/navigation';
 import Link from '@/ported/compat/link';
 import { Skeleton } from '@/components/ui/skeleton';
 import { uploadFileApi } from '@/lib/files-api';
+import { compressAvatarImage } from '@/lib/image-compression';
 import { AuthShell, Feedback, Icon, PasswordField } from '../../components/auth-ui';
 import { api, ApiError, loadSession, message, type SessionUser } from '../../lib/api';
 
@@ -20,31 +21,6 @@ function dateLabel(value?: string) {
   if (!value) return 'Chưa có thông tin';
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? 'Chưa có thông tin' : date.toLocaleDateString('vi-VN');
-}
-
-async function prepareAvatarBlob(file: File): Promise<Blob> {
-  if (!file.type.startsWith('image/')) throw new Error('Hãy chọn một tệp ảnh.');
-  if (file.size > 8 * 1024 * 1024) throw new Error('Ảnh gốc không được lớn hơn 8 MB.');
-  const bitmap = await createImageBitmap(file);
-  try {
-    const scale = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('Trình duyệt không thể đọc ảnh này.');
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob(
-        (value) => (value ? resolve(value) : reject(new Error('Không thể xử lý ảnh.'))),
-        'image/jpeg',
-        0.85,
-      ),
-    );
-    return blob;
-  } finally {
-    bitmap.close();
-  }
 }
 
 export default function ProfilePage() {
@@ -94,7 +70,7 @@ export default function ProfilePage() {
     if (!file || saving) return;
     setError(''); setSuccess('');
     try {
-      const avatarBlob = await prepareAvatarBlob(file);
+      const avatarBlob = await compressAvatarImage(file);
       const previewUrl = URL.createObjectURL(avatarBlob);
       setPendingAvatar((prev) => {
         if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);

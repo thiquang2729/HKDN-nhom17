@@ -14,7 +14,7 @@ export const OPERATOR_TARGET_STATUSES = [
   'new',
   'assigned',
   'in_progress',
-  'completed',
+  'awaiting_acceptance',
   'cancelled',
 ] as const;
 
@@ -110,11 +110,11 @@ export function checkTicketVersionMatch(input: {
 }
 
 const ALLOWED_OPERATOR_TRANSITIONS: Record<TicketStatus, readonly OperatorTargetStatus[]> = {
-  new: ['new', 'assigned', 'in_progress', 'cancelled'],
-  reopened: ['assigned', 'in_progress', 'cancelled'],
-  assigned: ['assigned', 'in_progress', 'completed', 'cancelled'],
-  in_progress: ['assigned', 'in_progress', 'completed', 'cancelled'],
-  awaiting_acceptance: ['in_progress', 'completed', 'cancelled'],
+  new: ['new', 'assigned', 'in_progress', 'awaiting_acceptance', 'cancelled'],
+  reopened: ['assigned', 'in_progress', 'awaiting_acceptance', 'cancelled'],
+  assigned: ['assigned', 'in_progress', 'awaiting_acceptance', 'cancelled'],
+  in_progress: ['assigned', 'in_progress', 'awaiting_acceptance', 'cancelled'],
+  awaiting_acceptance: ['in_progress', 'awaiting_acceptance', 'cancelled'],
   completed: [],
   cancelled: [],
 };
@@ -127,12 +127,20 @@ export function canOperatorTransition(
   fromStatus: TicketStatus,
   toStatus: string,
 ): { ok: true } | { ok: false; message: string } {
+  if (toStatus === 'completed' || toStatus === 'reopened') {
+    return {
+      ok: false,
+      message:
+        'Quản trị/quản lý không được tự đặt trạng thái hoàn tất hoặc xử lý lại thay cư dân.',
+    };
+  }
+
   if (isTerminalTicketStatus(fromStatus)) {
     return {
       ok: false,
       message:
         fromStatus === 'completed'
-          ? 'Yêu cầu đã hoàn tất, không thể chỉnh sửa thêm.'
+          ? 'Yêu cầu đã được cư dân nghiệm thu hoàn tất, không thể chỉnh sửa thêm.'
           : 'Yêu cầu đã bị hủy, không thể thay đổi trạng thái.',
     };
   }
@@ -145,6 +153,18 @@ export function canOperatorTransition(
     };
   }
 
+  return { ok: true };
+}
+
+export function canResidentAcceptOrReopen(
+  status: string,
+): { ok: true } | { ok: false; message: string } {
+  if (status !== 'awaiting_acceptance') {
+    return {
+      ok: false,
+      message: 'Yêu cầu chưa ở trạng thái chờ nghiệm thu.',
+    };
+  }
   return { ok: true };
 }
 

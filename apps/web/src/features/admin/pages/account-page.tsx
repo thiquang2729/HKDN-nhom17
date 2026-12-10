@@ -32,6 +32,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { StatusIndicator } from '@/features/admin/components/status-indicator';
 import { uploadFileApi } from '@/lib/files-api';
+import { compressAvatarImage } from '@/lib/image-compression';
 import {
   api,
   ApiError,
@@ -65,35 +66,6 @@ function formatDate(value?: string): string {
   return Number.isNaN(date.getTime())
     ? 'Chưa có thông tin'
     : date.toLocaleDateString('vi-VN');
-}
-
-async function prepareAvatarBlob(file: File): Promise<Blob> {
-  if (!file.type.startsWith('image/')) {
-    throw new Error('Vui lòng chọn tệp hình ảnh.');
-  }
-  if (file.size > 8 * 1024 * 1024) {
-    throw new Error('Ảnh gốc không được lớn hơn 8 MB.');
-  }
-  const bitmap = await createImageBitmap(file);
-  try {
-    const scale = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('Trình duyệt không thể xử lý ảnh này.');
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    return await new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob(
-        (blob) =>
-          blob ? resolve(blob) : reject(new Error('Không thể xử lý ảnh.')),
-        'image/jpeg',
-        0.85,
-      ),
-    );
-  } finally {
-    bitmap.close();
-  }
 }
 
 export function AccountPage() {
@@ -159,7 +131,7 @@ export function AccountPage() {
   async function handlePickAvatar(file?: File) {
     if (!file || savingAvatar) return;
     try {
-      const blob = await prepareAvatarBlob(file);
+      const blob = await compressAvatarImage(file);
       const previewUrl = URL.createObjectURL(blob);
       setPendingAvatar((prev) => {
         if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
