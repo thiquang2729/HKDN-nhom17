@@ -10,6 +10,8 @@
 
 **HKDN** là hệ thống quản lý nhà trọ / tòa nhà căn hộ nội bộ xây dựng theo kiến trúc **Modular Monolith**. Ứng dụng cung cấp hai cổng riêng biệt gồm **Cổng Quản trị (Admin / Manager)** và **Cổng Cư dân (Responsive Mobile & Desktop)**, tích hợp thanh toán ngân hàng **VietQR ApiPay tự động gạch nợ**, chat 2 chiều theo phòng qua **SSE**, lưu trữ minh chứng **Cloudflare R2**, đăng ký tạm trú **CT01** và **Nhật ký kiểm toán (Audit)** toàn hệ thống.
 
+![HKDN Screenshot](docs/images/hkdn-preview.jpg)
+
 ## ✨ Tính Năng Chính
 
 ### 🏠 Phòng, Cọc & Hợp Đồng
