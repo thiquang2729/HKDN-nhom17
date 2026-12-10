@@ -1,0 +1,36 @@
+name: Deploy to VPS
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-vps
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy latest master to VPS via SSH
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          command_timeout: 20m
+          script: |
+            set -euo pipefail
+            APP_DIR="${{ vars.VPS_APP_DIR || '/root/HKDN-nhom17' }}"
+            cd "$APP_DIR"
+            git fetch origin master
+            git checkout master
+            git reset --hard origin/master
+            docker compose build api
+            docker compose build web
+            docker compose up -d --remove-orphans
+            docker image prune -f
+            docker builder prune -f
+            docker compose ps
