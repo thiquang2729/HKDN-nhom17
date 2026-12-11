@@ -7,6 +7,7 @@
     "dev": "tsx watch --env-file=../../.env src/server.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
+    "seed:demo": "node -e \"import('node:fs').then(async fs => { if (fs.existsSync('./src/scripts/seed-demo-2026.ts')) { const { tsImport } = await import('tsx/esm/api'); await tsImport('./src/scripts/seed-demo-2026.ts', import.meta.url); } else { await import('./dist/scripts/seed-demo-2026.js'); } })\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },

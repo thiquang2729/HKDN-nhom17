@@ -16,6 +16,7 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "db:generate": "prisma generate --schema database/schema.prisma",
     "db:migrate": "prisma migrate deploy --schema database/schema.prisma",
+    "db:seed:demo": "npm run seed:demo -w @hkdn/api",
     "db:validate": "prisma validate --schema database/schema.prisma",
     "test": "npm run test -w @hkdn/api",
     "setup:local": "node tools/setup-local.mjs",
