@@ -149,6 +149,36 @@ export function formatVndInWords(amount: number): string {
   return `${parts.join(' ')} đồng`;
 }
 
+const TICKET_STATUS_WORKLOG_LABELS: Record<string, string> = {
+  new: 'Mới tiếp nhận',
+  assigned: 'Đã phân công',
+  in_progress: 'Đang xử lý',
+  awaiting_acceptance: 'Chờ nghiệm thu',
+  reopened: 'Xử lý lại',
+  completed: 'Hoàn tất',
+  cancelled: 'Đã hủy',
+};
+
+const TICKET_ALLOCATION_WORKLOG_LABELS: Record<string, string> = {
+  none: 'Không phát sinh',
+  expense: 'Chi tòa nhà',
+  surcharge: 'Phụ thu cư dân',
+};
+
+export function formatTicketWorkLogNote(note: string): string {
+  return note
+    .replace(
+      /(Chuyển trạng thái sang\s+)(new|assigned|in_progress|awaiting_acceptance|reopened|completed|cancelled)\b/g,
+      (_, prefix: string, code: string) =>
+        `${prefix}${TICKET_STATUS_WORKLOG_LABELS[code] ?? code}`,
+    )
+    .replace(
+      /(Ghi nhận chi phí\s*\()(none|expense|surcharge)(?=\s*:)/g,
+      (_, prefix: string, code: string) =>
+        `${prefix}${TICKET_ALLOCATION_WORKLOG_LABELS[code] ?? code}`,
+    );
+}
+
 export function formatIsoDateToDisplay(isoDate: string | null | undefined): string {
   if (!isoDate) return 'Không giới hạn';
   const match = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);

@@ -123,6 +123,30 @@ export function isTerminalTicketStatus(status: string): boolean {
   return status === 'completed' || status === 'cancelled';
 }
 
+export const TICKET_STATUS_LABELS: Record<TicketStatus, string> = {
+  new: 'Mới tiếp nhận',
+  assigned: 'Đã phân công',
+  in_progress: 'Đang xử lý',
+  awaiting_acceptance: 'Chờ nghiệm thu',
+  reopened: 'Xử lý lại',
+  completed: 'Hoàn tất',
+  cancelled: 'Đã hủy',
+};
+
+export const TICKET_COST_ALLOCATION_LABELS: Record<TicketCostAllocation, string> = {
+  none: 'Không phát sinh',
+  expense: 'Chi tòa nhà',
+  surcharge: 'Phụ thu cư dân',
+};
+
+export function formatTicketStatusLabel(status: string): string {
+  return TICKET_STATUS_LABELS[status as TicketStatus] ?? status;
+}
+
+export function formatTicketCostAllocationLabel(allocation: string): string {
+  return TICKET_COST_ALLOCATION_LABELS[allocation as TicketCostAllocation] ?? allocation;
+}
+
 export function canOperatorTransition(
   fromStatus: TicketStatus,
   toStatus: string,
@@ -149,7 +173,7 @@ export function canOperatorTransition(
   if (!allowed.includes(toStatus as OperatorTargetStatus)) {
     return {
       ok: false,
-      message: `Không thể chuyển trạng thái yêu cầu từ "${fromStatus}" sang "${toStatus}".`,
+      message: `Không thể chuyển trạng thái yêu cầu từ "${formatTicketStatusLabel(fromStatus)}" sang "${formatTicketStatusLabel(toStatus)}".`,
     };
   }
 

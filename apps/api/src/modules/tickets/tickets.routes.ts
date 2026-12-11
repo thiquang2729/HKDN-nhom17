@@ -16,6 +16,8 @@ import {
   canOperatorTransition,
   canResidentAcceptOrReopen,
   checkTicketVersionMatch,
+  formatTicketCostAllocationLabel,
+  formatTicketStatusLabel,
   isTerminalTicketStatus,
   summarizeTickets,
   validateCostUpdate,
@@ -765,7 +767,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
       // Build work log entry automatically if no explicit note was supplied
       const autoLogParts: string[] = [];
       if (effectiveStatus && effectiveStatus !== existing.status) {
-        autoLogParts.push(`Chuyển trạng thái sang ${effectiveStatus}`);
+        autoLogParts.push(`Chuyển trạng thái sang ${formatTicketStatusLabel(effectiveStatus)}`);
       }
       if (input.assigneeId !== undefined && input.assigneeId !== existing.assigneeId) {
         autoLogParts.push(
@@ -783,7 +785,9 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
         (input.costAllocation !== undefined || input.costVnd !== undefined) &&
         (nextAllocation !== existing.costAllocation || nextCostVnd !== Number(existing.costVnd))
       ) {
-        autoLogParts.push(`Ghi nhận chi phí (${nextAllocation}: ${nextCostVnd.toLocaleString('vi-VN')} đ)`);
+        autoLogParts.push(
+          `Ghi nhận chi phí (${formatTicketCostAllocationLabel(nextAllocation)}: ${nextCostVnd.toLocaleString('vi-VN')} đ)`,
+        );
       }
 
       const workLogNote =
@@ -1030,7 +1034,7 @@ export function createTicketsRouter(portal: PortalContextHelpers): Router {
               action: 'cost_recorded',
               note:
                 input.note ??
-                `Ghi nhận chi phí (${input.costAllocation}: ${input.costVnd.toLocaleString('vi-VN')} đ).`,
+                `Ghi nhận chi phí (${formatTicketCostAllocationLabel(input.costAllocation)}: ${input.costVnd.toLocaleString('vi-VN')} đ).`,
             },
           },
         },

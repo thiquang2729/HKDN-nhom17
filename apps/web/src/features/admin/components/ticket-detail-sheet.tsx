@@ -36,7 +36,11 @@ import type {
   TicketCostAllocation,
   TicketPriority,
 } from '@/features/admin/data/sample-portal-data';
-import { formatVnd } from '@/features/admin/lib/format';
+import {
+  formatTicketWorkLogNote,
+  formatVnd,
+  formatVndInWords,
+} from '@/features/admin/lib/format';
 import {
   addTicketWorkLogApi,
   fetchTicketByIdApi,
@@ -373,16 +377,23 @@ export function TicketDetailSheet({
                     <dt className="text-muted-foreground">Chi phí sửa chữa</dt>
                     <dd className="mt-0.5 font-medium text-foreground tabular-nums">
                       {ticket.status !== 'cancelled' && ticket.costVnd > 0 ? (
-                        <span className="inline-flex flex-wrap items-center gap-1.5">
-                          <span>{formatVnd(ticket.costVnd)}</span>
-                          <Badge variant="outline">
-                            {ticket.costAllocation === 'expense'
-                              ? 'Chi tòa nhà'
-                              : ticket.surchargeStatus === 'billed'
-                                ? 'Phụ thu · Đã lập HĐ'
-                                : 'Phụ thu · Chờ lập HĐ'}
-                          </Badge>
-                        </span>
+                        <div className="space-y-0.5">
+                          <span className="inline-flex flex-wrap items-center gap-1.5">
+                            <span>{formatVnd(ticket.costVnd)}</span>
+                            <Badge variant="outline">
+                              {ticket.costAllocation === 'expense'
+                                ? 'Chi tòa nhà'
+                                : ticket.surchargeStatus === 'billed'
+                                  ? 'Phụ thu · Đã lập HĐ'
+                                  : 'Phụ thu · Chờ lập HĐ'}
+                            </Badge>
+                          </span>
+                          {formatVndInWords(ticket.costVnd) && (
+                            <p className="text-[11px] font-normal text-muted-foreground">
+                              Bằng chữ: {formatVndInWords(ticket.costVnd)}
+                            </p>
+                          )}
+                        </div>
                       ) : (
                         'Chưa phát sinh'
                       )}
@@ -655,6 +666,25 @@ export function TicketDetailSheet({
                             disabled={isSaving || isCostLocked}
                             className="tabular-nums"
                           />
+                          {(() => {
+                            const trimmed = costVndInput.trim();
+                            if (!trimmed) return null;
+                            const amount = Number(trimmed);
+                            if (!Number.isSafeInteger(amount) || amount < 0) return null;
+                            const words = formatVndInWords(amount);
+                            return (
+                              <FieldDescription className="space-y-0.5 tabular-nums">
+                                <span className="block font-medium text-foreground">
+                                  {formatVnd(amount)}
+                                </span>
+                                {words && (
+                                  <span className="block text-muted-foreground">
+                                    Bằng chữ: {words}
+                                  </span>
+                                )}
+                              </FieldDescription>
+                            );
+                          })()}
                         </Field>
                       )}
                     </div>
@@ -719,7 +749,9 @@ export function TicketDetailSheet({
                           {log.createdAt}
                         </span>
                       </div>
-                      <p className="mt-0.5 leading-relaxed text-muted-foreground">{log.note}</p>
+                      <p className="mt-0.5 leading-relaxed text-muted-foreground">
+                        {formatTicketWorkLogNote(log.note)}
+                      </p>
                     </li>
                   ))}
                 </ol>

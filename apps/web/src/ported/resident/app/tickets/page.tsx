@@ -40,6 +40,7 @@ import {
   EvidencePreviewDialog,
   type PreviewEvidenceItem,
 } from '@/features/admin/components/evidence-preview-dialog';
+import { formatTicketWorkLogNote } from '@/features/admin/lib/format';
 import {
   StatusIndicator,
   type StatusTone,
@@ -1328,7 +1329,7 @@ function ResidentTicketsContent() {
                               </span>
                             </div>
                             <p className="mt-0.5 leading-relaxed text-muted-foreground">
-                              {log.note}
+                              {formatTicketWorkLogNote(log.note)}
                             </p>
                           </li>
                         ))}
