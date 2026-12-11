@@ -212,7 +212,7 @@ export function AdminNotificationsBell({ tenantId }: { tenantId: string }) {
         )}
       </Button>
 
-      <Popover placement="bottom end" className="w-80 p-0 sm:w-96">
+      <Popover placement="bottom end" className="w-80 overflow-hidden p-0 sm:w-96">
         <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
           <span className="text-sm font-medium text-foreground">Thông báo</span>
           {unreadCount > 0 && (
