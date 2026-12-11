@@ -52,6 +52,7 @@ const staffNames:Record<string,string>={admin:'Admin',landlord:'Admin',manager:'
 
 export function createPortalApp(db:PrismaClient, options:PortalOptions) {
   const app=express();
+  app.set('trust proxy', 1);
   const localCodes=new Map<string,{code:string;expires:number}>();
   const allowedOrigins=new Set([options.origin]);
   if(options.development){
@@ -342,7 +343,7 @@ router.post('/me/reservations/:id/cancel',async(req,res)=>{
         create:{tenantId:ctx.tenantId,contractId:c.id,residentId:resident.id,isPrimaryPayer:makePrimary,joinedOn},
         update:{leftOn:null,isPrimaryPayer:makePrimary,joinedOn},
       });
-      await audit(tx,ctx,'contract.participant.added',`${c.id}:${resident.id}`);
+      await audit(tx,ctx,'contract.participant.added',c.id);
       return {id:created.id,residentId:resident.id,displayName:resident.user.displayName,email:resident.user.email,phone:resident.user.phone,isPrimaryPayer:created.isPrimaryPayer,joinedOn:iso(created.joinedOn)!};
     });
     res.status(201).json({data});
@@ -358,7 +359,7 @@ router.post('/me/reservations/:id/cancel',async(req,res)=>{
       await tx.contractParticipant.updateMany({where:{tenantId:ctx.tenantId,contractId:c.id},data:{isPrimaryPayer:false}});
       await tx.contractParticipant.update({where:{id:target.id},data:{isPrimaryPayer:true}});
       await tx.contract.update({where:{id:c.id},data:{residentId:target.residentId}});
-      await audit(tx,ctx,'contract.primary_payer.changed',`${c.id}:${target.residentId}`);
+      await audit(tx,ctx,'contract.primary_payer.changed',c.id);
       return {contractId:c.id,residentId:target.residentId,participantId:target.id};
     });
     res.json({data});
@@ -383,11 +384,11 @@ router.post('/me/reservations/:id/cancel',async(req,res)=>{
         await tx.contractParticipant.update({where:{id:nextPrimary.id},data:{isPrimaryPayer:true}});
         await tx.contract.update({where:{id:c.id},data:{residentId:nextPrimary.residentId}});
         transferredToResidentId=nextPrimary.residentId;
-        await audit(tx,ctx,'contract.primary_payer.changed',`${id}:${nextPrimary.residentId}`);
+        await audit(tx,ctx,'contract.primary_payer.changed',id);
       } else {
         await tx.contractParticipant.update({where:{id:target.id},data:{leftOn:day()}});
       }
-      await audit(tx,ctx,'contract.participant.removed',`${id}:${target.residentId}`);
+      await audit(tx,ctx,'contract.participant.removed',id);
       return {id:target.id,removed:true,transferredToResidentId};
     });
     res.json({data});
