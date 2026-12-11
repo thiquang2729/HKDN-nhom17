@@ -203,7 +203,7 @@ export function createPortalApp(db:PrismaClient, options:PortalOptions) {
       if(user.status!=='active')return fail(409,'Tài khoản không hoạt động.');
       const old=await tx.membership.findUnique({where:{tenantId_userId:{tenantId:ctx.tenantId,userId:user.id}}});
       if(old&&(old.status==='active'||old.role==='landlord'||old.role==='resident'))return fail(409,'Tài khoản đã có vai trò trong tổ chức.');
-      const data={tenantId:ctx.tenantId,userId:user.id,role:input.roleCode,status:accountCreated?'active':'invited'};
+      const data={tenantId:ctx.tenantId,userId:user.id,role:input.roleCode,status:'active' as const};
       const member=await tx.membership.upsert({where:{tenantId_userId:{tenantId:ctx.tenantId,userId:user.id}},create:data,update:data});await audit(tx,ctx,'staff.invited',member.id);return {membershipId:member.id,status:member.status,accountCreated,email:user.email};
     });res.status(201).json({data});
   });

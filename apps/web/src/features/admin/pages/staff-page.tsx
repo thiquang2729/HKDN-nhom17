@@ -111,7 +111,6 @@ interface StaffFormState {
 
 const STATUS_META: Record<StaffMemberStatus, { label: string; tone: StatusTone }> = {
   active: { label: 'Đang hoạt động', tone: 'occupied' },
-  invited: { label: 'Chờ lời mời', tone: 'expiring' },
   suspended: { label: 'Đang đình chỉ', tone: 'overdue' },
   revoked: { label: 'Đã thu hồi', tone: 'neutral' },
 };
@@ -119,7 +118,6 @@ const STATUS_META: Record<StaffMemberStatus, { label: string; tone: StatusTone }
 const STATUS_FILTER_OPTIONS: ReadonlyArray<{ value: StatusFilter; label: string }> = [
   { value: 'all', label: 'Tất cả' },
   { value: 'active', label: 'Hoạt động' },
-  { value: 'invited', label: 'Chờ mời' },
   { value: 'suspended', label: 'Đình chỉ' },
   { value: 'revoked', label: 'Đã thu hồi' },
 ];
@@ -203,14 +201,12 @@ export function StaffPage() {
 
   const summary = React.useMemo(() => {
     let active = 0;
-    let invited = 0;
     let restricted = 0;
     let adminCount = 0;
     let managerCount = 0;
 
     for (const item of members) {
       if (item.status === 'active') active += 1;
-      else if (item.status === 'invited') invited += 1;
       else restricted += 1;
 
       if (item.role === 'landlord') adminCount += 1;
@@ -220,7 +216,6 @@ export function StaffPage() {
     return {
       total: members.length,
       active,
-      invited,
       restricted,
       adminCount,
       managerCount,
@@ -350,7 +345,7 @@ export function StaffPage() {
           type: 'success',
           title: result.accountCreated
             ? 'Đã tạo tài khoản nhân sự'
-            : 'Đã gửi lời mời nhân sự',
+            : 'Đã thêm nhân sự',
           description: result.email,
         });
       } else if (editingMember) {
@@ -487,8 +482,8 @@ export function StaffPage() {
       )}
 
       {isLoading ? (
-        <div className="grid grid-cols-2 divide-x divide-y divide-border rounded-xl border border-border bg-card sm:grid-cols-4 sm:divide-y-0">
-          {Array.from({ length: 4 }).map((_, index) => (
+        <div className="grid grid-cols-1 divide-y divide-border rounded-xl border border-border bg-card sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+          {Array.from({ length: 3 }).map((_, index) => (
             <div key={index} className="space-y-2 p-4">
               <Skeleton className="h-3.5 w-24" />
               <Skeleton className="h-7 w-14" />
@@ -497,7 +492,7 @@ export function StaffPage() {
           ))}
         </div>
       ) : (
-        <div className="grid grid-cols-2 divide-x divide-y divide-border rounded-xl border border-border bg-card sm:grid-cols-4 sm:divide-y-0">
+        <div className="grid grid-cols-1 divide-y divide-border rounded-xl border border-border bg-card sm:grid-cols-3 sm:divide-x sm:divide-y-0">
           <div className="p-4">
             <p className="text-xs font-medium text-muted-foreground">Tổng nhân sự</p>
             <p className="mt-1 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
@@ -514,14 +509,6 @@ export function StaffPage() {
               {summary.active}
             </p>
             <p className="mt-0.5 text-xs text-muted-foreground">Có quyền truy cập</p>
-          </div>
-
-          <div className="p-4">
-            <p className="text-xs font-medium text-muted-foreground">Chờ lời mời</p>
-            <p className="mt-1 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-              {summary.invited}
-            </p>
-            <p className="mt-0.5 text-xs text-muted-foreground">Chưa xác nhận</p>
           </div>
 
           <div className="p-4">
@@ -687,7 +674,7 @@ export function StaffPage() {
                   {pageItems.map((item) => {
                     const isSelected = selectedId === item.id;
                     const roleLabel = roleNameMap.get(item.role) ?? item.role;
-                    const statusMeta = STATUS_META[item.status];
+                    const statusMeta = STATUS_META[item.status] ?? STATUS_META.active;
                     const editable = canManageMember(item);
                     const isRowUpdating = updatingStatusId === item.id;
 
@@ -849,8 +836,8 @@ export function StaffPage() {
                     {roleNameMap.get(selectedMember.role) ?? selectedMember.role}
                   </Badge>
                   <StatusIndicator
-                    label={STATUS_META[selectedMember.status].label}
-                    tone={STATUS_META[selectedMember.status].tone}
+                    label={(STATUS_META[selectedMember.status] ?? STATUS_META.active).label}
+                    tone={(STATUS_META[selectedMember.status] ?? STATUS_META.active).tone}
                   />
                 </div>
                 <SheetTitle className="mt-1 text-lg">
@@ -873,8 +860,8 @@ export function StaffPage() {
                   <div className="flex items-center justify-between gap-4">
                     <span className="text-muted-foreground">Trạng thái</span>
                     <StatusIndicator
-                      label={STATUS_META[selectedMember.status].label}
-                      tone={STATUS_META[selectedMember.status].tone}
+                      label={(STATUS_META[selectedMember.status] ?? STATUS_META.active).label}
+                      tone={(STATUS_META[selectedMember.status] ?? STATUS_META.active).tone}
                     />
                   </div>
                   <Separator />
@@ -995,7 +982,7 @@ export function StaffPage() {
           </DialogTitle>
           <DialogDescription>
             {formMode === 'create'
-              ? 'Tạo tài khoản Manager mới hoặc gửi lời mời tới email đã có tài khoản.'
+              ? 'Tạo tài khoản Manager mới hoặc thêm từ email đã có tài khoản.'
               : 'Cập nhật họ tên và phạm vi cơ sở phụ trách của nhân sự.'}
           </DialogDescription>
         </DialogHeader>
@@ -1147,7 +1134,7 @@ export function StaffPage() {
               isDisabled={isSaving || facilities.length === 0}
             >
               {isSaving && <Spinner data-icon="inline-start" aria-hidden="true" />}
-              {formMode === 'create' ? 'Tạo hoặc gửi lời mời' : 'Lưu thay đổi'}
+              {formMode === 'create' ? 'Thêm nhân sự' : 'Lưu thay đổi'}
             </Button>
           </DialogFooter>
         </form>

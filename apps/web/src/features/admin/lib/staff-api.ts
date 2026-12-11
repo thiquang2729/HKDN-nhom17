@@ -16,7 +16,7 @@ export class StaffApiError extends Error {
   }
 }
 
-export type StaffMemberStatus = 'active' | 'invited' | 'suspended' | 'revoked';
+export type StaffMemberStatus = 'active' | 'suspended' | 'revoked';
 
 export interface StaffMemberItem {
   id: string;
@@ -64,7 +64,7 @@ export interface InviteStaffResult {
 export interface UpdateStaffPayload {
   displayName?: string | undefined;
   roleCode?: string | undefined;
-  status?: Exclude<StaffMemberStatus, 'invited'> | undefined;
+  status?: StaffMemberStatus | undefined;
   facilityIds?: string[] | undefined;
 }
 
